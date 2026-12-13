@@ -200,7 +200,7 @@ export async function runMigrations(db: Database): Promise<number> {
   for (const migration of migrations) {
     if (appliedVersions.has(migration.version)) continue
 
-    await db.transaction(async () => {
+    await db.transaction(async (db) => {
       await db.execute(migration.sql)
       await db.execute(
         'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',

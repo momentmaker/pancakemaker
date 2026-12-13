@@ -64,7 +64,7 @@ async function hasPendingChanges(db: Database): Promise<boolean> {
 }
 
 async function resetToFreshDevice(db: Database, baseCurrency: string): Promise<UserRow> {
-  await db.transaction(async () => {
+  await db.transaction(async (db) => {
     for (const table of RESET_TABLES) {
       await db.execute(`DELETE FROM ${table}`)
     }

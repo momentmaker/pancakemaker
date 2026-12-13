@@ -9,8 +9,11 @@ export async function saveNewExpense(
   db: Database,
   userId: string,
   input: CreateExpenseInput,
+  options: { parseTags: boolean } = { parseTags: true },
 ): Promise<ExpenseRow> {
-  const { text, tags } = splitTags(input.description ?? '')
+  const { text, tags } = options.parseTags
+    ? splitTags(input.description ?? '')
+    : { text: input.description, tags: [] }
   const expense = await createExpense(db, { ...input, description: text || undefined })
   await logSyncEntry(
     db,

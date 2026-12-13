@@ -240,7 +240,7 @@ export function PanelDetail() {
 
   const handleSetDefault = useCallback(async () => {
     if (!panel || panel.is_default === 1) return
-    await db.transaction(async () => {
+    await db.transaction(async (db) => {
       await db.execute('UPDATE panels SET is_default = 0, updated_at = ? WHERE route_id = ?', [
         new Date().toISOString(),
         routeId,

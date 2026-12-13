@@ -101,7 +101,7 @@ export async function generateRecurringExpenses(
 
   let generated = 0
 
-  await db.transaction(async () => {
+  await db.transaction(async (db) => {
     for (const panel of recurringPanels) {
       const recurrenceType = panel.recurrence_type as 'monthly' | 'annual'
 
@@ -202,7 +202,7 @@ export async function stopRecurringFrom(
   const endDate = dayBefore(copy.date)
   const timestamp = new Date().toISOString()
 
-  await db.transaction(async () => {
+  await db.transaction(async (db) => {
     await db.execute('UPDATE expenses SET recurrence_end_date = ?, updated_at = ? WHERE id = ?', [
       endDate,
       timestamp,
@@ -235,7 +235,7 @@ export async function undoStopRecurring(
 ): Promise<UndoStopRecurringResult> {
   const timestamp = new Date().toISOString()
 
-  await db.transaction(async () => {
+  await db.transaction(async (db) => {
     await db.execute('UPDATE expenses SET recurrence_end_date = ?, updated_at = ? WHERE id = ?', [
       stopped.previousEndDate,
       timestamp,

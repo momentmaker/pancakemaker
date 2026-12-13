@@ -3,6 +3,7 @@ import { addMonths } from '../lib/month'
 interface MonthPickerProps {
   month: string
   onChange: (month: string) => void
+  nextDisabled?: boolean
 }
 
 function formatMonth(month: string): string {
@@ -11,7 +12,7 @@ function formatMonth(month: string): string {
   return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 }
 
-export function MonthPicker({ month, onChange }: MonthPickerProps) {
+export function MonthPicker({ month, onChange, nextDisabled }: MonthPickerProps) {
   return (
     <div className="flex items-center gap-3">
       <button
@@ -34,7 +35,8 @@ export function MonthPicker({ month, onChange }: MonthPickerProps) {
       </span>
       <button
         onClick={() => onChange(addMonths(month, 1))}
-        className="rounded p-1 text-text-muted transition-colors hover:text-neon-cyan"
+        disabled={nextDisabled}
+        className="rounded p-1 text-text-muted transition-colors hover:text-neon-cyan disabled:opacity-40"
         aria-label="Next month"
       >
         <svg width="20" height="20" viewBox="0 0 20 20" fill="none">

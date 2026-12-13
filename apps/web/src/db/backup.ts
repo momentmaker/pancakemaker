@@ -123,7 +123,7 @@ export async function restoreBackup(
     tags: await columnsOf(db, 'tags'),
   }
 
-  await db.transaction(async () => {
+  await db.transaction(async (db) => {
     const localRoutes = await db.query<{ id: string; type: string }>(
       'SELECT id, type FROM routes WHERE user_id = ?',
       [userId],

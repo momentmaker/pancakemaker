@@ -49,7 +49,11 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,woff2,wasm}'],
-        navigateFallbackDenylist: [/\.wasm$/, /^\/auth\/verify/],
+        navigateFallbackDenylist: [
+          /\.wasm$/,
+          /^\/auth\/verify/,
+          /^\/(?:llms\.txt|ai-guide\.md)(?:\?|$)/,
+        ],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
           {

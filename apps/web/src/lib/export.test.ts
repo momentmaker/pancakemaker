@@ -12,6 +12,7 @@ import type { Database } from '../db/interface'
 import { createTestDatabase } from '../db/test-db'
 import { runMigrations } from '../db/migrations'
 import { formatCSV, formatJSON, exportData, formatTaxEnvelope } from './export'
+import { applyCsvMapping, mappingForPancakemakerCsv, parseImportCsv } from './expense-import'
 
 const rows: ExportRow[] = [
   {
@@ -58,6 +59,16 @@ describe('formatCSV', () => {
   it('escapes fields containing quotes', () => {
     const csv = formatCSV([{ ...rows[0], description: 'the "best" gym' }])
     expect(csv.split('\n')[1]).toContain('"the ""best"" gym"')
+  })
+
+  it('keeps formula-like descriptions in a text cell and recovers the description on CSV import', () => {
+    const description = '=1+2; memo\rnext line'
+    const output = formatCSV([{ ...rows[0], description }])
+    const csv = parseImportCsv(output)
+    const mapping = mappingForPancakemakerCsv(csv)
+    expect(mapping).not.toBeNull()
+    expect(csv.records[0][6]).toBe(`\t${description}`)
+    expect(applyCsvMapping(csv, mapping!).transactions[0].description).toBe(description)
   })
 
   it('returns only header for empty rows', () => {
@@ -116,6 +127,15 @@ describe('formatTaxEnvelope', () => {
   it('marks why a personal expense was included', () => {
     const csv = formatTaxEnvelope(envelopeRows, {})
     expect(csv).toContain('Personal +deductible,phone bill')
+  })
+
+  it('quotes formula-like descriptions as text in the itemized CSV', () => {
+    expect(
+      formatTaxEnvelope(
+        [{ ...business('Travel', 500, '2026-01-20'), description: '  @amount' }],
+        {},
+      ),
+    ).toContain('"\t  @amount"')
   })
 })
 

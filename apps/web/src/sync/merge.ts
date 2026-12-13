@@ -217,7 +217,7 @@ export async function mergeIntoAccount(
   history: SyncPullEntry[],
 ): Promise<void> {
   const device = await snapshotDeviceRows(db)
-  await db.transaction(async () => {
+  await db.transaction(async (db) => {
     await moveToServerUser(db, localUser, serverUser)
     await applyEntries(db, history, new Set())
     const routeMap = await mapRoutes(db, device)

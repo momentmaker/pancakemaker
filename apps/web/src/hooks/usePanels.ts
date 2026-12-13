@@ -87,7 +87,7 @@ export function usePanels(routeId: string, includeArchived = false) {
 
   const setDefault = useCallback(
     async (id: string) => {
-      await db.transaction(async () => {
+      await db.transaction(async (db) => {
         await db.execute('UPDATE panels SET is_default = 0, updated_at = ? WHERE route_id = ?', [
           new Date().toISOString(),
           routeId,
@@ -134,7 +134,7 @@ export function usePanels(routeId: string, includeArchived = false) {
 
   const remove = useCallback(
     async (id: string, reassignToPanelId?: string) => {
-      await db.transaction(async () => {
+      await db.transaction(async (db) => {
         await deletePanel(db, id, reassignToPanelId)
       })
       setPanels((prev) => prev.filter((p) => p.id !== id))
