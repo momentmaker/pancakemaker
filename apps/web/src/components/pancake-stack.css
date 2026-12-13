@@ -1,0 +1,135 @@
+.pancake-stage {
+  --gap: 36px;
+  --base: 28px;
+  position: relative;
+  isolation: isolate;
+  height: calc(var(--base) + var(--layer-count) * var(--gap) + 44px);
+  background: radial-gradient(ellipse at 50% 67%, #253b4736, transparent 69%);
+}
+
+.pancake-plate {
+  position: absolute;
+  inset: auto 7% 14px;
+  height: 45px;
+  border-radius: 50%;
+  border: 1px solid #485c66;
+  background: linear-gradient(160deg, #33414a44, #161923a6);
+  box-shadow: 0 6px 0 -1px #151824;
+}
+
+.pancake-plate::after {
+  content: '';
+  position: absolute;
+  inset: 6px 12px;
+  border: 1px solid #6adacc23;
+  border-radius: 50%;
+}
+
+.pancake-layer {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--base) + var(--layer-index) * var(--gap));
+  z-index: calc(var(--layer-index) + 1);
+  width: var(--layer-width);
+  height: 48px;
+  translate: -50% 0;
+  border-radius: 50%;
+  transition: transform 150ms ease-out;
+  cursor: pointer;
+}
+
+.pancake-slice {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: pancake-settle 210ms ease-out both;
+  animation-delay: calc(var(--layer-index) * 34ms);
+}
+
+.pancake-slice::before,
+.pancake-slice::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid var(--layer-color);
+}
+
+.pancake-slice::before {
+  inset: 9px 0 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--layer-color) 33%, #17182a), #161827);
+  box-shadow: 0 4px 6px #08091170;
+}
+
+.pancake-slice::after {
+  inset: 0 0 12px;
+  background: radial-gradient(
+    ellipse at 38% 35%,
+    color-mix(in srgb, var(--layer-color) 36%, #26283d),
+    color-mix(in srgb, var(--layer-color) 17%, #191a2c) 72%
+  );
+  box-shadow: inset 0 0 0 2px #fff1;
+}
+
+.pancake-layer[aria-pressed='true'] {
+  transform: translateY(-5px);
+}
+
+.pancake-layer[aria-pressed='true'] .pancake-slice::after {
+  border-width: 2px;
+  box-shadow:
+    inset 0 0 12px color-mix(in srgb, var(--layer-color) 22%, transparent),
+    0 0 12px color-mix(in srgb, var(--layer-color) 38%, transparent);
+}
+
+.pancake-butter {
+  position: absolute;
+  z-index: 6;
+  left: calc(50% + 10px);
+  bottom: calc(var(--base) + (var(--layer-count) - 1) * var(--gap) + 37px);
+  width: 31px;
+  height: 13px;
+  transform: rotate(-8deg) skewX(-10deg);
+  border: 1px solid #f9bd72;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #fff1b7, #ffc872 65%, #d99246);
+  box-shadow: 0 3px 0 #855729;
+  pointer-events: none;
+}
+
+.pancake-butter::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 100%;
+  left: 60%;
+  width: 3px;
+  height: 24px;
+  border-radius: 3px;
+  background: linear-gradient(#ffc87399, transparent);
+}
+
+@keyframes pancake-settle {
+  from {
+    opacity: 0.4;
+    transform: translateY(-9px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (min-width: 768px) {
+  .pancake-stage {
+    --gap: 43px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pancake-layer {
+    transition: none;
+  }
+  .pancake-slice {
+    animation: none;
+  }
+}

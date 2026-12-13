@@ -25,6 +25,25 @@ describe('CaptureBar', () => {
     expect(onSubmit).toHaveBeenCalledWith('12.50 coffee #meals')
   })
 
+  it('shows the destination and saves from the touch button', () => {
+    const onSubmit = vi.fn()
+    render(
+      <CaptureBar
+        open
+        routeLabel="Business"
+        describeDestination={() => 'Business · Meals · Today'}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Business · Meals · Today')).toBeInTheDocument()
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '4.20 coffee #meals' } })
+    fireEvent.click(save)
+    expect(onSubmit).toHaveBeenCalledWith('4.20 coffee #meals')
+  })
+
   it('closes on Escape without submitting', () => {
     const onSubmit = vi.fn()
     const onClose = vi.fn()

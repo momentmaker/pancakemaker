@@ -8,6 +8,7 @@ import { useAppState } from '../hooks/useAppState'
 import { usePanels } from '../hooks/usePanels'
 import { useCategories } from '../hooks/useCategories'
 import { useMonthScrub } from '../hooks/useMonthScrub'
+import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths } from '../lib/month'
 import { useExchangeRates } from '../hooks/useExchangeRates'
 import { useDatabase } from '../db/DatabaseContext'
@@ -38,11 +39,6 @@ interface RouteViewProps {
   type: RouteType
 }
 
-function currentMonth(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
 export function RouteView({ type }: RouteViewProps) {
   const label = type.charAt(0).toUpperCase() + type.slice(1)
   const { userId, personalRouteId, businessRouteId, baseCurrency } = useAppState()
@@ -51,11 +47,11 @@ export function RouteView({ type }: RouteViewProps) {
   const { dataVersion, triggerSync, markPending } = useSync()
 
   const [activeTab, setActiveTab] = useState<'categories' | 'panels'>('categories')
-  const [month, setMonth] = useState(currentMonth)
+  const { month, setMonth } = useBrowsingMonth()
   const [showArchived, setShowArchived] = useState(false)
   // Month scrub only applies to the Categories tab (the only one with a picker).
   useMonthScrub((delta) => {
-    if (activeTab === 'categories') setMonth((m) => addMonths(m, delta))
+    if (activeTab === 'categories') setMonth(addMonths(month, delta))
   })
 
   const {

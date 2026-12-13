@@ -4,6 +4,7 @@ export type CommandGroup =
   | 'Panels'
   | 'Lenses'
   | 'Recent expenses'
+  | 'Expenses'
   | 'Actions'
 
 export const COMMAND_GROUP_ORDER: CommandGroup[] = [
@@ -12,6 +13,7 @@ export const COMMAND_GROUP_ORDER: CommandGroup[] = [
   'Panels',
   'Lenses',
   'Recent expenses',
+  'Expenses',
   'Actions',
 ]
 

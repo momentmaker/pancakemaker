@@ -1,4 +1,13 @@
-import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react'
+import { SUPPORTED_CURRENCIES } from '@pancakemaker/shared'
 import type { Database } from '../db/interface.js'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
 import { runMigrations } from '../db/migrations.js'
@@ -9,6 +18,7 @@ import {
   getPanelsByRoute,
   createPanel,
   healOrphanedExpenses,
+  updateUserBaseCurrency,
 } from '../db/queries.js'
 import { generateRecurringExpenses } from '../db/recurring-generator.js'
 
@@ -17,6 +27,7 @@ export interface AppState {
   personalRouteId: string
   businessRouteId: string
   baseCurrency: string
+  setBaseCurrency?: (currency: string) => Promise<void>
 }
 
 export const AppStateContext = createContext<AppState | null>(null)
@@ -147,6 +158,24 @@ export function AppProvider({ createDatabase, children }: AppProviderProps) {
     }
   }, [createDatabase, retryCount])
 
+  const value = useMemo<AppState | null>(() => {
+    if (!db || !appState) return null
+    return {
+      ...appState,
+      async setBaseCurrency(currency) {
+        if (!SUPPORTED_CURRENCIES.some((code) => code === currency))
+          throw new Error('Choose a supported currency.')
+        await updateUserBaseCurrency(db, appState.userId, currency)
+        const initialized = await initPromise
+        if (initialized?.state.userId === appState.userId)
+          initialized.state = { ...initialized.state, baseCurrency: currency }
+        setAppState((current) =>
+          current?.userId === appState.userId ? { ...current, baseCurrency: currency } : current,
+        )
+      },
+    }
+  }, [db, appState])
+
   if (error) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-bg-primary">
@@ -166,7 +195,7 @@ export function AppProvider({ createDatabase, children }: AppProviderProps) {
     )
   }
 
-  if (!db || !appState) {
+  if (!db || !value) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-bg-primary">
         <div className="flex flex-col items-center gap-3">
@@ -179,7 +208,7 @@ export function AppProvider({ createDatabase, children }: AppProviderProps) {
 
   return (
     <DatabaseProvider database={db}>
-      <AppStateContext.Provider value={appState}>{children}</AppStateContext.Provider>
+      <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>
     </DatabaseProvider>
   )
 }

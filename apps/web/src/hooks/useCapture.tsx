@@ -15,13 +15,19 @@ import { useSync } from '../sync/SyncContext'
 import { saveNewExpense } from '../db/save-expense'
 import { useCategories } from './useCategories'
 import { usePanels } from './usePanels'
-import { getCaptureHistory, type CategoryRow, type CreateExpenseInput } from '../db/queries'
+import {
+  getCaptureHistory,
+  type CategoryRow,
+  type CreateExpenseInput,
+  type ExpenseRow,
+} from '../db/queries'
 import { QuickAdd, type QuickAddPrefill } from '../components/QuickAdd'
 import { CaptureBar, type UsualChip } from '../components/CaptureBar'
 import { CaptureToast, type CaptureToastSummary } from '../components/CaptureToast'
 import { decideCapture, parseCaptureLine } from '../lib/keyboard/capture'
 import { inferCategoryId, topUsuals, type HistoryEntry } from '../lib/usual'
 import { formatCurrency } from '../lib/format'
+import { localDateString } from '../lib/month'
 
 export type { QuickAddPrefill }
 
@@ -56,7 +62,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const expenseVersion = tableVersions['expenses'] ?? 0
 
   // Target route = the route in the current path, else Personal (Dashboard/Settings).
-  const targetRouteType: 'personal' | 'business' = location.pathname.includes('/business')
+  const targetRouteType: 'personal' | 'business' = /^\/business(?:\/|$)/.test(location.pathname)
     ? 'business'
     : 'personal'
   const targetRouteId = targetRouteType === 'business' ? businessRouteId : personalRouteId
@@ -129,13 +135,36 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
 
   const handleAdd = useCallback(
     async (data: ExpenseInput) => {
-      await saveNewExpense(db, userId, data)
+      let saved!: ExpenseRow
+      await db.transaction(async (tx) => {
+        saved = await saveNewExpense(tx, userId, data)
+      })
+      setHistory((rows) => [
+        {
+          description: saved.description ?? '',
+          category_id: saved.category_id,
+          amount: saved.amount,
+          currency: saved.currency,
+          date: saved.date,
+        },
+        ...rows,
+      ])
       markPending()
       triggerSync()
       notifyLocalChange(['expenses'])
-      await loadHistory()
     },
-    [db, userId, markPending, triggerSync, notifyLocalChange, loadHistory],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
+  )
+
+  const describeDestination = useCallback(
+    (input: string) => {
+      const details = decideCapture(input, categories, defaultPanel, inferCategory)
+      if (details.kind === 'create') return `${targetRouteLabel} · ${details.category.name} · Today`
+      return input.trim()
+        ? `${targetRouteLabel} · Today · Review before saving`
+        : `${targetRouteLabel} · Today`
+    },
+    [categories, defaultPanel, inferCategory, targetRouteLabel],
   )
 
   const submitCapture = useCallback(
@@ -155,7 +184,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
             categoryId: decision.category.id,
             amount: cents,
             currency: decision.panel.currency,
-            date: new Date().toISOString().slice(0, 10),
+            date: localDateString(),
             description: withTags(decision.note, decision.tags) || undefined,
           })
           setToast({
@@ -169,7 +198,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
           console.error('Quick capture failed; opening the form to retry', err)
           openQuickAdd({
             amount: String(decision.amount),
-            description: decision.note || undefined,
+            description: withTags(decision.note, decision.tags) || undefined,
           })
         } finally {
           submittingRef.current = false
@@ -189,6 +218,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
 
   const pickUsual = useCallback(
     async (key: string) => {
+      if (submittingRef.current) return
       const usual = usuals[Number(key)]
       const category = usual && categories.find((c) => c.id === usual.categoryId)
       if (!usual || !category) return
@@ -197,19 +227,27 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
         openQuickAdd({ amount: String(usual.amount / 100), description: usual.description })
         return
       }
-      await handleAdd({
-        panelId: defaultPanel.id,
-        categoryId: category.id,
-        amount: usual.amount,
-        currency: defaultPanel.currency,
-        date: new Date().toISOString().slice(0, 10),
-        description: usual.description,
-      })
-      setToast({
-        route: targetRouteLabel,
-        category: category.name,
-        amount: formatCurrency(usual.amount, defaultPanel.currency),
-      })
+      submittingRef.current = true
+      try {
+        await handleAdd({
+          panelId: defaultPanel.id,
+          categoryId: category.id,
+          amount: usual.amount,
+          currency: defaultPanel.currency,
+          date: localDateString(),
+          description: usual.description,
+        })
+        setToast({
+          route: targetRouteLabel,
+          category: category.name,
+          amount: formatCurrency(usual.amount, defaultPanel.currency),
+        })
+      } catch (error) {
+        console.error('Could not save usual expense:', error)
+        openQuickAdd({ amount: String(usual.amount / 100), description: usual.description })
+      } finally {
+        submittingRef.current = false
+      }
     },
     [usuals, categories, defaultPanel, handleAdd, openQuickAdd, targetRouteLabel],
   )
@@ -269,6 +307,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
         usuals={usualChips}
         onPickUsual={pickUsual}
         onMore={openFullForm}
+        describeDestination={describeDestination}
       />
       <CaptureToast summary={toast} onDismiss={dismissToast} />
     </CaptureContext.Provider>

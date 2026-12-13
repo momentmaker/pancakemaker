@@ -24,7 +24,7 @@ export function ComingUpCard() {
         </Link>
       </div>
       <div className="flex flex-col gap-1">
-        {comingUp.map((charge) => (
+        {comingUp.slice(0, 2).map((charge) => (
           <UpcomingChargeRow key={charge.seriesId} charge={charge} />
         ))}
       </div>

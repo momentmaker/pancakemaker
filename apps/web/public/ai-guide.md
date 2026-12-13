@@ -3,7 +3,7 @@
 ## Help someone use Pancakemaker
 
 - **Log an expense.** Open the relevant Personal or Business panel and use **Add Expense** to enter the amount, date, category, and an optional description. The panel sets the currency. For quick capture, use the dashboard **+** on a phone or press `:` on desktop. For example, `18.50 train +japan-trip #travel` adds a trip tag and uses Travel if that category resolves.
-- **Review spending.** Use **Upcoming** for scheduled recurring charges, **Lenses** for totals across expenses with the same tag, and **Year** for a yearly review.
+- **Review spending.** Use **Upcoming** for scheduled recurring charges and **Lenses** for totals across expenses with the same tag. Open **Yearly review** on the dashboard to explore spending by month and day.
 - **See what changed.** Open **Monthly review** on the dashboard and expand a category to see the expenses for each period. The current month is compared through the same day of the previous month.
 - **Share a trip.** Open its Lens and choose **Share recap**. The preview includes totals by original currency and lets you add daily totals and the largest expense amount. Copy the recap text or download a PNG card to share.
 - **Export records.** Go to **Settings → Export Data** for CSV, JSON, or the Tax Envelope. A date range is optional. The Tax Envelope groups Business expenses and Personal expenses tagged `+deductible`, with totals per category and currency.

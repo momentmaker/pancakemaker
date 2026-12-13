@@ -1,6 +1,6 @@
 interface UndoToastProps {
   message: string | null
-  onUndo: () => void
+  onUndo?: () => void
 }
 
 export function UndoToast({ message, onUndo }: UndoToastProps) {
@@ -14,12 +14,14 @@ export function UndoToast({ message, onUndo }: UndoToastProps) {
     >
       <div className="flex items-center gap-3 rounded-lg border border-neon-cyan/30 bg-bg-card px-4 py-2 font-mono text-sm shadow-lg">
         <span className="text-text-primary">{message}</span>
-        <button
-          onClick={onUndo}
-          className="rounded px-2 py-0.5 text-xs font-semibold text-neon-cyan transition-colors hover:bg-neon-cyan/15"
-        >
-          Undo
-        </button>
+        {onUndo && (
+          <button
+            onClick={onUndo}
+            className="rounded px-2 py-0.5 text-xs font-semibold text-neon-cyan transition-colors hover:bg-neon-cyan/15"
+          >
+            Undo
+          </button>
+        )}
       </div>
     </div>
   )

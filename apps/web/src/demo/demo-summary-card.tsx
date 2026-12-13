@@ -3,13 +3,11 @@ import { useDatabase } from '../db/DatabaseContext.js'
 import { useAppState } from '../hooks/useAppState.js'
 import { useDemoContext } from './demo-context.js'
 import { AmountDisplay } from '../components/AmountDisplay.js'
-import { PancakeStack } from '../components/PancakeStack.js'
 import { DemoShareButton } from './demo-share.js'
 
 interface SummaryData {
   totalAmount: number
   topExpenses: { description: string; amount: number }[]
-  categoryBreakdown: { name: string; color: string; amount: number }[]
 }
 
 export function DemoSummaryCard() {
@@ -35,27 +33,11 @@ export function DemoSummaryCard() {
         [`${currentMonth}%`],
       )
 
-      const categories = await db.query<{ name: string; color: string; total: number }>(
-        `SELECT c.name, c.color, SUM(e.amount) as total
-         FROM expenses e
-         JOIN categories c ON e.category_id = c.id
-         WHERE e.deleted_at IS NULL AND e.date LIKE ?
-         GROUP BY c.id
-         ORDER BY total DESC
-         LIMIT 8`,
-        [`${currentMonth}%`],
-      )
-
       setData({
         totalAmount: (totalRows[0]?.total as number) ?? 0,
         topExpenses: topExpenses.map((e) => ({
           description: e.description as string,
           amount: e.amount as number,
-        })),
-        categoryBreakdown: categories.map((c) => ({
-          name: c.name as string,
-          color: c.color as string,
-          amount: c.total as number,
         })),
       })
     }
@@ -100,12 +82,6 @@ export function DemoSummaryCard() {
                 </span>
               </div>
             ))}
-          </div>
-        )}
-
-        {data.categoryBreakdown.length > 0 && (
-          <div className="mt-5">
-            <PancakeStack layers={data.categoryBreakdown} currency={baseCurrency} />
           </div>
         )}
       </div>

@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { render } from '@testing-library/react'
 import { DatabaseProvider } from './db/DatabaseContext'
 import { AppStateContext, type AppState } from './hooks/useAppState'
+import { BrowsingMonthProvider } from './hooks/useBrowsingMonth'
 import { SyncProvider } from './sync/SyncContext'
 import { createTestDatabase } from './db/test-db'
 import { runMigrations } from './db/migrations'
@@ -42,7 +43,9 @@ export function renderWithProviders(
     <DatabaseProvider database={db}>
       <AppStateContext.Provider value={state}>
         <SyncProvider>
-          <MemoryRouter initialEntries={[initialRoute]}>{ui}</MemoryRouter>
+          <MemoryRouter initialEntries={[initialRoute]}>
+            <BrowsingMonthProvider>{ui}</BrowsingMonthProvider>
+          </MemoryRouter>
         </SyncProvider>
       </AppStateContext.Provider>
     </DatabaseProvider>,

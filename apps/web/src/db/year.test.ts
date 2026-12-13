@@ -8,7 +8,7 @@ import {
   getPanelsByRoute,
   softDeleteExpense,
 } from './queries.js'
-import { getYearDailyTotals, getYearCategoryTotals } from './year.js'
+import { getYearDailyTotals, getYearCategoryTotals, getYearExpensePeaks } from './year.js'
 import type { Database } from './interface.js'
 
 let db: Database
@@ -23,14 +23,20 @@ beforeEach(async () => {
   businessRouteId = seed.businessRouteId
 })
 
-async function spend(routeId: string, categoryName: string, amount: number, date: string) {
+async function spend(
+  routeId: string,
+  categoryName: string,
+  amount: number,
+  date: string,
+  currency = 'USD',
+) {
   const [panel] = await getPanelsByRoute(db, routeId)
   const category = (await getCategoriesByRoute(db, routeId)).find((c) => c.name === categoryName)!
   return createExpense(db, {
     panelId: panel.id,
     categoryId: category.id,
     amount,
-    currency: 'USD',
+    currency,
     date,
   })
 }
@@ -50,6 +56,16 @@ describe('getYearDailyTotals', () => {
     // #then
     expect(rows).toEqual([{ date: '2026-03-02', currency: 'USD', total: 5400, count: 2 }])
   })
+})
+
+it('finds the largest expense in each currency within the year cutoff and selected route', async () => {
+  await spend(personalRouteId, 'Meals', 400, '2026-03-01')
+  const largestUsd = await spend(personalRouteId, 'Meals', 800, '2026-03-02')
+  const largestCad = await spend(personalRouteId, 'Meals', 1000, '2026-03-02', 'CAD')
+  await spend(personalRouteId, 'Meals', 1400, '2026-03-03')
+  await spend(businessRouteId, 'Tools', 2200, '2026-03-02')
+  const rows = await getYearExpensePeaks(db, personalRouteId, personalRouteId, '2026', '2026-03-02')
+  expect(rows.map(({ id }) => id).sort()).toEqual([largestUsd.id, largestCad.id].sort())
 })
 
 describe('getYearCategoryTotals', () => {

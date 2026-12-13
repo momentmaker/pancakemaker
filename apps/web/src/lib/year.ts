@@ -1,3 +1,5 @@
+import { daysInMonth } from './month'
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export interface HeatmapDay {
@@ -60,4 +62,16 @@ export function intensityLevel(value: number, max: number): 0 | 1 | 2 | 3 | 4 {
 export function yearOverYear(current: number, previous: number): number | null {
   if (previous <= 0) return null
   return Math.round(((current - previous) / previous) * 100)
+}
+
+export function yearDateAtCutoff(year: string, cutoff: string): string {
+  const month = `${year}-${cutoff.slice(5, 7)}`
+  const day = Math.min(Number(cutoff.slice(8)), daysInMonth(month))
+  return `${month}-${String(day).padStart(2, '0')}`
+}
+
+export function yearMonthTotals(spentByDay: ReadonlyMap<string, number>): number[] {
+  const months = Array<number>(12).fill(0)
+  for (const [date, amount] of spentByDay) months[Number(date.slice(5, 7)) - 1] += amount
+  return months
 }

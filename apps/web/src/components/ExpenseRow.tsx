@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { type ExpenseRow as ExpenseRowType, type CategoryRow } from '../db/queries'
 import { AmountDisplay } from './AmountDisplay'
 import { Badge } from './Badge'
+import { useExpenseEditor } from '../hooks/useExpenseEditor'
 
 interface ExpenseRowProps {
   expense: ExpenseRowType
@@ -56,6 +57,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
   },
   ref,
 ) {
+  const openEditor = useExpenseEditor()
   const [editingAmount, setEditingAmount] = useState(false)
   const [editValue, setEditValue] = useState('')
   const [editingDescription, setEditingDescription] = useState(false)
@@ -180,12 +182,13 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
 
   return (
     <div
+      id={`expense-${expense.id}`}
       data-kbd-item-id={expense.id}
       tabIndex={-1}
       aria-current={cursored ? true : undefined}
-      className={`flex items-center justify-between rounded-md border border-border-dim bg-bg-card px-4 py-3 transition-colors hover:border-border-glow ${cursored ? 'kbd-cursor' : ''}`}
+      className={`flex items-center justify-between rounded-md border border-border-dim bg-bg-card px-4 py-3 transition-colors hover:border-border-glow target:border-neon-cyan ${cursored ? 'kbd-cursor' : ''}`}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         {category && <Badge label={category.name} color={category.color} />}
         {editingDescription ? (
           <input
@@ -203,9 +206,15 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
           />
         ) : (
           <button
-            onClick={onUpdateDescription ? startEditingDescription : undefined}
-            className={`text-sm ${expense.description ? 'text-text-secondary' : 'text-text-muted/50 italic'} ${onUpdateDescription ? 'cursor-text transition-opacity hover:opacity-70' : ''}`}
-            title="Click to edit description"
+            onClick={
+              openEditor
+                ? () => openEditor(expense.id)
+                : onUpdateDescription
+                  ? startEditingDescription
+                  : undefined
+            }
+            className={`min-w-0 break-words text-left text-sm ${expense.description ? 'text-text-secondary' : 'text-text-muted/50 italic'} ${onUpdateDescription || openEditor ? 'transition-opacity hover:opacity-70' : ''}`}
+            title={openEditor ? 'Open expense details' : 'Click to edit description'}
           >
             {expense.description || 'add note'}
           </button>
@@ -236,7 +245,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
           </span>
         ))}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="ml-2 flex shrink-0 items-center gap-2">
         {editingAmount ? (
           <input
             ref={inputRef}
@@ -260,7 +269,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
             <AmountDisplay amount={expense.amount} currency={expense.currency} size="sm" />
           </button>
         )}
-        {onDuplicate && (
+        {onDuplicate && !openEditor && (
           <button
             onClick={runDuplicate}
             disabled={duplicating}
@@ -310,6 +319,15 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
               No
             </button>
           </div>
+        ) : openEditor ? (
+          <button
+            type="button"
+            onClick={() => openEditor(expense.id)}
+            className="grid size-11 place-items-center rounded-md text-text-secondary hover:bg-bg-elevated hover:text-neon-cyan"
+            aria-label="Expense actions"
+          >
+            ⋯
+          </button>
         ) : (
           <button
             onClick={offersStopRecurring ? startConfirm : confirmDelete}

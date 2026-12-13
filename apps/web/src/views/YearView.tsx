@@ -1,226 +1,418 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ActivityCalendar, type CalendarDay } from '../components/ActivityCalendar'
+import { AmountDisplay } from '../components/AmountDisplay'
+import { Card } from '../components/Card'
+import { EmptyState } from '../components/EmptyState'
+import { PeriodPicker } from '../components/PeriodPicker'
+import { ReportFrame, ReportSummary } from '../components/ReportFrame'
+import { UnconvertedNote } from '../components/UnconvertedNote'
 import { useDatabase } from '../db/DatabaseContext'
-import { useAppState } from '../hooks/useAppState'
-import { useSync } from '../sync/SyncContext'
-import { useExchangeRates } from '../hooks/useExchangeRates'
-import { useMonthScrub } from '../hooks/useMonthScrub'
-import { useRoutePrefix } from '../demo/demo-context'
 import {
   getYearCategoryTotals,
   getYearDailyTotals,
+  getYearExpensePeaks,
   type DailyTotalRow,
   type YearCategoryTotalRow,
+  type YearExpensePeak,
 } from '../db/year'
-import { heatmapWeeks, intensityLevel, noSpendStats, yearOverYear } from '../lib/year'
+import { useRoutePrefix } from '../demo/demo-context'
+import { useAppState } from '../hooks/useAppState'
+import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
+import { useExchangeRates } from '../hooks/useExchangeRates'
+import { useMonthScrub } from '../hooks/useMonthScrub'
 import { summarizeUnconverted } from '../lib/currency'
 import { formatCurrency } from '../lib/format'
-import { AmountDisplay } from '../components/AmountDisplay'
-import { Card } from '../components/Card'
-import { SparkBars } from '../components/SparkBars'
-import { UnconvertedNote } from '../components/UnconvertedNote'
+import { isMonth, localDateString } from '../lib/month'
+import { reportMonthName, reportPath, reportRouteIds, reportScope } from '../lib/reports'
+import {
+  heatmapWeeks,
+  intensityLevel,
+  noSpendStats,
+  yearDateAtCutoff,
+  yearMonthTotals,
+  yearOverYear,
+} from '../lib/year'
+import { useSync } from '../sync/SyncContext'
 
-const MONTH_LABELS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-]
-const LEVEL_OPACITY = [0, 0.25, 0.45, 0.7, 1]
-const TOP_CATEGORIES = 8
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const LEVEL_OPACITY = [0.06, 0.25, 0.45, 0.7, 1]
 
-function todayString(): string {
-  return new Date().toISOString().slice(0, 10)
+function monthAt(year: string, index: number) {
+  return `${year}-${String(index + 1).padStart(2, '0')}`
 }
 
 export function YearView() {
-  const params = useParams<{ year: string }>()
-  const year = params.year ?? String(new Date().getFullYear())
+  const { year: requestedYear } = useParams<{ year: string }>()
+  const [params] = useSearchParams()
+  const scope = reportScope(params.get('scope'))
+  const today = localDateString()
+  const thisMonth = today.slice(0, 7)
+  const thisYear = thisMonth.slice(0, 4)
+  const routeYear =
+    requestedYear && isMonth(`${requestedYear}-01`) && requestedYear <= thisYear
+      ? requestedYear
+      : undefined
+  const { month: browsingMonth, setMonth } = useBrowsingMonth(routeYear)
+  const month = browsingMonth <= thisMonth ? browsingMonth : thisMonth
+  const year = month.slice(0, 4)
+  const previousYear = String(Number(year) - 1)
+  const partialYear = year === thisYear
+  const cutoff = partialYear ? today : `${year}-12-31`
+  const previousCutoff = yearDateAtCutoff(previousYear, cutoff)
   const navigate = useNavigate()
   const prefix = useRoutePrefix()
   const db = useDatabase()
   const { personalRouteId, businessRouteId, baseCurrency } = useAppState()
+  const [firstRoute, secondRoute] = reportRouteIds(scope, personalRouteId, businessRouteId)
   const { dataVersion } = useSync()
   const { convert, canConvert } = useExchangeRates(baseCurrency)
 
-  useMonthScrub((delta) => navigate(`${prefix}/year/${Number(year) + delta}`))
+  function selectYear(nextYear: string, monthNumber = month.slice(5)) {
+    const next = `${nextYear}-${monthNumber}`
+    if (isMonth(next) && nextYear <= thisYear) {
+      navigate(reportPath(prefix, 'year', next <= thisMonth ? next : thisMonth, scope))
+    }
+  }
+  useMonthScrub((delta) => selectYear(String(Number(year) + delta)))
 
-  const [daily, setDaily] = useState<DailyTotalRow[]>([])
-  const [previous, setPrevious] = useState<DailyTotalRow[]>([])
-  const [categories, setCategories] = useState<YearCategoryTotalRow[]>([])
+  const viewKey = cutoff + '/' + firstRoute + '/' + secondRoute
+  const [data, setData] = useState<{
+    key: string
+    daily: DailyTotalRow[]
+    previous: DailyTotalRow[]
+    categories: YearCategoryTotalRow[]
+    peaks: YearExpensePeak[]
+  } | null>(null)
+  const [failedKey, setFailedKey] = useState<string | null>(null)
 
   useEffect(() => {
-    let cancelled = false
+    let active = true
+    setFailedKey(null)
     Promise.all([
-      getYearDailyTotals(db, personalRouteId, businessRouteId, year),
-      getYearDailyTotals(db, personalRouteId, businessRouteId, String(Number(year) - 1)),
-      getYearCategoryTotals(db, personalRouteId, businessRouteId, year),
+      getYearDailyTotals(db, firstRoute, secondRoute, year, cutoff),
+      getYearDailyTotals(db, firstRoute, secondRoute, previousYear, previousCutoff),
+      getYearCategoryTotals(db, firstRoute, secondRoute, year, cutoff),
+      getYearExpensePeaks(db, firstRoute, secondRoute, year, cutoff),
     ])
-      .then(([d, p, c]) => {
-        if (cancelled) return
-        setDaily(d)
-        setPrevious(p)
-        setCategories(c)
+      .then(([daily, previous, categories, peaks]) => {
+        if (active) setData({ key: viewKey, daily, previous, categories, peaks })
       })
-      .catch((err: unknown) => console.error(`Failed to load year ${year}:`, err))
+      .catch(() => {
+        if (active) setFailedKey(viewKey)
+      })
     return () => {
-      cancelled = true
+      active = false
     }
-  }, [db, personalRouteId, businessRouteId, year, dataVersion])
+  }, [
+    db,
+    firstRoute,
+    secondRoute,
+    year,
+    cutoff,
+    previousYear,
+    previousCutoff,
+    viewKey,
+    dataVersion,
+  ])
 
-  const spentByDay = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const row of daily) {
-      map.set(row.date, (map.get(row.date) ?? 0) + convert(row.total, row.currency))
+  const stats = useMemo(() => {
+    if (data?.key !== viewKey) return null
+    const days = new Map<string, CalendarDay>()
+    const spentByDay = new Map<string, number>()
+    const loggedDays = new Map<string, number>()
+    for (const row of data.daily) {
+      const day = days.get(row.date) ?? { amount: 0, count: 0, missingRates: false }
+      day.amount += convert(row.total, row.currency)
+      day.count += row.count
+      day.missingRates ||= !canConvert(row.currency)
+      days.set(row.date, day)
+      spentByDay.set(row.date, day.amount)
+      loggedDays.set(row.date, day.count)
     }
-    return map
-  }, [daily, convert])
-
-  const total = useMemo(() => [...spentByDay.values()].reduce((a, b) => a + b, 0), [spentByDay])
-  const previousTotal = useMemo(
-    () => previous.reduce((sum, r) => sum + convert(r.total, r.currency), 0),
-    [previous, convert],
-  )
-  const change = yearOverYear(total, previousTotal)
-
-  const months = useMemo(() => {
-    const sums = Array.from({ length: 12 }, () => 0)
-    for (const [date, value] of spentByDay) sums[Number(date.slice(5, 7)) - 1] += value
-    return sums.map((value, i) => ({ label: MONTH_LABELS[i], value }))
-  }, [spentByDay])
-
-  const topCategories = useMemo(() => {
-    const map = new Map<string, { name: string; color: string; route: string; amount: number }>()
-    for (const row of categories) {
-      const entry = map.get(row.category_id) ?? {
+    const months = yearMonthTotals(spentByDay)
+    const total = months.reduce((sum, amount) => sum + amount, 0)
+    const unconverted = summarizeUnconverted(data.daily, canConvert)
+    const previousIncomplete = data.previous.some(({ currency }) => !canConvert(currency))
+    const previousTotal = data.previous.reduce(
+      (sum, row) => sum + convert(row.total, row.currency),
+      0,
+    )
+    const change =
+      unconverted.count === 0 && !previousIncomplete && data.daily.length > 0
+        ? yearOverYear(total, previousTotal)
+        : null
+    const categories = new Map<
+      string,
+      { id: string; name: string; color: string; route: string; amount: number }
+    >()
+    for (const row of data.categories) {
+      const category = categories.get(row.category_id) ?? {
+        id: row.category_id,
         name: row.name,
         color: row.color,
         route: row.route_type,
         amount: 0,
       }
-      entry.amount += convert(row.total, row.currency)
-      map.set(row.category_id, entry)
+      category.amount += convert(row.total, row.currency)
+      categories.set(row.category_id, category)
     }
-    return [...map.values()].sort((a, b) => b.amount - a.amount).slice(0, TOP_CATEGORIES)
-  }, [categories, convert])
-
-  const weeks = useMemo(() => heatmapWeeks(year, spentByDay), [year, spentByDay])
-  const maxDay = Math.max(...spentByDay.values(), 0)
-  const streaks = noSpendStats(year, spentByDay, todayString())
+    const peak = data.peaks
+      .filter(({ currency }) => canConvert(currency))
+      .sort((a, b) => convert(b.amount, b.currency) - convert(a.amount, a.currency))[0]
+    return {
+      total,
+      months,
+      days,
+      spentByDay,
+      unconverted,
+      previousIncomplete,
+      change,
+      peak,
+      maxDay: Math.max(0, ...spentByDay.values()),
+      topCategories: [...categories.values()]
+        .filter(({ amount }) => amount > 0)
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 8),
+      streaks: noSpendStats(year, loggedDays, cutoff),
+      usesConversion: [...data.daily, ...data.previous].some(
+        ({ currency }) => currency !== baseCurrency && canConvert(currency),
+      ),
+    }
+  }, [data, viewKey, cutoff, year, baseCurrency, convert, canConvert])
+  const maxMonth = Math.max(0, ...(stats?.months ?? []))
+  const activeMonth = Number(month.slice(5)) - 1
+  const cutoffLabel = new Date(cutoff + 'T12:00:00').toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  })
+  const previousCutoffLabel = new Date(previousCutoff + 'T12:00:00').toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  })
+  const yearContext = !partialYear
+    ? year
+    : stats?.change == null
+      ? `Through ${cutoffLabel}`
+      : cutoffLabel === previousCutoffLabel
+        ? `Through ${cutoffLabel} in both years`
+        : `Through ${cutoffLabel} vs ${previousCutoffLabel}`
 
   return (
-    <div>
-      <div className="flex items-center gap-3">
-        <Link
-          to={`${prefix}/year/${Number(year) - 1}`}
-          aria-label="Previous year"
-          className="text-text-muted transition-colors hover:text-neon-cyan"
-        >
-          ‹
-        </Link>
-        <h1 className="font-mono text-2xl font-bold text-neon-cyan">{year} in pancakes</h1>
-        <Link
-          to={`${prefix}/year/${Number(year) + 1}`}
-          aria-label="Next year"
-          className="text-text-muted transition-colors hover:text-neon-cyan"
-        >
-          ›
-        </Link>
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-baseline gap-3">
-        <AmountDisplay amount={total} currency={baseCurrency} size="lg" />
-        {change !== null && (
-          <span
-            className={`font-mono text-xs font-semibold ${change > 0 ? 'text-neon-orange' : 'text-neon-cyan'}`}
-          >
-            {change > 0 ? '+' : ''}
-            {change}% vs {Number(year) - 1}
-          </span>
-        )}
-      </div>
-      <UnconvertedNote summary={summarizeUnconverted(daily, canConvert)} />
-
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        <Card>
-          <h2 className="mb-3 font-mono text-sm font-semibold text-text-secondary">By month</h2>
-          <SparkBars data={months} color="#00ffcc" currency={baseCurrency} highlightLast={false} />
-        </Card>
-        <Card>
-          <h2 className="font-mono text-sm font-semibold text-text-secondary">No-spend days</h2>
-          <p className="mt-2 font-mono text-2xl font-semibold text-text-primary">
-            {streaks.noSpendDays}
-          </p>
-          <p className="mt-1 font-mono text-xs text-text-muted">
-            longest streak: {streaks.longestStreak} {streaks.longestStreak === 1 ? 'day' : 'days'}
-          </p>
-        </Card>
-      </div>
-
-      <Card className="mt-4">
-        <h2 className="mb-3 font-mono text-sm font-semibold text-text-secondary">Every day</h2>
-        <div className="overflow-x-auto">
-          <div className="flex gap-[3px]" role="img" aria-label={`Daily spending in ${year}`}>
-            {weeks.map((week, w) => (
-              <div key={w} className="flex flex-col gap-[3px]">
-                {week.map((day, d) =>
-                  day ? (
-                    <div
-                      key={d}
-                      title={`${day.date}: ${formatCurrency(day.value, baseCurrency)}`}
-                      className="h-2.5 w-2.5 rounded-sm bg-neon-cyan"
-                      style={{
-                        opacity: LEVEL_OPACITY[intensityLevel(day.value, maxDay)] || 0.06,
-                      }}
-                    />
-                  ) : (
-                    <div key={d} className="h-2.5 w-2.5" />
-                  ),
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      </Card>
-
-      {topCategories.length > 0 && (
-        <Card className="mt-4">
-          <h2 className="mb-3 font-mono text-sm font-semibold text-text-secondary">
-            Top categories
-          </h2>
-          <div className="flex flex-col gap-2">
-            {topCategories.map((c) => (
-              <div key={`${c.route}-${c.name}`}>
-                <div className="flex items-baseline justify-between text-sm">
-                  <span className="text-text-secondary">
-                    {c.name}
-                    <span className="ml-1.5 font-mono text-[10px] text-text-muted">{c.route}</span>
-                  </span>
-                  <AmountDisplay amount={c.amount} currency={baseCurrency} size="sm" />
+    <ReportFrame
+      title="Yearly review"
+      period="year"
+      month={month}
+      scope={scope}
+      picker={
+        <PeriodPicker
+          unit="year"
+          label={year}
+          previous={() => selectYear(previousYear)}
+          next={() => selectYear(String(Number(year) + 1))}
+          previousDisabled={year === '1900'}
+          nextDisabled={partialYear}
+          goToCurrent={partialYear ? undefined : () => selectYear(thisYear, thisMonth.slice(5))}
+          wide
+        />
+      }
+    >
+      {failedKey === viewKey ? (
+        <p role="alert" className="text-sm text-red-400">
+          Couldn’t load this review. Try choosing another year.
+        </p>
+      ) : !stats ? (
+        <p role="status" className="text-sm text-text-secondary">
+          Loading review…
+        </p>
+      ) : (
+        <>
+          <ReportSummary
+            label={partialYear ? 'Spent so far' : 'Total logged'}
+            amount={stats.total}
+            currency={baseCurrency}
+            context={yearContext}
+            change={
+              stats.change === null
+                ? undefined
+                : {
+                    text: `${stats.change > 0 ? '+' : ''}${stats.change}% vs ${previousYear}`,
+                    direction: stats.change,
+                  }
+            }
+          />
+          <UnconvertedNote summary={stats.unconverted} />
+          {stats.previousIncomplete && (
+            <p className="text-xs text-text-secondary">
+              The {previousYear} comparison needs more exchange rates.
+            </p>
+          )}
+          {stats.usesConversion && (
+            <p className="text-xs text-text-secondary">
+              Converted amounts use the latest available exchange rates.
+            </p>
+          )}
+          {stats.days.size === 0 ? (
+            <EmptyState message="No expenses logged for this year." />
+          ) : (
+            <>
+              <Card>
+                <h2 className="font-mono text-sm font-semibold text-text-primary">
+                  Spending by month
+                </h2>
+                <div
+                  role="group"
+                  aria-label="Select a month"
+                  className="mt-3 grid grid-cols-12 gap-1 max-[350px]:grid-cols-6"
+                >
+                  {stats.months.map((amount, index) => {
+                    const value = monthAt(year, index)
+                    const isActive = value === month
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        disabled={value > thisMonth}
+                        aria-pressed={isActive}
+                        aria-label={`${reportMonthName(value)}, ${formatCurrency(amount, baseCurrency)}`}
+                        onClick={() => setMonth(value)}
+                        className="flex min-h-20 min-w-0 flex-col items-center justify-end gap-1 rounded-md px-0.5 pb-1 font-mono text-[10px] text-text-secondary hover:bg-bg-elevated aria-pressed:bg-neon-cyan/12 aria-pressed:text-neon-cyan disabled:text-text-muted"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-3/5 max-w-8 rounded-t-sm ${value > thisMonth ? 'bg-border-dim' : isActive ? 'bg-neon-cyan' : 'bg-neon-cyan/45'}`}
+                          style={{
+                            height: Math.max(3, maxMonth > 0 ? (amount / maxMonth) * 54 : 0),
+                          }}
+                        />
+                        {MONTHS[index]}
+                      </button>
+                    )
+                  })}
                 </div>
-                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-bg-primary/50">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border-dim pt-3">
+                  <div>
+                    <p className="text-xs text-text-secondary">
+                      {reportMonthName(month)}
+                      {month === thisMonth ? ' so far' : ''}
+                    </p>
+                    <AmountDisplay amount={stats.months[activeMonth]} currency={baseCurrency} />
+                  </div>
+                  <Link
+                    data-fhint
+                    to={reportPath(prefix, 'month', month, scope)}
+                    className="inline-flex min-h-10 items-center font-mono text-xs font-medium text-neon-cyan hover:underline"
+                  >
+                    Review {reportMonthName(month)} →
+                  </Link>
+                </div>
+              </Card>
+              <ActivityCalendar
+                month={month}
+                throughDate={cutoff}
+                days={stats.days}
+                currency={baseCurrency}
+                footer={
+                  <p className="text-xs text-text-secondary">
+                    <strong className="text-text-primary">{stats.streaks.noSpendDays}</strong> days
+                    with no expenses logged this year · Longest streak {stats.streaks.longestStreak}{' '}
+                    {stats.streaks.longestStreak === 1 ? 'day' : 'days'}
+                  </p>
+                }
+              />
+              {stats.peak && (
+                <Card>
+                  <h2 className="mb-2 font-mono text-sm font-semibold text-neon-amber">
+                    Biggest Pancake
+                  </h2>
+                  <Link
+                    to={`${prefix}/${stats.peak.route_type}/panel/${stats.peak.panel_id}?month=${stats.peak.date.slice(0, 7)}`}
+                    className="flex flex-wrap items-baseline justify-between gap-2 hover:text-neon-cyan"
+                  >
+                    <span className="min-w-0 wrap-break-word">
+                      {stats.peak.description || stats.peak.category_name}
+                      <small className="block text-xs capitalize text-text-secondary">
+                        {reportMonthName(stats.peak.date.slice(0, 7))} · {stats.peak.route_type}
+                      </small>
+                    </span>
+                    <AmountDisplay amount={stats.peak.amount} currency={stats.peak.currency} />
+                  </Link>
+                </Card>
+              )}
+              {stats.topCategories.length > 0 && (
+                <Card>
+                  <h2 className="mb-3 font-mono text-sm font-semibold text-text-primary">
+                    Top categories
+                  </h2>
+                  <ul className="space-y-3">
+                    {stats.topCategories.map((category) => (
+                      <li key={category.id}>
+                        <div className="flex items-baseline justify-between gap-2 text-sm">
+                          <span className="min-w-0 wrap-break-word">
+                            {category.name}{' '}
+                            <span className="ml-1 text-xs capitalize text-text-secondary">
+                              {category.route}
+                            </span>
+                          </span>
+                          <AmountDisplay
+                            amount={category.amount}
+                            currency={baseCurrency}
+                            size="sm"
+                          />
+                        </div>
+                        <div
+                          className="mt-1 h-1.5 overflow-hidden rounded-full bg-bg-primary/50"
+                          aria-hidden="true"
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${stats.total > 0 ? (category.amount / stats.total) * 100 : 0}%`,
+                              backgroundColor: category.color,
+                              opacity: 0.75,
+                            }}
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+              <details className="hidden rounded-lg border border-border-dim bg-bg-card p-4 md:block">
+                <summary className="cursor-pointer font-mono text-sm font-semibold text-text-primary">
+                  Full-year activity
+                </summary>
+                <div className="mt-3 overflow-x-auto">
                   <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${total > 0 ? (c.amount / total) * 100 : 0}%`,
-                      backgroundColor: c.color,
-                      opacity: 0.7,
-                    }}
-                  />
+                    className="flex gap-[3px]"
+                    role="img"
+                    aria-label={`Daily spending in ${year}`}
+                  >
+                    {heatmapWeeks(year, stats.spentByDay).map((week, i) => (
+                      <div key={i} className="flex shrink-0 flex-col gap-[3px]">
+                        {week.map((day, d) =>
+                          day && day.date <= cutoff ? (
+                            <div
+                              key={d}
+                              title={`${day.date}: ${formatCurrency(day.value, baseCurrency)}`}
+                              className="size-2.5 rounded-sm bg-neon-cyan"
+                              style={{
+                                opacity: LEVEL_OPACITY[intensityLevel(day.value, stats.maxDay)],
+                              }}
+                            />
+                          ) : (
+                            <div key={d} className="size-2.5" />
+                          ),
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        </Card>
+              </details>
+            </>
+          )}
+        </>
       )}
-    </div>
+    </ReportFrame>
   )
 }

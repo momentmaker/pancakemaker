@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { rankWithin } from '../lib/command-palette/fuzzy'
 import {
   COMMAND_GROUP_ORDER,
@@ -13,6 +13,7 @@ interface CommandPaletteProps {
   open: boolean
   items: CommandItem[]
   onClose: () => void
+  searchExpenses?: (query: string) => Promise<CommandItem[]>
 }
 
 // Empty-query default set: routes + a few recent expenses + actions — useful
@@ -24,19 +25,26 @@ function defaultSet(items: CommandItem[]): CommandItem[] {
   return [...routes, ...recent, ...actions]
 }
 
-export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
+export function CommandPalette({ open, items, onClose, searchExpenses }: CommandPaletteProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
+  const [search, setSearch] = useState<{
+    query: string
+    items: CommandItem[]
+    failed: boolean
+  } | null>(null)
+  const phrase = query.trim()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
     if (open) {
       setQuery('')
       setHighlight(0)
+      setSearch(null)
       if (!dialog.open && typeof dialog.showModal === 'function') dialog.showModal()
       inputRef.current?.focus()
     } else if (dialog.open && typeof dialog.close === 'function') {
@@ -44,11 +52,36 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
     }
   }, [open])
 
-  const visible = useMemo<CommandItem[]>(
-    () =>
-      query.trim() === '' ? defaultSet(items) : rankWithin(query, items, (item) => item.matchText),
-    [query, items],
-  )
+  useEffect(() => {
+    if (!open || !phrase || !searchExpenses) return
+    let active = true
+    const timer = setTimeout(() => {
+      searchExpenses(phrase).then(
+        (items) => {
+          if (active) setSearch({ query: phrase, items, failed: false })
+        },
+        () => {
+          if (active) setSearch({ query: phrase, items: [], failed: true })
+        },
+      )
+    }, 140)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [open, phrase, searchExpenses])
+
+  const visible = useMemo<CommandItem[]>(() => {
+    if (!phrase) return defaultSet(items)
+    const found = search?.query === phrase ? search.items : []
+    const alreadyFound = new Set(found.map((item) => item.id))
+    return [
+      ...rankWithin(phrase, items, (item) => item.matchText).filter(
+        (item) => !alreadyFound.has(item.id),
+      ),
+      ...found,
+    ]
+  }, [phrase, items, search])
 
   useEffect(() => {
     setHighlight(0)
@@ -89,8 +122,11 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
   function runAt(index: number) {
     const item = visible[index]
     if (!item) return
-    item.run()
+    // Restore focus from the native dialog before the destination focuses its expense.
+    const dialog = dialogRef.current
+    if (dialog?.open && typeof dialog.close === 'function') dialog.close()
     onClose()
+    item.run()
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -117,25 +153,37 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
       // stand the global shortcut layer down forever.
       data-kbd-popover-open={open ? '' : undefined}
       onCancel={(e) => {
-        // Stop the native auto-close so React owns the close; the Esc keydown
-        // handler (below) drives onClose, avoiding a double call.
         e.preventDefault()
+        onClose()
       }}
-      className="m-auto w-full max-w-lg rounded-lg border border-border-dim bg-bg-secondary p-0 text-text-primary backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+      className="mx-auto mt-[max(0.75rem,env(safe-area-inset-top))] mb-auto w-[calc(100%-1.5rem)] max-w-lg rounded-lg border border-border-dim bg-bg-secondary p-0 text-text-primary backdrop:bg-black/60 backdrop:backdrop-blur-sm sm:my-auto"
     >
       <div onKeyDown={handleKeyDown} className="flex flex-col">
-        <input
-          ref={inputRef}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Jump to anything…"
-          aria-label="Command palette"
-          role="combobox"
-          aria-expanded={true}
-          aria-controls={LISTBOX_ID}
-          aria-activedescendant={activeId}
-          className="border-b border-border-dim bg-transparent px-4 py-3 font-mono text-base text-text-primary placeholder:text-text-muted focus:outline-none"
-        />
+        <div className="flex items-center border-b border-border-dim">
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => {
+              setSearch(null)
+              setQuery(e.target.value)
+            }}
+            placeholder="Find expenses or jump to a page…"
+            aria-label="Command palette"
+            role="combobox"
+            aria-expanded={true}
+            aria-controls={LISTBOX_ID}
+            aria-activedescendant={activeId}
+            className="min-w-0 flex-1 bg-transparent px-4 py-3 text-base text-text-primary placeholder:text-text-secondary focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close search"
+            className="grid size-11 shrink-0 place-items-center text-text-secondary hover:text-text-primary"
+          >
+            ✕
+          </button>
+        </div>
         <div
           ref={listRef}
           id={LISTBOX_ID}
@@ -143,7 +191,13 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
           className="max-h-[60vh] overflow-y-auto py-1"
         >
           {visible.length === 0 ? (
-            <div className="px-4 py-3 text-sm text-text-muted">No results for “{query}”</div>
+            <div role="status" className="px-4 py-3 text-sm text-text-secondary">
+              {searchExpenses && search?.query !== phrase
+                ? 'Searching expenses…'
+                : search?.failed
+                  ? 'Couldn’t search expenses. Try again.'
+                  : `No results for “${query}”`}
+            </div>
           ) : (
             grouped.map(({ group, entries }) => (
               <div key={group} role="presentation">
@@ -163,7 +217,7 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
                     data-cmd-index={index}
                     onMouseMove={() => setHighlight(index)}
                     onClick={() => runAt(index)}
-                    className={`flex w-full items-baseline justify-between gap-3 px-4 py-1.5 text-left text-sm transition-colors ${
+                    className={`flex min-h-11 w-full items-baseline justify-between gap-3 px-4 py-2 text-left text-sm transition-colors ${
                       index === activeIndex
                         ? 'bg-neon-cyan/10 text-neon-cyan'
                         : 'text-text-secondary hover:bg-bg-elevated hover:text-text-primary'
@@ -171,7 +225,7 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
                   >
                     <span className="truncate">{item.label}</span>
                     {item.sublabel && (
-                      <span className="shrink-0 font-mono text-xs text-text-muted">
+                      <span className="max-w-[54%] text-right font-mono text-xs text-text-secondary">
                         {item.sublabel}
                       </span>
                     )}

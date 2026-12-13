@@ -1,6 +1,8 @@
 import { Outlet, NavLink, useParams, useNavigate, useMatch } from 'react-router-dom'
 import { DemoAppProvider } from './demo-provider.js'
 import { UndoProvider } from '../hooks/useUndo.js'
+import { ExpenseEditorProvider } from '../hooks/useExpenseEditor.js'
+import { BrowsingMonthProvider } from '../hooks/useBrowsingMonth.js'
 import { useDemoContext, isDemoSubdomain } from './demo-context.js'
 import { DemoSummaryCard } from './demo-summary-card.js'
 import { PERSONA_LIST } from './demo-personas.js'
@@ -177,9 +179,13 @@ export function DemoLayout() {
 
   return (
     <DemoAppProvider personaSlug={persona}>
-      <UndoProvider>
-        <DemoContent />
-      </UndoProvider>
+      <BrowsingMonthProvider key={persona}>
+        <UndoProvider>
+          <ExpenseEditorProvider>
+            <DemoContent />
+          </ExpenseEditorProvider>
+        </UndoProvider>
+      </BrowsingMonthProvider>
     </DemoAppProvider>
   )
 }

@@ -10,6 +10,7 @@ import { useCategories } from '../hooks/useCategories'
 import { useExchangeRates } from '../hooks/useExchangeRates'
 import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
 import { useMonthScrub } from '../hooks/useMonthScrub'
+import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths } from '../lib/month'
 import {
   getPanelsByRoute,
@@ -27,11 +28,6 @@ import { UnconvertedNote } from '../components/UnconvertedNote'
 import { summarizeUnconverted } from '../lib/currency'
 import { SparkBars } from '../components/SparkBars'
 
-function currentMonth(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
 function monthLabel(month: string): string {
   const [y, m] = month.split('-')
   return new Date(parseInt(y), parseInt(m) - 1).toLocaleDateString('en-US', { month: 'short' })
@@ -46,18 +42,8 @@ export function CategoryDetail() {
   const routeId = routeType === 'personal' ? personalRouteId : businessRouteId
   const db = useDatabase()
 
-  // A command-palette jump to a recent expense passes the expense's month so the
-  // target row is rendered (the cursor then lands on it); otherwise current month.
-  const [month, setMonth] = useState<string>(
-    () => (location.state as { month?: string } | null)?.month ?? currentMonth(),
-  )
-  // React Router reuses this instance across category→category navigation, so the
-  // lazy initializer above won't re-run — re-seed the month on each navigation.
-  useEffect(() => {
-    const stateMonth = (location.state as { month?: string } | null)?.month
-    if (stateMonth) setMonth(stateMonth)
-  }, [location.key])
-  useMonthScrub((delta) => setMonth((m) => addMonths(m, delta)))
+  const { month, setMonth } = useBrowsingMonth()
+  useMonthScrub((delta) => setMonth(addMonths(month, delta)))
   const [trend, setTrend] = useState<MonthlyTotal[]>([])
   const [panels, setPanels] = useState<PanelRow[]>([])
   const [allPanels, setAllPanels] = useState<PanelRow[]>([])

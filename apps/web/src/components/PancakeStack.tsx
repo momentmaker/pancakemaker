@@ -1,233 +1,288 @@
-import { useState, useMemo } from 'react'
-import { formatCurrency } from '../lib/format'
-
-interface PancakeLayer {
-  name: string
-  color: string
-  amount: number
-}
+import { useState, type CSSProperties } from 'react'
+import { Link } from 'react-router-dom'
+import type { DashboardExpenseRow } from '../db/queries'
+import { useRoutePrefix } from '../demo/demo-context'
+import type { CategorySpend } from '../hooks/useDashboardStats'
+import { formatCurrency, formatSpendingChange } from '../lib/format'
+import { REPORT_SCOPES, type ReportScope } from '../lib/reports'
+import { AmountDisplay } from './AmountDisplay'
+import { EmptyState } from './EmptyState'
+import './pancake-stack.css'
 
 interface PancakeStackProps {
-  layers: PancakeLayer[]
+  layers: CategorySpend[]
+  peaks: Record<ReportScope, DashboardExpenseRow | null>
   currency: string
+  month: string
+  period: string
+  personalRouteId: string
 }
 
-const CENTER_X = 200
-const MAX_RX = 145
-const MIN_RX = 65
-const RY = 28
-const LAYER_SPACING = 42
-const PADDING_TOP = 70
-const PADDING_BOTTOM = 50
+interface StackLayer {
+  id: string
+  name: string
+  route?: CategorySpend['route']
+  color: string
+  amount: number
+  previousAmount: number | null
+  categories: CategorySpend[]
+}
 
-export function PancakeStack({ layers, currency }: PancakeStackProps) {
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
+const MAX_LAYERS = 5
 
-  const sorted = useMemo(() => [...layers].sort((a, b) => b.amount - a.amount), [layers])
-
-  const maxAmount = sorted[0]?.amount ?? 1
-  const totalHeight = PADDING_TOP + sorted.length * LAYER_SPACING + PADDING_BOTTOM
-
-  const pancakes = useMemo(() => {
-    return sorted.map((layer, i) => {
-      const proportion = layer.amount / maxAmount
-      const rx = MIN_RX + (MAX_RX - MIN_RX) * proportion
-      const y = totalHeight - PADDING_BOTTOM - i * LAYER_SPACING
-      return { ...layer, rx, y, i }
+function stackLayers(categories: CategorySpend[]): StackLayer[] {
+  const primary = categories.length <= MAX_LAYERS ? categories : categories.slice(0, MAX_LAYERS - 1)
+  const layers: StackLayer[] = primary.map((category) => ({ ...category, categories: [category] }))
+  const other = categories.slice(primary.length)
+  if (other.length > 0) {
+    layers.push({
+      id: 'other',
+      name: 'Other categories',
+      color: '#9caccf',
+      amount: other.reduce((sum, category) => sum + category.amount, 0),
+      previousAmount: other.some((category) => category.previousAmount === null)
+        ? null
+        : other.reduce((sum, category) => sum + (category.previousAmount ?? 0), 0),
+      categories: other,
     })
-  }, [sorted, maxAmount, totalHeight])
+  }
+  return layers.sort((a, b) => b.amount - a.amount)
+}
 
-  const topPancake = pancakes[pancakes.length - 1]
+function layerName(layer: StackLayer) {
+  return layer.route
+    ? `${layer.name} · ${layer.route === 'personal' ? 'Personal' : 'Business'}`
+    : layer.name
+}
+
+export default function PancakeStack({
+  layers: categories,
+  peaks,
+  currency,
+  month,
+  period,
+  personalRouteId,
+}: PancakeStackProps) {
+  const prefix = useRoutePrefix()
+  const [scope, setScope] = useState<ReportScope>('all')
+  const [selection, setSelection] = useState<string | null>(null)
+
+  const layers = stackLayers(
+    categories.filter(
+      (category) => category.amount > 0 && (scope === 'all' || category.route === scope),
+    ),
+  )
+  const selected = layers.find(({ id }) => id === selection) ?? layers[0]
+  const total = layers.reduce((sum, layer) => sum + layer.amount, 0)
+  const biggest = peaks[scope]
+  const route = biggest?.route_id === personalRouteId ? 'personal' : 'business'
+  const difference =
+    !selected || selected.previousAmount === null ? null : selected.amount - selected.previousAmount
+
+  const categoryPath = (category: CategorySpend) =>
+    `${prefix}/${category.route}/category/${category.id}?month=${month}`
 
   return (
-    <svg
-      viewBox={`0 0 400 ${totalHeight}`}
-      className="mx-auto w-full max-w-sm"
-      role="img"
-      aria-label="Pancake stack showing category spending"
-    >
-      <defs>
-        <filter id="ps-glow" x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur" />
-          <feComposite in="SourceGraphic" in2="blur" operator="over" />
-        </filter>
-        <filter id="ps-outer" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur in="SourceAlpha" stdDeviation="10" result="blur" />
-          <feFlood floodColor="#00ffcc" floodOpacity="0.2" result="color" />
-          <feComposite in="color" in2="blur" operator="in" result="glow" />
-          <feMerge>
-            <feMergeNode in="glow" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-        <linearGradient id="ps-syrup" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#D4A030" stopOpacity="0.7" />
-          <stop offset="100%" stopColor="#8B6914" stopOpacity="0.2" />
-        </linearGradient>
-      </defs>
-
-      {/* Plate shadow */}
-      <ellipse
-        cx={CENTER_X}
-        cy={totalHeight - PADDING_BOTTOM + 20}
-        rx={160}
-        ry={18}
-        fill="#00ffcc"
-        opacity="0.04"
-      />
-      <ellipse
-        cx={CENTER_X}
-        cy={totalHeight - PADDING_BOTTOM + 16}
-        rx={140}
-        ry={12}
-        fill="#00ffcc"
-        opacity="0.06"
-      />
-
-      {/* Syrup drips */}
-      {pancakes.length > 2 && (
-        <g filter="url(#ps-glow)" opacity="0.5">
-          <path
-            d={`M${CENTER_X - pancakes[pancakes.length - 1].rx + 15} ${topPancake.y} Q${CENTER_X - pancakes[pancakes.length - 1].rx + 5} ${topPancake.y + 50} ${CENTER_X - pancakes[Math.floor(pancakes.length / 2)].rx + 10} ${pancakes[Math.floor(pancakes.length / 2)].y}`}
-            stroke="url(#ps-syrup)"
-            strokeWidth="5"
-            strokeLinecap="round"
-            fill="none"
-          />
-          <path
-            d={`M${CENTER_X + pancakes[pancakes.length - 1].rx - 12} ${topPancake.y + 5} Q${CENTER_X + pancakes[pancakes.length - 1].rx + 2} ${topPancake.y + 60} ${CENTER_X + pancakes[0].rx - 8} ${pancakes[0].y - 10}`}
-            stroke="url(#ps-syrup)"
-            strokeWidth="4"
-            strokeLinecap="round"
-            fill="none"
-          />
-        </g>
-      )}
-
-      {/* Pancake layers — bottom to top */}
-      {pancakes.map((p) => {
-        const isHovered = hoveredIndex === p.i
-        const fillOpacity = isHovered ? 0.55 : 0.35
-        const strokeOpacity = isHovered ? 1 : 0.7
-        const strokeWidth = isHovered ? 2.5 : 1.5
-
-        return (
-          <g
-            key={p.name}
-            filter="url(#ps-glow)"
-            onMouseEnter={() => setHoveredIndex(p.i)}
-            onMouseLeave={() => setHoveredIndex(null)}
-            style={{ cursor: 'pointer' }}
-          >
-            {/* Pancake body */}
-            <ellipse cx={CENTER_X} cy={p.y} rx={p.rx} ry={RY} fill="#12121a" />
-            <ellipse
-              cx={CENTER_X}
-              cy={p.y}
-              rx={p.rx}
-              ry={RY}
-              fill={p.color}
-              opacity={fillOpacity}
-            />
-            <ellipse
-              cx={CENTER_X}
-              cy={p.y}
-              rx={p.rx}
-              ry={RY}
-              fill="none"
-              stroke={p.color}
-              strokeWidth={strokeWidth}
-              opacity={strokeOpacity}
-            />
-
-            {/* Category label on pancake */}
-            <text
-              x={CENTER_X}
-              y={p.y + 1}
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fill={p.color}
-              fontSize="11"
-              fontFamily="'JetBrains Mono', monospace"
-              fontWeight="600"
-              opacity={isHovered ? 1 : 0.8}
+    <>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="Stack spending scope" className="flex flex-wrap gap-1">
+          {REPORT_SCOPES.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              aria-pressed={choice === scope}
+              className="min-h-10 rounded-md border border-transparent px-3 font-mono text-xs capitalize text-text-secondary hover:text-text-primary aria-pressed:border-border-glow aria-pressed:bg-neon-cyan/10 aria-pressed:text-neon-cyan"
+              onClick={() => setScope(choice)}
             >
-              {p.name.length > 14 ? p.name.slice(0, 12) + '..' : p.name}
-            </text>
-          </g>
-        )
-      })}
+              {choice}
+            </button>
+          ))}
+        </div>
+        {selected && (
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-xs text-text-secondary">In this stack</span>
+            <AmountDisplay amount={total} currency={currency} size="sm" />
+          </div>
+        )}
+      </div>
 
-      {/* Butter pat on top */}
-      {topPancake && (
-        <g filter="url(#ps-outer)">
-          <rect
-            x={CENTER_X - 16}
-            y={topPancake.y - RY - 10}
-            width={32}
-            height={10}
-            rx={3}
-            fill="#12121a"
+      {!selected ? (
+        <div className="mt-3">
+          <EmptyState
+            message={`No ${scope === 'all' ? '' : scope + ' '}spending to stack this month.`}
           />
-          <rect
-            x={CENTER_X - 16}
-            y={topPancake.y - RY - 10}
-            width={32}
-            height={10}
-            rx={3}
-            fill="#fbbf24"
-            opacity="0.3"
-          />
-          <rect
-            x={CENTER_X - 16}
-            y={topPancake.y - RY - 10}
-            width={32}
-            height={10}
-            rx={3}
-            fill="none"
-            stroke="#fbbf24"
-            strokeWidth="1.5"
-            opacity="0.7"
-          />
-        </g>
-      )}
-
-      {/* Hover tooltip */}
-      {hoveredIndex !== null &&
-        pancakes[hoveredIndex] &&
-        (() => {
-          const p = pancakes.find((pk) => pk.i === hoveredIndex)!
-          const tooltipY = p.y - RY - 22
-          const text = `${p.name}: ${formatCurrency(p.amount, currency)}`
-          const textWidth = text.length * 7.5
-          const boxWidth = textWidth + 20
-          return (
-            <g>
-              <rect
-                x={CENTER_X - boxWidth / 2}
-                y={tooltipY - 14}
-                width={boxWidth}
-                height={24}
-                rx={6}
-                fill="#1a1a2e"
-                stroke={p.color}
-                strokeWidth="1"
-                opacity="0.95"
+        </div>
+      ) : (
+        <div className="mt-3 grid min-w-0 gap-4 md:grid-cols-[1.1fr_minmax(0,1fr)] md:items-start">
+          <div className="min-w-0 rounded-xl border border-border-dim bg-bg-primary/40">
+            <div
+              className="pancake-stage"
+              role="group"
+              aria-label="Pancake layers"
+              style={{ '--layer-count': layers.length } as CSSProperties}
+            >
+              <div className="pancake-plate" aria-hidden="true" />
+              {layers.map((layer, index) => (
+                <button
+                  key={layer.id}
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`${layerName(layer)}, ${formatCurrency(layer.amount, currency)}`}
+                  aria-pressed={selected.id === layer.id}
+                  className="pancake-layer"
+                  style={
+                    {
+                      '--layer-color': layer.color,
+                      '--layer-index': index,
+                      '--layer-width': `${47 + (layer.amount / layers[0].amount) * 34}%`,
+                    } as CSSProperties
+                  }
+                  onClick={() => setSelection(layer.id)}
+                >
+                  <span className="pancake-slice" aria-hidden="true" />
+                </button>
+              ))}
+              {biggest && <div className="pancake-butter" aria-hidden="true" />}
+            </div>
+            <div
+              className="flex min-w-0 items-center justify-center gap-2 px-3 pb-3 text-center font-mono text-xs text-text-secondary"
+              aria-hidden="true"
+            >
+              <span
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: selected.color }}
               />
-              <text
-                x={CENTER_X}
-                y={tooltipY}
-                textAnchor="middle"
-                dominantBaseline="middle"
-                fill="#e8e8f0"
-                fontSize="11"
-                fontFamily="'JetBrains Mono', monospace"
+              <span className="break-words">{layerName(selected)}</span>
+            </div>
+          </div>
+
+          <div className="min-w-0 space-y-3">
+            <div
+              className="rounded-lg border border-border-dim bg-bg-elevated/35 p-3"
+              style={{ borderInlineStartColor: selected.color }}
+            >
+              <div role="status" aria-live="polite" aria-atomic="true">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <h3 className="min-w-0 break-words text-sm font-semibold text-text-primary">
+                    {layerName(selected)}
+                  </h3>
+                  <AmountDisplay amount={selected.amount} currency={currency} />
+                </div>
+                <p className="mt-1 text-xs text-text-secondary">
+                  {Math.round((selected.amount / total) * 100)}% of this stack
+                  {difference !== null && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      <span
+                        className={
+                          difference > 0
+                            ? 'text-neon-amber'
+                            : difference < 0
+                              ? 'text-neon-cyan'
+                              : undefined
+                        }
+                      >
+                        {formatSpendingChange(difference, currency)}
+                      </span>{' '}
+                      {period}
+                    </>
+                  )}
+                </p>
+              </div>
+              {selected.categories.length === 1 ? (
+                <Link
+                  data-fhint
+                  to={categoryPath(selected.categories[0])}
+                  className="mt-1 inline-flex min-h-10 items-center rounded font-mono text-xs font-medium text-neon-cyan hover:underline"
+                >
+                  View expenses{' '}
+                  <span aria-hidden="true" className="ml-1">
+                    →
+                  </span>
+                </Link>
+              ) : (
+                <details className="group mt-1">
+                  <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1 font-mono text-xs text-neon-cyan [&::-webkit-details-marker]:hidden">
+                    View grouped categories{' '}
+                    <span aria-hidden="true" className="inline-block group-open:rotate-90">
+                      ›
+                    </span>
+                  </summary>
+                  <ul className="divide-y divide-border-dim">
+                    {selected.categories.map((category) => (
+                      <li key={category.id}>
+                        <Link
+                          to={categoryPath(category)}
+                          className="flex min-h-10 items-center justify-between gap-2 py-1 text-sm hover:text-neon-cyan"
+                        >
+                          <span className="min-w-0 break-words">
+                            {category.name}{' '}
+                            <span className="text-xs capitalize text-text-secondary">
+                              {category.route}
+                            </span>
+                          </span>
+                          <AmountDisplay amount={category.amount} currency={currency} size="sm" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+            <ul
+              className="divide-y divide-border-dim overflow-hidden rounded-lg border border-border-dim"
+              aria-label="Category spending"
+            >
+              {layers.map((layer) => (
+                <li key={layer.id}>
+                  <button
+                    type="button"
+                    aria-label={`Select ${layerName(layer)}`}
+                    aria-pressed={selected.id === layer.id}
+                    className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm hover:bg-bg-elevated/60 aria-pressed:bg-bg-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-neon-cyan"
+                    onClick={() => setSelection(layer.id)}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: layer.color }}
+                      />
+                      <span className="min-w-0 break-words">
+                        <span className="block font-medium">{layer.name}</span>
+                        {layer.route && (
+                          <span className="block text-xs capitalize text-text-secondary">
+                            {layer.route}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <AmountDisplay amount={layer.amount} currency={currency} size="sm" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {biggest && (
+              <Link
+                data-fhint
+                to={`${prefix}/${route}/panel/${biggest.panel_id}?month=${biggest.date.slice(0, 7)}#expense-${biggest.id}`}
+                className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-neon-amber/30 bg-neon-amber/5 px-3 py-2 hover:border-neon-amber/60"
               >
-                {text}
-              </text>
-            </g>
-          )
-        })()}
-    </svg>
+                <span className="min-w-0 break-words text-sm">
+                  <span className="block font-mono text-xs font-semibold text-neon-amber">
+                    Biggest Pancake
+                  </span>
+                  {biggest.description || biggest.category_name}
+                </span>
+                <span className="flex items-baseline gap-2 text-neon-amber">
+                  <AmountDisplay amount={biggest.amount} currency={biggest.currency} size="sm" />
+                  <span aria-hidden="true">→</span>
+                </span>
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   )
 }

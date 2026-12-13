@@ -1,54 +1,25 @@
-import { addMonths } from '../lib/month'
+import { addMonths, currentMonth, formatMonth } from '../lib/month'
+import { PeriodPicker } from './PeriodPicker'
 
 interface MonthPickerProps {
   month: string
   onChange: (month: string) => void
   nextDisabled?: boolean
+  wide?: boolean
 }
 
-function formatMonth(month: string): string {
-  const [year, m] = month.split('-')
-  const date = new Date(parseInt(year), parseInt(m) - 1)
-  return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-}
-
-export function MonthPicker({ month, onChange, nextDisabled }: MonthPickerProps) {
+export function MonthPicker({ month, onChange, nextDisabled, wide }: MonthPickerProps) {
+  const now = currentMonth()
   return (
-    <div className="flex items-center gap-3">
-      <button
-        onClick={() => onChange(addMonths(month, -1))}
-        className="rounded p-1 text-text-muted transition-colors hover:text-neon-cyan"
-        aria-label="Previous month"
-      >
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-          <path
-            d="M12 15l-5-5 5-5"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      <span className="min-w-[160px] text-center font-mono text-sm text-text-primary">
-        {formatMonth(month)}
-      </span>
-      <button
-        onClick={() => onChange(addMonths(month, 1))}
-        disabled={nextDisabled}
-        className="rounded p-1 text-text-muted transition-colors hover:text-neon-cyan disabled:opacity-40"
-        aria-label="Next month"
-      >
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-          <path
-            d="M8 5l5 5-5 5"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-    </div>
+    <PeriodPicker
+      label={formatMonth(month)}
+      unit="month"
+      previous={() => onChange(addMonths(month, -1))}
+      previousDisabled={month === '1900-01'}
+      next={() => onChange(addMonths(month, 1))}
+      nextDisabled={nextDisabled || month === '9999-12'}
+      goToCurrent={month === now ? undefined : () => onChange(now)}
+      wide={wide}
+    />
   )
 }

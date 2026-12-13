@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.11.0] - 2026-12-13
+
+### Added
+
+- Tap a layer of the Pancake Stack to see its share of spending, compare it with the previous month, and open its expenses. The stack adapts to the screen and respects reduced-motion preferences.
+- Search your expense history from the header and jump straight to a matching expense. Quick capture shows the destination before saving and has a visible **Save** button.
+- A shared expense editor opens from the dashboard, ledgers, Lenses, and Monthly Review. Edit, move, duplicate, or remove expenses with Undo.
+- Base Currency saves a reporting preference on this device. Settings groups import, export, and backups in one Data section.
+
+### Changed
+
+- The dashboard puts upcoming renewals and recent expenses near the top. Monthly Review opens from Your Stack and includes spending insights and a recurring versus one-off breakdown.
+- Monthly Review and Yearly Review share a layout and a Personal or Business filter. Tap a month in Yearly Review to explore its activity calendar and open that month’s review.
+
+### Fixed
+
+- The selected month follows you between the dashboard, ledgers, expense details, and reviews. **This month** returns you to the current period.
+- Current-period comparisons use the corresponding dates in the previous month or year.
+
 ## [1.10.1] - 2026-12-13
 
 ### Fixed

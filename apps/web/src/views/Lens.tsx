@@ -11,6 +11,7 @@ import { AmountDisplay } from '../components/AmountDisplay'
 import { Card } from '../components/Card'
 import { EmptyState } from '../components/EmptyState'
 import { UnconvertedNote } from '../components/UnconvertedNote'
+import { ExpensePreviewRow } from '../components/ExpensePreviewRow'
 import { LensRecap } from '../components/LensRecap'
 import { formatDateRange } from './Lenses'
 
@@ -122,26 +123,8 @@ export function Lens() {
           </Card>
 
           <div className="mt-6 flex flex-col gap-1">
-            {rows.map((r) => (
-              <Link
-                key={r.id}
-                to={`${prefix}/${r.route_type}/panel/${r.panel_id}`}
-                className="flex items-center justify-between rounded-md border border-border-dim bg-bg-card px-4 py-2.5 transition-colors hover:border-border-glow"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-text-primary">
-                    {r.description || r.category_name}
-                  </p>
-                  <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-text-muted">
-                    <span
-                      className="inline-block h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: r.category_color }}
-                    />
-                    {r.category_name} · {r.panel_name} · {r.date}
-                  </p>
-                </div>
-                <AmountDisplay amount={r.amount} currency={r.currency} size="sm" />
-              </Link>
+            {rows.map((row) => (
+              <ExpensePreviewRow key={row.id} expense={row} route={row.route_type} />
             ))}
           </div>
         </>

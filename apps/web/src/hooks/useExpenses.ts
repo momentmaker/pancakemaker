@@ -39,6 +39,9 @@ export function useExpenses(params: UseExpensesParams | string) {
   const [loading, setLoading] = useState(false)
   const queryKey = `${normalized.panelId}-${normalized.categoryId}-${normalized.month}`
   const lastQueryKeyRef = useRef('')
+  const activeQuery = useRef(queryKey)
+  const loadSequence = useRef(0)
+  activeQuery.current = queryKey
 
   // Clear stale rows the instant the query changes (category/panel/month) so
   // consumers — notably the keyboard cursor via useExpenseListCursor — never
@@ -52,6 +55,8 @@ export function useExpenses(params: UseExpensesParams | string) {
   }
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current
+    const current = () => sequence === loadSequence.current && queryKey === activeQuery.current
     const isNewQuery = queryKey !== lastQueryKeyRef.current
     if (isNewQuery) setLoading(true)
     try {
@@ -63,16 +68,18 @@ export function useExpenses(params: UseExpensesParams | string) {
       } else {
         rows = []
       }
+      if (!current()) return
       setExpenses(rows)
-      setTagsByExpense(
-        await getTagsForExpenses(
-          db,
-          rows.map((r) => r.id),
-        ),
+      const tags = await getTagsForExpenses(
+        db,
+        rows.map((row) => row.id),
       )
+      if (current()) setTagsByExpense(tags)
     } finally {
-      setLoading(false)
-      lastQueryKeyRef.current = queryKey
+      if (current()) {
+        setLoading(false)
+        lastQueryKeyRef.current = queryKey
+      }
     }
   }, [db, normalized.panelId, normalized.categoryId, normalized.month, queryKey, expenseVersion])
 

@@ -76,3 +76,19 @@ export function compareMonthlySpending(
 export function comparableExpenses(rows: DashboardExpenseRow[], throughDay: number | null) {
   return throughDay === null ? rows : rows.filter((row) => Number(row.date.slice(8)) <= throughDay)
 }
+
+export function summarizeMonthlyActivity(
+  rows: DashboardExpenseRow[],
+  days: number,
+  convert: (amount: number, currency: string) => number,
+) {
+  const dates = new Map<string, number>()
+  for (const row of rows) {
+    dates.set(row.date, (dates.get(row.date) ?? 0) + convert(row.amount, row.currency))
+  }
+  let biggest: { date: string; amount: number } | null = null
+  for (const [date, amount] of dates) {
+    if (amount > (biggest?.amount ?? 0)) biggest = { date, amount }
+  }
+  return { daysWithoutExpenses: Math.max(0, days - dates.size), biggest }
+}

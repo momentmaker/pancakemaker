@@ -2,7 +2,7 @@
 
 > Pancakemaker is an open-source, offline-first expense tracker for personal and business spending. It stores expenses in your browser and offers optional cloud sync. An account is optional for local use.
 
-Track recurring expenses and upcoming renewals, group expenses with tags and Lenses, or see what drove a change in the monthly review. Settings offers AI-assisted import, date-range exports, and restore from Pancakemaker-generated `.pancake` backups.
+Track recurring expenses and upcoming renewals, group expenses with tags and Lenses, and explore spending in Monthly review and Yearly review. Settings offers AI-assisted import, date-range exports, and restore from Pancakemaker-generated `.pancake` backups.
 
 ## Guides
 

@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import type { DashboardExpenseRow } from '../db/queries'
-import { comparableExpenses, compareMonthlySpending } from './monthly-review'
+import {
+  comparableExpenses,
+  compareMonthlySpending,
+  summarizeMonthlyActivity,
+} from './monthly-review'
+
+it('counts days with no logged expenses and adds together purchases on the same day', () => {
+  const rows = [
+    expense('2026-03-04', 500, 'Coffee'),
+    expense('2026-03-04', 800, 'Lunch'),
+    expense('2026-03-07', 0, 'Adjustment'),
+  ]
+  expect(summarizeMonthlyActivity(rows, 10, (amount) => amount)).toEqual({
+    daysWithoutExpenses: 8,
+    biggest: { date: '2026-03-04', amount: 1300 },
+  })
+})
 
 function expense(
   date: string,
@@ -9,6 +25,7 @@ function expense(
   category = 'travel',
 ): DashboardExpenseRow {
   return {
+    id: `${date}-${description}`,
     date,
     amount,
     description,
