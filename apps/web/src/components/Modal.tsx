@@ -5,9 +5,10 @@ interface ModalProps {
   onClose: () => void
   title: string
   children: ReactNode
+  busy?: boolean
 }
 
-export function Modal({ open, onClose, title, children }: ModalProps) {
+export function Modal({ open, onClose, title, children, busy }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -24,13 +25,19 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
   return (
     <dialog
       ref={dialogRef}
+      aria-label={title}
+      onCancel={(event) => {
+        if (busy) event.preventDefault()
+      }}
       onClose={onClose}
       className="m-auto w-full max-w-md rounded-lg border border-border-dim bg-bg-secondary p-0 text-text-primary backdrop:bg-black/60 backdrop:backdrop-blur-sm"
     >
       <div className="flex items-center justify-between border-b border-border-dim px-5 py-4">
         <h2 className="font-mono text-lg font-semibold text-neon-cyan">{title}</h2>
         <button
+          type="button"
           onClick={onClose}
+          disabled={busy}
           className="rounded p-1 text-text-muted transition-colors hover:text-text-primary"
           aria-label="Close"
         >

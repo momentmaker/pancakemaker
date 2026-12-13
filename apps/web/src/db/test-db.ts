@@ -22,13 +22,18 @@ export function createTestDatabase(): Database {
     async transaction(fn): Promise<void> {
       sqlite.exec('BEGIN TRANSACTION')
       try {
-        await fn(database)
+        await fn(transactionDb)
         sqlite.exec('COMMIT')
       } catch (err) {
         sqlite.exec('ROLLBACK')
         throw err
       }
     },
+  }
+  const transactionDb: Database = {
+    execute: (sql, params) => database.execute(sql, params),
+    query: <T = DatabaseRow>(sql: string, params?: unknown[]) => database.query<T>(sql, params),
+    transaction: (fn) => fn(transactionDb),
   }
   return database
 }

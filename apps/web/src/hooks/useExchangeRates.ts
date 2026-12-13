@@ -5,6 +5,7 @@ import { convertAmount } from '../lib/currency.js'
 
 const FRANKFURTER_API = 'https://api.frankfurter.dev/v1'
 const CACHE_DURATION_MS = 6 * 60 * 60 * 1000
+const NO_RATES = new Map<string, number>()
 
 interface FrankfurterResponse {
   base: string
@@ -14,7 +15,8 @@ interface FrankfurterResponse {
 
 export function useExchangeRates(baseCurrency: string) {
   const db = useDatabase()
-  const [rates, setRates] = useState<Map<string, number>>(new Map())
+  const [loaded, setLoaded] = useState<{ base: string; rates: Map<string, number> } | null>(null)
+  const rates = loaded?.base === baseCurrency ? loaded.rates : NO_RATES
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -27,7 +29,7 @@ export function useExchangeRates(baseCurrency: string) {
         if (cached.length > 0) {
           const map = new Map<string, number>()
           for (const r of cached) map.set(r.target_currency, r.rate)
-          if (!cancelled) setRates(map)
+          if (!cancelled) setLoaded({ base: baseCurrency, rates: map })
 
           const fetchedDate = new Date(cached[0].date + 'T00:00:00')
           const stale = Date.now() - fetchedDate.getTime() > CACHE_DURATION_MS
@@ -51,7 +53,7 @@ export function useExchangeRates(baseCurrency: string) {
           for (const [currency, rate] of Object.entries(data.rates)) {
             map.set(currency, rate)
           }
-          setRates(map)
+          setLoaded({ base: baseCurrency, rates: map })
         }
       } catch {
         // keep any cached rates we already have

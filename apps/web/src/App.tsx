@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate, useParams } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Dashboard } from './views/Dashboard'
@@ -16,17 +16,15 @@ import { Login } from './views/Login'
 import { AuthVerify } from './views/AuthVerify'
 import { DemoLayout } from './demo/demo-layout'
 import { isDemoSubdomain } from './demo/demo-context'
+import { BrowsingMonthProvider } from './hooks/useBrowsingMonth'
+import { useAppState } from './hooks/useAppState'
 
 const ExpenseImport = lazy(() => import('./views/ExpenseImport'))
 
-function PersonalPanelRedirect() {
+function PanelRedirect({ route }: { route: 'personal' | 'business' }) {
   const { panelId } = useParams<{ panelId: string }>()
-  return <Navigate to={`/personal/panel/${panelId}`} replace />
-}
-
-function BusinessPanelRedirect() {
-  const { panelId } = useParams<{ panelId: string }>()
-  return <Navigate to={`/business/panel/${panelId}`} replace />
+  const { search, state } = useLocation()
+  return <Navigate to={{ pathname: `/${route}/panel/${panelId}`, search }} state={state} replace />
 }
 
 const DEMO_CHILD_ROUTES = (
@@ -48,6 +46,7 @@ const DEMO_CHILD_ROUTES = (
 )
 
 export function App() {
+  const { userId } = useAppState()
   if (isDemoSubdomain()) {
     return (
       <ErrorBoundary>
@@ -64,16 +63,25 @@ export function App() {
   return (
     <ErrorBoundary>
       <Routes>
-        <Route element={<Layout />}>
+        <Route
+          element={
+            <BrowsingMonthProvider
+              key={userId}
+              storageKey={`pancakemaker-browsing-month:${userId}`}
+            >
+              <Layout />
+            </BrowsingMonthProvider>
+          }
+        >
           <Route path="/" element={<Dashboard />} />
           <Route path="/personal" element={<RouteView type="personal" />} />
           <Route path="/personal/category/:categoryId" element={<CategoryDetail />} />
           <Route path="/personal/panel/:panelId" element={<PanelDetail />} />
-          <Route path="/personal/:panelId" element={<PersonalPanelRedirect />} />
+          <Route path="/personal/:panelId" element={<PanelRedirect route="personal" />} />
           <Route path="/business" element={<RouteView type="business" />} />
           <Route path="/business/category/:categoryId" element={<CategoryDetail />} />
           <Route path="/business/panel/:panelId" element={<PanelDetail />} />
-          <Route path="/business/:panelId" element={<BusinessPanelRedirect />} />
+          <Route path="/business/:panelId" element={<PanelRedirect route="business" />} />
           <Route path="/upcoming" element={<Upcoming />} />
           <Route path="/lenses" element={<Lenses />} />
           <Route path="/lens/:name" element={<Lens />} />

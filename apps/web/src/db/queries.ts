@@ -49,6 +49,18 @@ export async function getUserById(db: Database, id: string): Promise<UserRow | n
   return rows[0] ?? null
 }
 
+export async function updateUserBaseCurrency(
+  db: Database,
+  id: string,
+  currency: string,
+): Promise<void> {
+  await db.execute('UPDATE users SET base_currency = ?, updated_at = ? WHERE id = ?', [
+    currency,
+    now(),
+    id,
+  ])
+}
+
 // --- Routes ---
 
 export interface RouteRow {
@@ -370,7 +382,7 @@ export async function getExpensesByPanel(
 export async function updateExpense(
   db: Database,
   id: string,
-  updates: Partial<CreateExpenseInput>,
+  updates: Partial<Omit<CreateExpenseInput, 'description'>> & { description?: string | null },
 ): Promise<ExpenseRow | null> {
   const fieldMap: Record<string, string> = {
     panelId: 'panel_id',
@@ -754,6 +766,7 @@ export interface ExportRange {
 // --- Dashboard ---
 
 export interface DashboardExpenseRow {
+  id: string
   amount: number
   currency: string
   date: string
@@ -774,7 +787,7 @@ export async function getDashboardExpenses(
   month: string,
 ): Promise<DashboardExpenseRow[]> {
   return db.query<DashboardExpenseRow>(
-    `SELECT e.amount, e.currency, e.date, e.description,
+    `SELECT e.id, e.amount, e.currency, e.date, e.description,
             e.panel_id, p.name AS panel_name, e.category_id,
             c.name AS category_name, c.color AS category_color,
             p.route_id, p.recurrence_type AS panel_recurrence_type
@@ -864,6 +877,31 @@ export async function getRecentExpenses(
      ORDER BY e.date DESC, e.created_at DESC
      LIMIT ?`,
     [userId, limit],
+  )
+}
+
+export async function searchExpenses(
+  db: Database,
+  userId: string,
+  query: string,
+): Promise<(RecentExpenseRow & { panel_id: string; panel_name: string })[]> {
+  const phrase = query.trim().slice(0, 200)
+  if (!phrase) return []
+  const match = `%${phrase.replace(/[!%_]/g, (value) => '!' + value)}%`
+  return db.query(
+    `SELECT e.id, COALESCE(e.description, '') AS description, e.amount, e.currency, e.date,
+            e.category_id, c.name AS category_name, e.panel_id, p.name AS panel_name, r.type AS route_type
+     FROM expenses e
+     JOIN panels p ON p.id = e.panel_id
+     JOIN routes r ON r.id = p.route_id
+     JOIN categories c ON c.id = e.category_id
+     WHERE r.user_id = ? AND e.deleted_at IS NULL
+       AND (COALESCE(e.description, '') LIKE ? ESCAPE '!'
+         OR c.name LIKE ? ESCAPE '!' OR p.name LIKE ? ESCAPE '!'
+         OR e.date LIKE ? ESCAPE '!' OR printf('%.2f %s', e.amount / 100.0, e.currency) LIKE ? ESCAPE '!')
+     ORDER BY e.date DESC, e.created_at DESC, e.id
+     LIMIT 40`,
+    [userId, match, match, match, match, match],
   )
 }
 

@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest'
-import { noSpendStats, heatmapWeeks, intensityLevel, yearOverYear } from './year.js'
+import {
+  noSpendStats,
+  heatmapWeeks,
+  intensityLevel,
+  yearDateAtCutoff,
+  yearOverYear,
+} from './year.js'
+
+it('compares a leap-day cutoff with the last February day of the previous year', () => {
+  expect(yearDateAtCutoff('2023', '2024-02-29')).toBe('2023-02-28')
+})
 
 describe('noSpendStats', () => {
   it('counts days without spending and the longest run of them, up to today', () => {

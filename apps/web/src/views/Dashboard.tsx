@@ -7,8 +7,11 @@ import { useRoutePrefix } from '../demo/demo-context'
 import { useCapture } from '../hooks/useCapture'
 import { saveNewExpense } from '../db/save-expense'
 import { useDashboardStats, type BurnRate } from '../hooks/useDashboardStats'
+import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { useMonthScrub } from '../hooks/useMonthScrub'
-import { addMonths } from '../lib/month'
+import { addMonths, currentMonth } from '../lib/month'
+import { formatSpendingChange } from '../lib/format'
+import { monthComparisonPeriod, reportMonthName, reportPath } from '../lib/reports'
 import {
   getPanelsByRoute,
   getCategoriesByRoute,
@@ -18,19 +21,16 @@ import {
 import { Card } from '../components/Card'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { MonthPicker } from '../components/MonthPicker'
-import { PancakeStack } from '../components/PancakeStack'
+import { PancakeStackCard } from '../components/PancakeStackCard'
 import { SparkBars } from '../components/SparkBars'
 import type { DashboardExpenseRow } from '../db/queries'
+import { ExpensePreviewRow } from '../components/ExpensePreviewRow'
 import { QuickAdd } from '../components/QuickAdd'
 import { UnconvertedNote } from '../components/UnconvertedNote'
 import { Button } from '../components/Button'
 import { ComingUpCard } from '../components/ComingUpCard'
 import { SpendingPaceCard } from '../components/SpendingPaceCard'
-
-function currentMonth(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
+import { ReportSummary } from '../components/ReportFrame'
 
 function getGreeting(): { line1: string; line2: string } {
   const hour = new Date().getHours()
@@ -65,13 +65,6 @@ function getSpendingLevel(cents: number): { label: string; color: string } {
   return { label: 'Grand slam!', color: 'text-neon-magenta' }
 }
 
-function formatDate(date: string): string {
-  return new Date(date + 'T00:00:00').toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-  })
-}
-
 function HeroPancake() {
   return (
     <svg
@@ -79,8 +72,8 @@ function HeroPancake() {
       height="80"
       viewBox="0 0 512 512"
       fill="none"
-      className="shrink-0"
-      style={{ animation: 'float 3s ease-in-out infinite' }}
+      aria-hidden="true"
+      className="size-14 shrink-0 sm:size-20"
     >
       <defs>
         <linearGradient id="hero-cyan" x1="0" y1="0" x2="0" y2="1">
@@ -305,34 +298,23 @@ function BurnRateCard({ burnRate, currency }: { burnRate: BurnRate; currency: st
   )
 }
 
-function InsightsCard({ insights }: { insights: string[] }) {
-  return (
-    <Card className="mt-6">
-      <h2 className="mb-3 font-mono text-sm font-semibold text-text-secondary">Insights</h2>
-      <div className="flex flex-col gap-2">
-        {insights.map((insight, i) => (
-          <p key={i} className="font-mono text-xs text-text-muted">
-            {insight}
-          </p>
-        ))}
-      </div>
-    </Card>
-  )
-}
-
 export function Dashboard() {
   const { userId, personalRouteId, businessRouteId, baseCurrency } = useAppState()
   const db = useDatabase()
   const { triggerSync, markPending } = useSync()
   const prefix = useRoutePrefix()
   const capture = useCapture()
-  const [month, setMonth] = useState(currentMonth)
-  useMonthScrub((delta) => setMonth((m) => addMonths(m, delta)))
-  const { stats, loading, error, reload } = useDashboardStats(month)
+  const { month, setMonth } = useBrowsingMonth()
+  useMonthScrub((delta) => setMonth(addMonths(month, delta)))
+  const { stats, loading, error, reload, yearPreview } = useDashboardStats(month)
 
   const [allPanels, setAllPanels] = useState<PanelRow[]>([])
   const [allCategories, setAllCategories] = useState<CategoryRow[]>([])
   const [showQuickAdd, setShowQuickAdd] = useState(false)
+
+  useEffect(() => {
+    if (window.scrollY > 0) window.scrollTo(0, 0)
+  }, [])
 
   useEffect(() => {
     async function loadPanelsAndCategories() {
@@ -368,54 +350,39 @@ export function Dashboard() {
   const greeting = useMemo(getGreeting, [])
   const spendingLevel = stats ? getSpendingLevel(stats.totalAmount) : null
 
-  const comparisonBadge = useMemo(() => {
-    if (!stats?.prevMonthTotal) return null
-    const delta = ((stats.totalAmount - stats.prevMonthTotal) / stats.prevMonthTotal) * 100
-    const sign = delta >= 0 ? '+' : ''
-    const color = delta >= 0 ? 'text-neon-orange' : 'text-neon-lime'
-    return { text: `${sign}${Math.round(delta)}% vs last month`, color }
-  }, [stats])
+  const monthDifference =
+    stats && stats.prevMonthTotal !== null ? stats.totalAmount - stats.prevMonthTotal : null
+  const year = month.slice(0, 4)
+  const reportMonth = month <= currentMonth() ? month : currentMonth()
+  const maxYearMonth = Math.max(1, ...yearPreview)
 
   const hasSpending = stats?.dayBreakdown.some((d) => d.value > 0) ?? false
-
-  const panelRouteMap = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const p of allPanels) {
-      map.set(p.id, p.route_id === personalRouteId ? 'personal' : 'business')
-    }
-    return map
-  }, [allPanels, personalRouteId])
+  const recentRow = (expense: DashboardExpenseRow) => (
+    <ExpensePreviewRow
+      key={expense.id}
+      expense={expense}
+      route={expense.route_id === personalRouteId ? 'personal' : 'business'}
+    />
+  )
 
   return (
     <div>
       {/* Hero greeting */}
-      <div className="flex items-center gap-5">
+      <div className="flex items-center gap-3 sm:gap-5">
         <HeroPancake />
         <div className="min-w-0 flex-1">
           <h1 className="font-mono text-2xl font-bold text-neon-cyan">{greeting.line1}</h1>
           <p className="mt-0.5 text-sm text-text-secondary">{greeting.line2}</p>
         </div>
-        <Button onClick={() => setShowQuickAdd(true)} className="hidden sm:flex" data-fhint>
-          + Add
-        </Button>
+        <div className="hidden sm:block">
+          <Button onClick={() => setShowQuickAdd(true)} data-fhint>
+            + Add
+          </Button>
+        </div>
       </div>
 
-      <div className="mt-4 flex items-center justify-between">
-        <MonthPicker month={month} onChange={setMonth} />
-        <div className="flex flex-wrap justify-end gap-x-3 gap-y-1">
-          <Link
-            to={`${prefix}/review?month=${month}`}
-            className="font-mono text-xs text-text-muted transition-colors hover:text-neon-cyan"
-          >
-            Monthly review →
-          </Link>
-          <Link
-            to={`${prefix}/year/${month.slice(0, 4)}`}
-            className="font-mono text-xs text-text-muted transition-colors hover:text-neon-cyan"
-          >
-            Year view →
-          </Link>
-        </div>
+      <div className="mt-5 sm:max-w-xs">
+        <MonthPicker month={month} onChange={setMonth} wide />
       </div>
 
       {loading && !stats && (
@@ -436,66 +403,109 @@ export function Dashboard() {
       {stats && (
         <>
           {/* Stat cards */}
-          <div className="mt-6 grid gap-4 sm:grid-cols-3">
-            <Card glow>
-              <p className="font-mono text-xs text-text-muted">Your Stack</p>
-              <div className="mt-2 flex items-baseline gap-3">
-                <AmountDisplay amount={stats.totalAmount} currency={baseCurrency} size="lg" />
-                {comparisonBadge && (
-                  <span className={`font-mono text-[10px] font-semibold ${comparisonBadge.color}`}>
-                    {comparisonBadge.text}
-                  </span>
-                )}
-              </div>
-              <div className="mt-1.5 flex items-center gap-2">
-                <span className="font-mono text-xs text-text-muted">
-                  {stats.totalExpenses} {stats.totalExpenses === 1 ? 'pancake' : 'pancakes'}
-                </span>
-                {spendingLevel && (
-                  <>
-                    <span className="text-text-muted">·</span>
-                    <span className={`font-mono text-xs font-semibold ${spendingLevel.color}`}>
-                      {spendingLevel.label}
+          <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+            <ReportSummary
+              label="Your Stack"
+              amount={stats.totalAmount}
+              currency={baseCurrency}
+              context={monthDifference === null ? undefined : monthComparisonPeriod(month).label}
+              change={
+                monthDifference === null
+                  ? undefined
+                  : {
+                      text: formatSpendingChange(monthDifference, baseCurrency),
+                      direction: monthDifference,
+                    }
+              }
+              footer={
+                <>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-text-secondary">
+                    <span>
+                      {stats.totalExpenses} {stats.totalExpenses === 1 ? 'pancake' : 'pancakes'}
                     </span>
-                  </>
-                )}
-              </div>
-              <UnconvertedNote summary={stats.unconverted} />
-            </Card>
-            <Card>
-              <div className="flex items-center gap-2">
-                <span className="inline-block h-2 w-2 rounded-full bg-neon-violet" />
-                <p className="font-mono text-xs text-text-muted">Personal</p>
-              </div>
-              <div className="mt-2">
-                <AmountDisplay amount={stats.personalAmount} currency={baseCurrency} size="lg" />
-              </div>
-              <Link
-                to={`${prefix}/personal`}
-                className="mt-2 inline-block font-mono text-[10px] text-text-muted transition-colors hover:text-neon-cyan"
-              >
-                View panels →
-              </Link>
-            </Card>
-            <Card>
-              <div className="flex items-center gap-2">
-                <span className="inline-block h-2 w-2 rounded-full bg-neon-blue" />
-                <p className="font-mono text-xs text-text-muted">Business</p>
-              </div>
-              <div className="mt-2">
-                <AmountDisplay amount={stats.businessAmount} currency={baseCurrency} size="lg" />
-              </div>
-              <Link
-                to={`${prefix}/business`}
-                className="mt-2 inline-block font-mono text-[10px] text-text-muted transition-colors hover:text-neon-cyan"
-              >
-                View panels →
-              </Link>
-            </Card>
+                    {spendingLevel && (
+                      <span className={spendingLevel.color}>{spendingLevel.label}</span>
+                    )}
+                  </div>
+                  <UnconvertedNote summary={stats.unconverted} />
+                  <Link
+                    to={reportPath(prefix, 'month', reportMonth)}
+                    data-fhint
+                    className="flex min-h-10 items-center justify-between gap-2 rounded-md font-mono text-sm font-medium text-neon-cyan hover:underline"
+                  >
+                    <span>Review {reportMonthName(reportMonth)}</span>
+                    <span aria-hidden="true">→</span>
+                  </Link>
+                </>
+              }
+            />
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    name: 'Personal',
+                    route: 'personal',
+                    color: 'bg-neon-violet',
+                    amount: stats.personalAmount,
+                  },
+                  {
+                    name: 'Business',
+                    route: 'business',
+                    color: 'bg-neon-blue',
+                    amount: stats.businessAmount,
+                  },
+                ] as const
+              ).map(({ name, route, color, amount }) => (
+                <Link
+                  key={route}
+                  to={`${prefix}/${route}?month=${month}`}
+                  data-fhint
+                  className="group min-w-0 rounded-lg"
+                >
+                  <Card className="h-full min-w-0 group-hover:border-border-glow">
+                    <p className="flex items-center gap-2 font-mono text-xs text-text-secondary">
+                      <span
+                        aria-hidden="true"
+                        className={`size-2 shrink-0 rounded-full ${color}`}
+                      />
+                      {name}
+                    </p>
+                    <p className="mt-1 wrap-break-word">
+                      <AmountDisplay amount={amount} currency={baseCurrency} />
+                    </p>
+                    <p className="mt-1 text-xs text-text-secondary group-hover:text-neon-cyan">
+                      View expenses <span aria-hidden="true">→</span>
+                    </p>
+                  </Card>
+                </Link>
+              ))}
+            </div>
           </div>
 
+          <ComingUpCard />
+          {stats.recentExpenses.length > 0 && (
+            <Card className="mt-4">
+              <h2 className="mb-2 font-mono text-sm font-semibold text-text-primary">
+                Recent expenses
+              </h2>
+              <div className="divide-y divide-border-dim">
+                {stats.recentExpenses.slice(0, 3).map(recentRow)}
+              </div>
+              {stats.recentExpenses.length > 3 && (
+                <details className="border-t border-border-dim">
+                  <summary className="cursor-pointer rounded-md px-2 py-3 font-mono text-xs text-neon-cyan">
+                    Show more expenses
+                  </summary>
+                  <div className="divide-y divide-border-dim">
+                    {stats.recentExpenses.slice(3).map(recentRow)}
+                  </div>
+                </details>
+              )}
+            </Card>
+          )}
+
           {/* Spending Pace */}
-          {stats.projectedTotal !== null && stats.totalAmount > 0 && (
+          {month === currentMonth() && stats.projectedTotal !== null && stats.totalAmount > 0 && (
             <SpendingPaceCard
               totalAmount={stats.totalAmount}
               projectedTotal={stats.projectedTotal}
@@ -508,93 +518,64 @@ export function Dashboard() {
             />
           )}
 
-          {/* Pancake Stack visualization */}
-          {stats.categoryBreakdown.length > 0 ? (
-            <Card className="mt-8">
-              <h2 className="mb-2 text-center font-mono text-sm font-semibold text-text-secondary">
-                Pancake Stack
-              </h2>
-              <p className="mb-4 text-center text-xs text-text-muted">
-                Your top categories this month — hover to explore
-              </p>
-              <PancakeStack layers={stats.categoryBreakdown} currency={baseCurrency} />
-            </Card>
-          ) : (
-            <Card className="mt-8">
-              <div className="flex flex-col items-center justify-center py-10 text-center">
-                <div style={{ animation: 'float 3s ease-in-out infinite' }}>
-                  <svg width="64" height="64" viewBox="0 0 512 512" fill="none" opacity="0.4">
-                    <defs>
-                      <filter id="empty-glow" x="-20%" y="-20%" width="140%" height="140%">
-                        <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur" />
-                        <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                      </filter>
-                    </defs>
-                    <ellipse
-                      cx="256"
-                      cy="300"
-                      rx="130"
-                      ry="34"
-                      fill="#12121a"
-                      filter="url(#empty-glow)"
+          <Link
+            to={reportPath(prefix, 'year', reportMonth)}
+            data-fhint
+            className="group mt-4 block rounded-lg"
+          >
+            <Card className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 group-hover:border-border-glow">
+              <div className="min-w-0">
+                <h2 className="font-mono text-sm font-semibold text-text-primary">Yearly review</h2>
+                <p className="mt-1 text-xs text-text-secondary">
+                  Explore {reportMonth.slice(0, 4)}{' '}
+                  <span aria-hidden="true" className="text-neon-cyan">
+                    →
+                  </span>
+                </p>
+              </div>
+              {year === reportMonth.slice(0, 4) && yearPreview.some((value) => value > 0) && (
+                <div
+                  aria-hidden="true"
+                  className="flex h-8 min-w-24 flex-1 items-end justify-end gap-1 sm:max-w-56"
+                >
+                  {yearPreview.map((value, i) => (
+                    <span
+                      key={i}
+                      className={`w-1.5 rounded-t-sm sm:w-2.5 ${i === Number(reportMonth.slice(5)) - 1 ? 'bg-neon-cyan' : 'bg-neon-cyan/35'}`}
+                      style={{ height: Math.max(2, (value / maxYearMonth) * 32) }}
                     />
-                    <ellipse
-                      cx="256"
-                      cy="300"
-                      rx="130"
-                      ry="34"
-                      fill="none"
-                      stroke="#555570"
-                      strokeWidth="1.5"
-                      strokeDasharray="8 6"
-                    />
-                    <ellipse
-                      cx="256"
-                      cy="260"
-                      rx="120"
-                      ry="30"
-                      fill="#12121a"
-                      filter="url(#empty-glow)"
-                    />
-                    <ellipse
-                      cx="256"
-                      cy="260"
-                      rx="120"
-                      ry="30"
-                      fill="none"
-                      stroke="#555570"
-                      strokeWidth="1.5"
-                      strokeDasharray="8 6"
-                    />
-                    <ellipse
-                      cx="256"
-                      cy="220"
-                      rx="110"
-                      ry="26"
-                      fill="#12121a"
-                      filter="url(#empty-glow)"
-                    />
-                    <ellipse
-                      cx="256"
-                      cy="220"
-                      rx="110"
-                      ry="26"
-                      fill="none"
-                      stroke="#555570"
-                      strokeWidth="1.5"
-                      strokeDasharray="8 6"
-                    />
-                  </svg>
+                  ))}
                 </div>
-                <p className="mt-4 font-mono text-sm text-text-secondary">Your plate is empty!</p>
-                <p className="mt-1 text-xs text-text-muted">
-                  Start stacking some expenses to build your pancake.
+              )}
+            </Card>
+          </Link>
+
+          {stats.categoryBreakdown.some(({ amount }) => amount > 0) ? (
+            <PancakeStackCard
+              key={month}
+              layers={stats.categoryBreakdown}
+              peaks={{ all: stats.biggestExpense, ...stats.biggestByRoute }}
+              currency={baseCurrency}
+              month={month}
+              period={monthComparisonPeriod(month).label}
+              personalRouteId={personalRouteId}
+            />
+          ) : (
+            <Card className="mt-6">
+              <div className="flex flex-col items-center justify-center gap-3 py-7 text-center">
+                <div aria-hidden="true" className="flex flex-col items-center gap-0.5">
+                  <span className="h-2 w-10 rounded-[50%] border border-neon-cyan/30" />
+                  <span className="h-2 w-12 rounded-[50%] border border-neon-violet/30" />
+                  <span className="h-2 w-14 rounded-[50%] border border-neon-amber/30" />
+                </div>
+                <p className="font-mono text-sm text-text-secondary">
+                  {stats.totalExpenses === 0
+                    ? 'Your plate is empty!'
+                    : 'No amounts to stack this month.'}
                 </p>
               </div>
             </Card>
           )}
-
-          <ComingUpCard />
 
           {/* Monthly Burn Rate */}
           {stats.burnRate.total > 0 && (
@@ -614,92 +595,6 @@ export function Dashboard() {
                 highlightLast={false}
               />
             </Card>
-          )}
-
-          {/* Smart Insights */}
-          {stats.insights.length > 0 && <InsightsCard insights={stats.insights} />}
-
-          {/* Biggest Pancake */}
-          {stats.biggestExpense && (
-            <Card className="mt-6 border-neon-amber/40">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-semibold text-neon-amber">
-                  Biggest Pancake
-                </span>
-              </div>
-              <div className="mt-2 flex items-baseline justify-between">
-                <div>
-                  <span className="font-mono text-sm text-text-primary">
-                    {stats.biggestExpense.description || stats.biggestExpense.category_name}
-                  </span>
-                  <div className="mt-0.5 flex items-center gap-2 text-xs text-text-muted">
-                    <span
-                      className="inline-block h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: stats.biggestExpense.category_color }}
-                    />
-                    <span>{stats.biggestExpense.category_name}</span>
-                    <span>·</span>
-                    <span>{formatDate(stats.biggestExpense.date)}</span>
-                    <span>·</span>
-                    <Link
-                      to={`${prefix}/${panelRouteMap.get(stats.biggestExpense.panel_id) ?? 'personal'}/panel/${stats.biggestExpense.panel_id}`}
-                      className="transition-colors hover:text-neon-cyan"
-                    >
-                      {stats.biggestExpense.panel_name}
-                    </Link>
-                  </div>
-                </div>
-                <span className="text-neon-amber">
-                  <AmountDisplay
-                    amount={stats.biggestExpense.amount}
-                    currency={stats.biggestExpense.currency}
-                    size="md"
-                  />
-                </span>
-              </div>
-            </Card>
-          )}
-
-          {/* Recent Expenses */}
-          {stats.recentExpenses.length > 0 && (
-            <div className="mt-6">
-              <h2 className="mb-3 font-mono text-sm font-semibold text-text-secondary">
-                Recent Expenses
-              </h2>
-              <div className="flex flex-col gap-1">
-                {stats.recentExpenses.map((e, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between rounded-md px-3 py-2 transition-colors hover:bg-bg-card"
-                  >
-                    <div className="flex items-center gap-3 overflow-hidden">
-                      <span
-                        className="inline-block h-2 w-2 shrink-0 rounded-full"
-                        style={{ backgroundColor: e.category_color }}
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate font-mono text-sm text-text-primary">
-                          {e.description || e.category_name}
-                        </p>
-                        <div className="flex items-center gap-1.5 text-[10px] text-text-muted">
-                          <span>{formatDate(e.date)}</span>
-                          <span>·</span>
-                          <Link
-                            to={`${prefix}/${panelRouteMap.get(e.panel_id) ?? 'personal'}/panel/${e.panel_id}`}
-                            className="transition-colors hover:text-neon-cyan"
-                          >
-                            {e.panel_name}
-                          </Link>
-                        </div>
-                      </div>
-                    </div>
-                    <span className="shrink-0 pl-3 font-mono text-sm text-text-secondary">
-                      <AmountDisplay amount={e.amount} currency={e.currency} size="sm" />
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
           )}
         </>
       )}

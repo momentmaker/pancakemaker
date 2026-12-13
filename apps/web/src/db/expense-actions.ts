@@ -1,0 +1,280 @@
+import type { Database } from './interface'
+import {
+  createExpense,
+  logSyncEntry,
+  restoreExpense,
+  softDeleteExpense,
+  updateExpense,
+  type ExpenseRow,
+} from './queries'
+import { getTagsForExpenses, tagExpense, untagExpense } from './lenses'
+import { splitTags } from '../lib/keyboard/capture'
+import { localDateString } from '../lib/month'
+import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
+import {
+  stopRecurringFrom,
+  undoStopRecurring,
+  type StopRecurringResult,
+} from './recurring-generator'
+import type { UndoEntry } from '../hooks/useUndo'
+
+export interface EditableExpense extends ExpenseRow {
+  route_id: string
+  panel_name: string
+  panel_recurrence_type: string | null
+  category_name: string
+}
+
+export interface ExpenseEdit {
+  amount: number
+  description: string
+  date: string
+  panelId: string
+  categoryId: string
+}
+
+export async function getEditableExpense(db: Database, userId: string, id: string) {
+  const [row] = await db.query<EditableExpense>(
+    `SELECT e.*, r.id AS route_id, p.name AS panel_name, p.recurrence_type AS panel_recurrence_type,
+            c.name AS category_name
+     FROM expenses e
+     JOIN panels p ON e.panel_id = p.id
+     JOIN routes r ON p.route_id = r.id
+     JOIN categories c ON e.category_id = c.id
+     WHERE e.id = ? AND r.user_id = ?`,
+    [id, userId],
+  )
+  return row ?? null
+}
+
+export function belongsToSeries(expense: EditableExpense) {
+  return Boolean(
+    expense.source_expense_id ||
+    expense.is_recurring ||
+    expense.recurrence_type ||
+    expense.panel_recurrence_type,
+  )
+}
+
+async function unchangedExpense(db: Database, userId: string, expected: ExpenseRow) {
+  const live = await getEditableExpense(db, userId, expected.id)
+  if (
+    !live ||
+    live.updated_at !== expected.updated_at ||
+    live.deleted_at !== expected.deleted_at ||
+    live.amount !== expected.amount ||
+    live.description !== expected.description ||
+    live.date !== expected.date ||
+    live.panel_id !== expected.panel_id ||
+    live.category_id !== expected.category_id ||
+    live.currency !== expected.currency ||
+    live.source_expense_id !== expected.source_expense_id ||
+    live.recurrence_end_date !== expected.recurrence_end_date
+  ) {
+    throw new Error('This expense changed. Open it again to see the latest version.')
+  }
+  return live
+}
+
+async function saveLog(
+  db: Database,
+  userId: string,
+  row: ExpenseRow,
+  operation: 'create' | 'update',
+) {
+  await logSyncEntry(db, userId, 'expenses', row.id, operation, { ...row })
+}
+
+async function verifyDestination(
+  db: Database,
+  userId: string,
+  row: EditableExpense,
+  panelId: string,
+  categoryId: string,
+  moving: boolean,
+) {
+  const [target] = await db.query<{
+    currency: string
+    is_archived: number
+    recurrence_type: string | null
+  }>(
+    `SELECT p.currency, p.is_archived, p.recurrence_type
+     FROM panels p JOIN routes r ON r.id = p.route_id JOIN categories c ON c.route_id = r.id
+     WHERE r.user_id = ? AND p.id = ? AND c.id = ?`,
+    [userId, panelId, categoryId],
+  )
+  if (!target) throw new Error('Choose a category in the destination panel’s route.')
+  if (
+    moving &&
+    (target.currency !== row.currency || target.is_archived || target.recurrence_type)
+  ) {
+    throw new Error(`Choose an active, one-off panel in ${row.currency}.`)
+  }
+}
+
+function validDate(date: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+  const value = new Date(date + 'T00:00:00Z')
+  return !Number.isNaN(value.getTime()) && value.toISOString().startsWith(date)
+}
+
+export async function editExpense(
+  db: Database,
+  userId: string,
+  original: EditableExpense,
+  input: ExpenseEdit,
+): Promise<UndoEntry> {
+  if (
+    !Number.isSafeInteger(input.amount) ||
+    !validDate(input.date) ||
+    input.description.length > 500
+  ) {
+    throw new Error('Check the amount, date, and note before saving.')
+  }
+  let saved!: ExpenseRow
+  let addedTags: string[] = []
+  const moving = input.panelId !== original.panel_id
+  await db.transaction(async (tx) => {
+    const live = await unchangedExpense(tx, userId, original)
+    if (live.deleted_at) throw new Error('This expense was removed.')
+    if (belongsToSeries(live) && (moving || input.date !== live.date)) {
+      throw new Error('Edit the amount, note, or category for a recurring expense.')
+    }
+    await verifyDestination(tx, userId, live, input.panelId, input.categoryId, moving)
+    const noteChanged = input.description !== (live.description ?? '')
+    const note = noteChanged
+      ? splitTags(input.description.trim())
+      : { text: live.description, tags: [] }
+    saved = (await updateExpense(tx, live.id, {
+      panelId: input.panelId,
+      categoryId: input.categoryId,
+      amount: input.amount,
+      date: input.date,
+      description: note.text || null,
+    }))!
+    if (note.tags.length > 0) {
+      const existing = (await getTagsForExpenses(tx, [live.id])).get(live.id) ?? []
+      addedTags = note.tags.filter((tag) => !existing.includes(tag))
+      await tagExpense(tx, userId, live.id, addedTags)
+    }
+    await saveLog(tx, userId, saved, 'update')
+  })
+  return {
+    message: moving ? 'Expense moved.' : 'Expense updated.',
+    undo: () =>
+      db.transaction(async (tx) => {
+        await unchangedExpense(tx, userId, saved)
+        const restored = (await updateExpense(tx, original.id, {
+          panelId: original.panel_id,
+          categoryId: original.category_id,
+          amount: original.amount,
+          date: original.date,
+          description: original.description,
+        }))!
+        for (const tag of addedTags) await untagExpense(tx, userId, original.id, tag)
+        await saveLog(tx, userId, restored, 'update')
+      }),
+  }
+}
+
+export async function duplicateExpense(
+  db: Database,
+  userId: string,
+  original: EditableExpense,
+  destinationPanelId: string,
+): Promise<UndoEntry> {
+  let copy!: ExpenseRow
+  await db.transaction(async (tx) => {
+    const live = await unchangedExpense(tx, userId, original)
+    if (live.deleted_at) throw new Error('This expense was removed.')
+    await verifyDestination(tx, userId, live, destinationPanelId, live.category_id, true)
+    copy = await createExpense(tx, {
+      panelId: destinationPanelId,
+      categoryId: live.category_id,
+      amount: live.amount,
+      currency: live.currency,
+      date: localDateString(),
+      description: live.description ?? undefined,
+    })
+    await saveLog(tx, userId, copy, 'create')
+    const tags = (await getTagsForExpenses(tx, [live.id])).get(live.id) ?? []
+    if (tags.length > 0) await tagExpense(tx, userId, copy.id, tags)
+  })
+  return {
+    message: 'Expense duplicated for today.',
+    undo: () =>
+      db.transaction(async (tx) => {
+        await unchangedExpense(tx, userId, copy)
+        await softDeleteExpense(tx, copy.id)
+        await logSyncEntry(tx, userId, 'expenses', copy.id, 'delete', { id: copy.id })
+      }),
+  }
+}
+
+export async function removeExpense(
+  db: Database,
+  userId: string,
+  original: EditableExpense,
+): Promise<UndoEntry> {
+  let removed!: EditableExpense
+  await db.transaction(async (tx) => {
+    const live = await unchangedExpense(tx, userId, original)
+    if (live.deleted_at) throw new Error('This expense was already removed.')
+    await softDeleteExpense(tx, live.id)
+    removed = (await getEditableExpense(tx, userId, live.id))!
+    await logSyncEntry(tx, userId, 'expenses', live.id, 'delete', { id: live.id })
+  })
+  return {
+    message: deletedMessage(original),
+    undo: () =>
+      db.transaction(async (tx) => {
+        await unchangedExpense(tx, userId, removed)
+        const restored = (await restoreExpense(tx, original.id))!
+        await saveLog(tx, userId, restored, 'update')
+      }),
+  }
+}
+
+export async function removeRecurringSeries(
+  db: Database,
+  userId: string,
+  copy: EditableExpense,
+): Promise<UndoEntry> {
+  let stopped!: StopRecurringResult
+  await db.transaction(async (tx) => {
+    const live = await unchangedExpense(tx, userId, copy)
+    const source =
+      live.source_expense_id && (await getEditableExpense(tx, userId, live.source_expense_id))
+    if (!source || live.deleted_at || source.deleted_at)
+      throw new Error('This recurring series is unavailable.')
+    stopped = await stopRecurringFrom(tx, live)
+    await saveLog(tx, userId, stopped.original, 'update')
+    for (const id of stopped.deletedIds)
+      await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
+  })
+  return {
+    message: stoppedMessage(copy),
+    undo: () =>
+      db.transaction(async (tx) => {
+        await unchangedExpense(tx, userId, stopped.original)
+        for (const id of stopped.deletedIds) {
+          const row = await getEditableExpense(tx, userId, id)
+          if (
+            !row ||
+            row.deleted_at !== stopped.original.updated_at ||
+            row.updated_at !== stopped.original.updated_at
+          ) {
+            throw new Error('The recurring series changed before Undo could restore it.')
+          }
+        }
+        const restored = await undoStopRecurring(tx, stopped)
+        await saveLog(tx, userId, restored.original, 'update')
+        for (const id of restored.restoredIds)
+          await logSyncEntry(tx, userId, 'expenses', id, 'update', {
+            id,
+            deleted_at: null,
+            updated_at: restored.original.updated_at,
+          })
+      }),
+  }
+}

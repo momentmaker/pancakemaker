@@ -9,7 +9,7 @@ afterEach(cleanup)
 // treats its contents as hidden — query the input by placeholder and pass
 // { hidden: true } to role lookups. The ARIA roles are correct for real browsers.
 function input(): HTMLInputElement {
-  return screen.getByPlaceholderText('Jump to anything…') as HTMLInputElement
+  return screen.getByLabelText('Command palette') as HTMLInputElement
 }
 
 function makeItems(): CommandItem[] {

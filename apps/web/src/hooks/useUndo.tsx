@@ -32,9 +32,11 @@ export function UndoProvider({
   durationMs?: number
 }) {
   const [entry, setEntry] = useState<UndoEntry | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
   const entryRef = useRef<UndoEntry | null>(null)
 
   const show = useCallback((next: UndoEntry | null) => {
+    setFailure(null)
     entryRef.current = next
     setEntry(next)
   }, [])
@@ -45,11 +47,22 @@ export function UndoProvider({
     return () => clearTimeout(timer)
   }, [entry, durationMs, show])
 
+  useEffect(() => {
+    if (!failure) return
+    const timer = setTimeout(() => setFailure(null), durationMs)
+    return () => clearTimeout(timer)
+  }, [failure, durationMs])
+
   const undoLast = useCallback(async () => {
     const pending = entryRef.current
     if (!pending) return
     show(null)
-    await pending.undo()
+    try {
+      await pending.undo()
+    } catch (error) {
+      if (!entryRef.current)
+        setFailure(error instanceof Error ? error.message : 'Couldn’t undo this change.')
+    }
   }, [show])
 
   const value = useMemo(() => ({ offerUndo: show, undoLast }), [show, undoLast])
@@ -57,7 +70,7 @@ export function UndoProvider({
   return (
     <UndoContext.Provider value={value}>
       {children}
-      <UndoToast message={entry?.message ?? null} onUndo={undoLast} />
+      <UndoToast message={entry?.message ?? failure} onUndo={entry ? undoLast : undefined} />
     </UndoContext.Provider>
   )
 }

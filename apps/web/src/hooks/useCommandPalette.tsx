@@ -7,6 +7,9 @@ import { useCapture } from './useCapture'
 import { useKeyboardCursor } from './useKeyboardCursor'
 import { useCommandIndex, type CommandActions } from './useCommandIndex'
 import { exportData } from '../lib/export'
+import { searchExpenses } from '../db/queries'
+import { formatCurrency } from '../lib/format'
+import type { CommandItem } from '../lib/command-palette/types'
 import { CommandPalette } from '../components/CommandPalette'
 import { KeyboardCheatsheet } from '../components/KeyboardCheatsheet'
 
@@ -64,6 +67,23 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   )
 
   const items = useCommandIndex(actions)
+  const findExpenses = useCallback(
+    async (query: string): Promise<CommandItem[]> => {
+      const rows = await searchExpenses(db, userId, query)
+      return rows.map((row) => ({
+        id: `expense:${row.id}`,
+        group: 'Expenses',
+        label: row.description || row.category_name,
+        sublabel: `${row.date} · ${formatCurrency(row.amount, row.currency)}`,
+        matchText: row.description,
+        run: () =>
+          navigate(
+            `/${row.route_type}/panel/${row.panel_id}?month=${row.date.slice(0, 7)}#expense-${row.id}`,
+          ),
+      }))
+    },
+    [db, userId, navigate],
+  )
 
   const value = useMemo<CommandPaletteContextValue>(
     () => ({ openPalette, openCheatsheet }),
@@ -73,7 +93,12 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   return (
     <CommandPaletteContext.Provider value={value}>
       {children}
-      <CommandPalette open={paletteOpen} items={items} onClose={() => setPaletteOpen(false)} />
+      <CommandPalette
+        open={paletteOpen}
+        items={items}
+        searchExpenses={findExpenses}
+        onClose={() => setPaletteOpen(false)}
+      />
       <KeyboardCheatsheet open={cheatsheetOpen} onClose={() => setCheatsheetOpen(false)} />
     </CommandPaletteContext.Provider>
   )

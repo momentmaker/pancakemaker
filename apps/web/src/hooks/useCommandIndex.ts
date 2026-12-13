@@ -109,8 +109,8 @@ export function useCommandIndex(actions: CommandActions): CommandItem[] {
     items.push({
       id: 'route:/year',
       group: 'Routes',
-      label: 'Year',
-      matchText: 'Year in pancakes annual review heatmap',
+      label: 'Yearly review',
+      matchText: 'Yearly review Year in Pancakes annual heatmap',
       run: () => actions.navigate('/year'),
     })
 

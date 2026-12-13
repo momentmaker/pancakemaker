@@ -14,6 +14,7 @@ interface CaptureBarProps {
   usuals?: UsualChip[]
   onPickUsual?: (key: string) => void
   onMore?: (input: string) => void
+  describeDestination?: (input: string) => string
 }
 
 export function CaptureBar({
@@ -24,14 +25,30 @@ export function CaptureBar({
   usuals = [],
   onPickUsual,
   onMore,
+  describeDestination,
 }: CaptureBarProps) {
   const [value, setValue] = useState('')
+  const [keyboardOffset, setKeyboardOffset] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (open) {
       setValue('')
       inputRef.current?.focus()
+    }
+  }, [open])
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!open || !viewport) return
+    const update = () =>
+      setKeyboardOffset(Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop))
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
     }
   }, [open])
 
@@ -52,7 +69,8 @@ export function CaptureBar({
   return (
     <div
       data-kbd-popover-open
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-border-dim bg-bg-secondary/95 px-4 py-3 backdrop-blur-sm"
+      style={{ bottom: keyboardOffset }}
+      className="fixed inset-x-0 z-[55] border-t border-border-dim bg-bg-secondary px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg"
     >
       <div className="mx-auto max-w-2xl">
         {usuals.length > 0 && onPickUsual && (
@@ -70,7 +88,20 @@ export function CaptureBar({
             ))}
           </div>
         )}
-        <form onSubmit={handleSubmit} className="flex items-center gap-3">
+        <div className="flex min-h-10 items-center justify-between gap-3">
+          <p className="min-w-0 text-xs text-text-secondary" id="capture-destination">
+            {describeDestination?.(value) ?? `${routeLabel} · Today`}
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close capture"
+            className="grid size-10 shrink-0 place-items-center rounded-md text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+          >
+            ✕
+          </button>
+        </div>
+        <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-base font-semibold text-neon-cyan">:</span>
           <input
             ref={inputRef}
@@ -79,29 +110,26 @@ export function CaptureBar({
             onKeyDown={handleKeyDown}
             placeholder={`Add to ${routeLabel} — e.g. 12.50 coffee #meals`}
             aria-label={`Quick capture to ${routeLabel}`}
+            aria-describedby="capture-destination"
             enterKeyHint="done"
-            className="min-w-0 flex-1 bg-transparent font-mono text-base text-text-primary placeholder:text-text-muted focus:outline-none"
+            className="min-h-11 min-w-0 flex-1 rounded-md bg-bg-primary px-2 font-mono text-base text-text-primary placeholder:text-text-muted focus:outline-neon-cyan"
           />
-          <span className="hidden font-mono text-xs uppercase tracking-[0.15em] text-text-muted sm:inline">
-            {routeLabel}
-          </span>
+          <button
+            type="submit"
+            disabled={!value.trim()}
+            className="min-h-11 shrink-0 rounded-md bg-neon-cyan px-3 font-mono text-sm font-semibold text-bg-primary disabled:opacity-40"
+          >
+            Save
+          </button>
           {onMore && (
             <button
               type="button"
               onClick={() => onMore(value)}
-              className="shrink-0 font-mono text-xs text-text-muted transition-colors hover:text-neon-cyan"
+              className="min-h-11 shrink-0 rounded-md px-2 font-mono text-xs text-text-secondary transition-colors hover:text-neon-cyan"
             >
               More…
             </button>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close capture"
-            className="shrink-0 text-text-muted transition-colors hover:text-text-primary"
-          >
-            ✕
-          </button>
         </form>
       </div>
     </div>

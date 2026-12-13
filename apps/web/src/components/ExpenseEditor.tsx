@@ -1,0 +1,294 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  editExpense,
+  duplicateExpense,
+  removeExpense,
+  removeRecurringSeries,
+  getEditableExpense,
+  belongsToSeries,
+  type EditableExpense,
+} from '../db/expense-actions'
+import {
+  getCategoriesByRoute,
+  getPanelsByRoute,
+  type CategoryRow,
+  type PanelRow,
+} from '../db/queries'
+import { useDatabase } from '../db/DatabaseContext'
+import { useRoutePrefix } from '../demo/demo-context'
+import { useAppState } from '../hooks/useAppState'
+import { useUndo, type UndoEntry } from '../hooks/useUndo'
+import { useSync } from '../sync/SyncContext'
+import { Button } from './Button'
+import { FormInput } from './FormInput'
+import { Modal } from './Modal'
+
+interface EditorData {
+  expense: EditableExpense
+  panels: PanelRow[]
+  categories: CategoryRow[]
+}
+
+const selectClass =
+  'block min-h-11 w-full rounded-md border border-border-dim bg-bg-primary px-3 py-2 text-base text-text-primary [color-scheme:dark] disabled:opacity-60'
+
+function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () => void }) {
+  const { expense, panels, categories } = data
+  const db = useDatabase()
+  const { userId, personalRouteId } = useAppState()
+  const { markPending, notifyLocalChange, triggerSync } = useSync()
+  const undo = useUndo()
+  const prefix = useRoutePrefix()
+  const [amount, setAmount] = useState((expense.amount / 100).toFixed(2))
+  const [note, setNote] = useState(expense.description ?? '')
+  const [date, setDate] = useState(expense.date)
+  const [panelId, setPanelId] = useState(expense.panel_id)
+  const [categoryId, setCategoryId] = useState(expense.category_id)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const recurring = belongsToSeries(expense)
+  const route = expense.route_id === personalRouteId ? 'personal' : 'business'
+  const destinations = panels.filter(
+    (panel) => !panel.is_archived && !panel.recurrence_type && panel.currency === expense.currency,
+  )
+  const panelChoices = panels.filter(
+    (panel) => panel.id === expense.panel_id || (!recurring && destinations.includes(panel)),
+  )
+  const duplicates = destinations.filter((panel) => panel.route_id === expense.route_id)
+  const duplicatePanel =
+    duplicates.find((panel) => panel.id === expense.panel_id) ??
+    duplicates.find((panel) => panel.is_default) ??
+    duplicates[0]
+  const ownerRoute = panelChoices.find((panel) => panel.id === panelId)?.route_id
+  const matchingCategories = categories.filter((category) => category.route_id === ownerRoute)
+  const cents = /^-?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount.trim())
+    ? Math.round(Number(amount) * 100)
+    : NaN
+  const changed =
+    cents !== expense.amount ||
+    note.trim() !== (expense.description ?? '') ||
+    date !== expense.date ||
+    panelId !== expense.panel_id ||
+    categoryId !== expense.category_id
+
+  function changedLedger() {
+    markPending()
+    notifyLocalChange(['expenses', 'tags', 'expense_tags'])
+    void triggerSync()
+  }
+
+  async function run(operation: () => Promise<UndoEntry>) {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const result = await operation()
+      changedLedger()
+      undo?.offerUndo({
+        message: result.message,
+        undo: async () => {
+          await result.undo()
+          changedLedger()
+        },
+      })
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t save this change. Try again.')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open title="Expense details" busy={busy} onClose={onClose}>
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (changed && Number.isSafeInteger(cents) && categoryId && date) {
+            void run(() =>
+              editExpense(db, userId, expense, {
+                amount: cents,
+                description: note,
+                date,
+                panelId,
+                categoryId,
+              }),
+            )
+          }
+        }}
+      >
+        <fieldset disabled={busy} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <FormInput
+              id="expense-editor-amount"
+              label={`Amount (${expense.currency})`}
+              value={amount}
+              inputMode="decimal"
+              onChange={(event) => setAmount(event.target.value)}
+            />
+            <FormInput
+              id="expense-editor-date"
+              label="Date"
+              type="date"
+              className="[color-scheme:dark]"
+              value={date}
+              disabled={recurring}
+              onChange={(event) => setDate(event.target.value)}
+            />
+          </div>
+          <FormInput
+            id="expense-editor-note"
+            label="Note"
+            value={note}
+            maxLength={500}
+            onChange={(event) => setNote(event.target.value)}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="min-w-0 space-y-1 text-xs text-text-secondary">
+              <label htmlFor="expense-editor-panel">{recurring ? 'Panel' : 'Move to panel'}</label>
+              <select
+                id="expense-editor-panel"
+                className={selectClass}
+                value={panelId}
+                disabled={recurring}
+                onChange={(event) => {
+                  const panel = panelChoices.find((item) => item.id === event.target.value)
+                  setPanelId(event.target.value)
+                  if (panel?.route_id !== ownerRoute) setCategoryId('')
+                }}
+              >
+                {panelChoices.map((panel) => (
+                  <option key={panel.id} value={panel.id}>
+                    {panel.route_id === personalRouteId ? 'Personal' : 'Business'} · {panel.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="min-w-0 space-y-1 text-xs text-text-secondary">
+              <label htmlFor="expense-editor-category">Category</label>
+              <select
+                id="expense-editor-category"
+                className={selectClass}
+                required
+                value={categoryId}
+                onChange={(event) => setCategoryId(event.target.value)}
+              >
+                <option value="">Choose a category</option>
+                {matchingCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {recurring && (
+            <p className="text-xs text-text-secondary">
+              Recurring expense · Edit the amount, note, or category.
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-red-400">
+              {error}
+            </p>
+          )}
+          <Button
+            className="min-h-11 w-full"
+            type="submit"
+            disabled={!changed || !Number.isSafeInteger(cents) || !categoryId || !date}
+          >
+            Save changes
+          </Button>
+          <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border-dim pt-2">
+            {duplicatePanel && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-h-10 px-2"
+                onClick={() =>
+                  void run(() => duplicateExpense(db, userId, expense, duplicatePanel.id))
+                }
+              >
+                Duplicate for today
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-10 px-2 text-red-400"
+              onClick={() => void run(() => removeExpense(db, userId, expense))}
+            >
+              {expense.source_expense_id ? 'Remove this occurrence' : 'Remove expense'}
+            </Button>
+            {expense.source_expense_id && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-h-10 px-2 text-red-400"
+                onClick={() => void run(() => removeRecurringSeries(db, userId, expense))}
+              >
+                Remove this &amp; future
+              </Button>
+            )}
+          </div>
+          <Link
+            to={`${prefix}/${route}/panel/${expense.panel_id}?month=${expense.date.slice(0, 7)}#expense-${expense.id}`}
+            onClick={onClose}
+            className="inline-flex min-h-9 items-center text-xs text-neon-cyan hover:underline"
+          >
+            Open {route === 'personal' ? 'Personal' : 'Business'} · {expense.panel_name} →
+          </Link>
+        </fieldset>
+      </form>
+    </Modal>
+  )
+}
+
+export default function ExpenseEditor({ id, onClose }: { id: string; onClose: () => void }) {
+  const db = useDatabase()
+  const { userId, personalRouteId, businessRouteId } = useAppState()
+  const [data, setData] = useState<EditorData | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      getEditableExpense(db, userId, id),
+      getPanelsByRoute(db, personalRouteId, true),
+      getPanelsByRoute(db, businessRouteId, true),
+      getCategoriesByRoute(db, personalRouteId),
+      getCategoriesByRoute(db, businessRouteId),
+    ])
+      .then(([expense, personalPanels, businessPanels, personalCategories, businessCategories]) => {
+        if (!active) return
+        if (!expense || expense.deleted_at) {
+          setError('This expense is unavailable.')
+          return
+        }
+        setData({
+          expense,
+          panels: [...personalPanels, ...businessPanels],
+          categories: [...personalCategories, ...businessCategories],
+        })
+      })
+      .catch(() => {
+        if (active) setError('Couldn’t load this expense.')
+      })
+    return () => {
+      active = false
+    }
+  }, [db, id, userId, personalRouteId, businessRouteId])
+
+  if (data) return <ExpenseEditorForm data={data} onClose={onClose} />
+  return (
+    <Modal open title="Expense details" onClose={onClose}>
+      <p role={error ? 'alert' : 'status'} className="text-sm text-text-secondary">
+        {error || 'Loading expense…'}
+      </p>
+    </Modal>
+  )
+}

@@ -35,7 +35,9 @@ const PALETTE = [
 ]
 
 export function Settings() {
-  const { userId, personalRouteId, businessRouteId, baseCurrency } = useAppState()
+  const { userId, personalRouteId, businessRouteId, baseCurrency, setBaseCurrency } = useAppState()
+  const [savingCurrency, setSavingCurrency] = useState(false)
+  const [currencyError, setCurrencyError] = useState('')
   const { status: syncStatus, forceSync } = useSync()
   const personalCategories = useCategories(personalRouteId)
   const businessCategories = useCategories(businessRouteId)
@@ -138,7 +140,18 @@ export function Settings() {
     window.location.reload()
   }, [])
 
-  const currencyOptions = SUPPORTED_CURRENCIES.map((c) => ({ value: c, label: c }))
+  async function saveCurrency(currency: string) {
+    if (!setBaseCurrency || savingCurrency || currency === baseCurrency) return
+    setSavingCurrency(true)
+    setCurrencyError('')
+    try {
+      await setBaseCurrency(currency)
+    } catch {
+      setCurrencyError('Couldn’t save your display currency. Try again.')
+    } finally {
+      setSavingCurrency(false)
+    }
+  }
 
   return (
     <div>
@@ -146,20 +159,32 @@ export function Settings() {
 
       {/* Base Currency */}
       <Card className="mt-6">
-        <h2 className="font-mono text-sm font-semibold text-text-secondary">Base Currency</h2>
-        <div className="mt-3 max-w-xs">
-          <FormSelect
-            label=""
-            value={baseCurrency}
-            onChange={() => {
-              // currency change will be wired in Stage 4
-            }}
-            options={currencyOptions}
-          />
-          <p className="mt-1 text-xs text-text-muted">
-            Currency conversion will be available after sync is enabled.
+        <label
+          htmlFor="base-currency"
+          className="font-mono text-sm font-semibold text-text-secondary"
+        >
+          Base currency
+        </label>
+        <select
+          id="base-currency"
+          value={baseCurrency}
+          disabled={!setBaseCurrency || savingCurrency}
+          aria-describedby="base-currency-help"
+          onChange={(event) => void saveCurrency(event.target.value)}
+          className="mt-2 block min-h-11 w-full max-w-xs rounded-md border border-border-dim bg-bg-primary px-3 text-sm text-text-primary [color-scheme:dark] disabled:opacity-60"
+        >
+          {SUPPORTED_CURRENCIES.map((currency) => (
+            <option key={currency}>{currency}</option>
+          ))}
+        </select>
+        <p id="base-currency-help" className="mt-2 text-xs text-text-secondary">
+          Display currency for totals on this device.
+        </p>
+        {currencyError && (
+          <p role="alert" className="mt-1 text-xs text-red-400">
+            {currencyError}
           </p>
-        </div>
+        )}
       </Card>
 
       {/* Cloud Sync */}
@@ -212,16 +237,21 @@ export function Settings() {
         )}
       </Card>
 
-      <ExportCard />
-
-      <Card className="mt-4">
-        <h2 className="font-mono text-sm font-semibold text-text-secondary">Import Data</h2>
-        <Link to="/import" className="mt-2 inline-block text-sm text-neon-cyan hover:underline">
-          Import expenses
-        </Link>
-      </Card>
-
-      <BackupCard />
+      <section className="mt-7" aria-labelledby="data-tools">
+        <h2 id="data-tools" className="font-mono text-base font-semibold text-text-primary">
+          Data
+        </h2>
+        <Card className="mt-3">
+          <Link
+            to="/import"
+            className="flex min-h-10 items-center justify-between gap-3 text-sm text-neon-cyan hover:underline"
+          >
+            Import expenses <span aria-hidden="true">→</span>
+          </Link>
+        </Card>
+        <ExportCard />
+        <BackupCard />
+      </section>
 
       {/* Personal Categories */}
       <Card className="mt-4">

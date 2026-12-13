@@ -9,6 +9,7 @@ import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
 import { useCategories } from '../hooks/useCategories'
 import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
 import { useMonthScrub } from '../hooks/useMonthScrub'
+import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths } from '../lib/month'
 import {
   updatePanel,
@@ -30,11 +31,6 @@ import { QuickAdd } from '../components/QuickAdd'
 import { SparkBars } from '../components/SparkBars'
 import { Modal } from '../components/Modal'
 
-function currentMonth(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
 function monthLabel(month: string): string {
   const [y, m] = month.split('-')
   return new Date(parseInt(y), parseInt(m) - 1).toLocaleDateString('en-US', { month: 'short' })
@@ -51,17 +47,8 @@ export function PanelDetail() {
   const db = useDatabase()
 
   const [panel, setPanel] = useState<PanelRow | null>(null)
-  // A command-palette jump may pass the target expense's month via router state.
-  const [month, setMonth] = useState<string>(
-    () => (location.state as { month?: string } | null)?.month ?? currentMonth(),
-  )
-  // The instance is reused across panel→panel navigation, so re-seed the month
-  // from router state on each navigation (the lazy initializer runs only once).
-  useEffect(() => {
-    const stateMonth = (location.state as { month?: string } | null)?.month
-    if (stateMonth) setMonth(stateMonth)
-  }, [location.key])
-  useMonthScrub((delta) => setMonth((m) => addMonths(m, delta)))
+  const { month, setMonth } = useBrowsingMonth()
+  useMonthScrub((delta) => setMonth(addMonths(month, delta)))
   const [trend, setTrend] = useState<MonthlyTotal[]>([])
   const {
     expenses,
@@ -86,6 +73,7 @@ export function PanelDetail() {
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const focusedLink = useRef<string | null>(null)
 
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [otherPanelsExist, setOtherPanelsExist] = useState(false)
@@ -103,6 +91,21 @@ export function PanelDetail() {
     load()
     getPanelMonthlyTrend(db, panelId!, month).then(setTrend)
   }, [db, panelId, month, load])
+
+  useEffect(() => {
+    if (
+      loading ||
+      !panel ||
+      !location.hash.startsWith('#expense-') ||
+      focusedLink.current === location.key
+    )
+      return
+    const target = document.getElementById(location.hash.slice(1))
+    if (!target) return
+    focusedLink.current = location.key
+    target.scrollIntoView({ block: 'center' })
+    target.focus({ preventScroll: true })
+  }, [expenses, loading, panel, location.hash, location.key])
 
   const categoryMap = useMemo(() => {
     const map = new Map<string, CategoryRow>()
