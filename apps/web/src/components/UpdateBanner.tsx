@@ -24,12 +24,15 @@ export function UpdateBanner() {
   if (!needRefresh) return null
 
   return (
-    <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
-      <div className="flex items-center gap-3 rounded-lg border border-neon-cyan/30 bg-bg-card px-4 py-2 shadow-lg">
-        <span className="font-mono text-sm text-text-primary">New version available</span>
+    <div className="pointer-events-none fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] z-50 flex justify-center sm:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+      <div className="pointer-events-auto flex min-w-0 items-center gap-3 rounded-lg border border-neon-cyan/30 bg-bg-card px-3 py-2 shadow-lg sm:px-4">
+        <span role="status" className="min-w-0 font-mono text-sm text-text-primary">
+          New version available
+        </span>
         <button
+          type="button"
           onClick={() => updateServiceWorker(true)}
-          className="rounded bg-neon-cyan px-3 py-1 font-mono text-xs font-medium text-bg-primary transition-opacity hover:opacity-80"
+          className="min-h-11 shrink-0 rounded bg-neon-cyan px-3 py-1 font-mono text-xs font-medium text-bg-primary transition-opacity hover:opacity-80"
         >
           Update
         </button>
