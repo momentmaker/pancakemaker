@@ -6,7 +6,7 @@ export function createTestDatabase(): Database {
   sqlite.pragma('journal_mode = WAL')
   sqlite.pragma('foreign_keys = ON')
 
-  return {
+  const database: Database = {
     async execute(sql: string, params: unknown[] = []): Promise<void> {
       if (params.length === 0) {
         sqlite.exec(sql)
@@ -19,10 +19,10 @@ export function createTestDatabase(): Database {
       return sqlite.prepare(sql).all(...params) as T[]
     },
 
-    async transaction(fn: () => Promise<void>): Promise<void> {
+    async transaction(fn): Promise<void> {
       sqlite.exec('BEGIN TRANSACTION')
       try {
-        await fn()
+        await fn(database)
         sqlite.exec('COMMIT')
       } catch (err) {
         sqlite.exec('ROLLBACK')
@@ -30,4 +30,5 @@ export function createTestDatabase(): Database {
       }
     },
   }
+  return database
 }

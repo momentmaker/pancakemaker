@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -10,10 +11,13 @@ import { Upcoming } from './views/Upcoming'
 import { Lenses } from './views/Lenses'
 import { Lens } from './views/Lens'
 import { YearView } from './views/YearView'
+import { MonthlyReview } from './views/MonthlyReview'
 import { Login } from './views/Login'
 import { AuthVerify } from './views/AuthVerify'
 import { DemoLayout } from './demo/demo-layout'
 import { isDemoSubdomain } from './demo/demo-context'
+
+const ExpenseImport = lazy(() => import('./views/ExpenseImport'))
 
 function PersonalPanelRedirect() {
   const { panelId } = useParams<{ panelId: string }>()
@@ -39,6 +43,7 @@ const DEMO_CHILD_ROUTES = (
     <Route path="lens/:name" element={<Lens />} />
     <Route path="year" element={<YearView />} />
     <Route path="year/:year" element={<YearView />} />
+    <Route path="review" element={<MonthlyReview />} />
   </>
 )
 
@@ -74,6 +79,21 @@ export function App() {
           <Route path="/lens/:name" element={<Lens />} />
           <Route path="/year" element={<YearView />} />
           <Route path="/year/:year" element={<YearView />} />
+          <Route path="/review" element={<MonthlyReview />} />
+          <Route
+            path="/import"
+            element={
+              <Suspense
+                fallback={
+                  <p role="status" className="text-sm text-text-muted">
+                    Loading import…
+                  </p>
+                }
+              >
+                <ExpenseImport />
+              </Suspense>
+            }
+          />
           <Route path="/settings" element={<Settings />} />
         </Route>
         <Route path="/auth/login" element={<Login />} />

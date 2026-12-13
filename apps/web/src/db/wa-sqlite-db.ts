@@ -65,32 +65,30 @@ function buildDatabase(sqlite3: SqliteApi, db: number): Database {
     return results
   }
 
-  const self: Database = {
+  const transactionDb: Database = {
+    execute: rawExecute,
+    query: rawQuery,
+    transaction: (fn) => fn(transactionDb),
+  }
+
+  return {
     execute: (sql, params) => serialize(() => rawExecute(sql, params)),
     query: <T = DatabaseRow>(sql: string, params?: unknown[]) =>
       serialize(() => rawQuery<T>(sql, params)),
 
-    async transaction(fn: () => Promise<void>): Promise<void> {
+    async transaction(fn: (db: Database) => Promise<void>): Promise<void> {
       return serialize(async () => {
-        const prev = { execute: self.execute, query: self.query }
-        self.execute = rawExecute
-        self.query = rawQuery
         await sqlite3.exec(db, 'BEGIN TRANSACTION')
         try {
-          await fn()
+          await fn(transactionDb)
           await sqlite3.exec(db, 'COMMIT')
         } catch (err) {
           await sqlite3.exec(db, 'ROLLBACK')
           throw err
-        } finally {
-          self.execute = prev.execute
-          self.query = prev.query
         }
       })
     },
   }
-
-  return self
 }
 
 export async function createInMemoryDatabase(name: string): Promise<Database> {

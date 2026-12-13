@@ -11,6 +11,7 @@ import { AmountDisplay } from '../components/AmountDisplay'
 import { Card } from '../components/Card'
 import { EmptyState } from '../components/EmptyState'
 import { UnconvertedNote } from '../components/UnconvertedNote'
+import { LensRecap } from '../components/LensRecap'
 import { formatDateRange } from './Lenses'
 
 interface CategoryShare {
@@ -26,12 +27,21 @@ export function Lens() {
   const { dataVersion } = useSync()
   const { convert, canConvert } = useExchangeRates(baseCurrency)
   const prefix = useRoutePrefix()
-  const [rows, setRows] = useState<LensExpenseRow[] | null>(null)
+  const [data, setData] = useState<{ name: string; userId: string; rows: LensExpenseRow[] } | null>(
+    null,
+  )
+  const rows = data?.name === name && data.userId === userId ? data.rows : null
 
   useEffect(() => {
+    let active = true
     getLensExpenses(db, userId, name)
-      .then(setRows)
+      .then((rows) => {
+        if (active) setData({ name, userId, rows })
+      })
       .catch((err: unknown) => console.error(`Failed to load lens +${name}:`, err))
+    return () => {
+      active = false
+    }
   }, [db, userId, name, dataVersion])
 
   const total = useMemo(
@@ -63,7 +73,10 @@ export function Lens() {
       >
         ← Lenses
       </Link>
-      <h1 className="mt-2 font-mono text-2xl font-bold text-neon-violet">+{name}</h1>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="break-all font-mono text-2xl font-bold text-neon-violet">+{name}</h1>
+        {rows && rows.length > 0 && <LensRecap key={name} name={name} rows={rows} />}
+      </div>
 
       {rows && rows.length === 0 && (
         <div className="mt-6">

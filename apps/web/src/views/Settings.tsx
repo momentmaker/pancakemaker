@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { SUPPORTED_CURRENCIES } from '@pancakemaker/shared'
 import { useAppState } from '../hooks/useAppState'
 import { useCategories } from '../hooks/useCategories'
@@ -213,6 +213,13 @@ export function Settings() {
       </Card>
 
       <ExportCard />
+
+      <Card className="mt-4">
+        <h2 className="font-mono text-sm font-semibold text-text-secondary">Import Data</h2>
+        <Link to="/import" className="mt-2 inline-block text-sm text-neon-cyan hover:underline">
+          Import expenses
+        </Link>
+      </Card>
 
       <BackupCard />
 

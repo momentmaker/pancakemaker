@@ -1,7 +1,7 @@
 import { getExportRows, type ExportRange, type ExportRow } from '../db/queries.js'
 import type { Database } from '../db/interface.js'
 
-const CSV_HEADERS = [
+export const CSV_HEADERS = [
   'Date',
   'Amount',
   'Currency',
@@ -13,10 +13,15 @@ const CSV_HEADERS = [
 ]
 
 function escapeCSVField(value: string): string {
-  if (value.includes(',') || value.includes('"') || value.includes('\n')) {
+  if (/[,;"\r\n\t]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`
   }
   return value
+}
+
+function escapeCSVDescription(value: string): string {
+  // A leading tab inside a quoted cell keeps formula-like descriptions as text in Excel.
+  return escapeCSVField(/^\s*[=+\-@＝＋－＠]/u.test(value) ? `\t${value}` : value)
 }
 
 export function formatCSV(rows: ExportRow[]): string {
@@ -30,7 +35,7 @@ export function formatCSV(rows: ExportRow[]): string {
         escapeCSVField(row.category),
         escapeCSVField(row.panel),
         row.route_type,
-        escapeCSVField(row.description),
+        escapeCSVDescription(row.description),
         escapeCSVField(row.tags),
       ].join(','),
     )
@@ -98,14 +103,14 @@ export function formatTaxEnvelope(rows: ExportRow[], range: ExportRange): string
         escapeCSVField(row.category),
         escapeCSVField(row.panel),
         row.route_type === 'business' ? 'Business' : 'Personal +deductible',
-        escapeCSVField(row.description),
+        escapeCSVDescription(row.description),
         escapeCSVField(row.tags),
       ].join(','),
     ),
   ].join('\n')
 }
 
-export function downloadFile(content: string, filename: string, mimeType: string): void {
+export function downloadFile(content: string | Blob, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

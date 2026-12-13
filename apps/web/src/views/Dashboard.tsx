@@ -402,12 +402,20 @@ export function Dashboard() {
 
       <div className="mt-4 flex items-center justify-between">
         <MonthPicker month={month} onChange={setMonth} />
-        <Link
-          to={`${prefix}/year/${month.slice(0, 4)}`}
-          className="font-mono text-xs text-text-muted transition-colors hover:text-neon-cyan"
-        >
-          Year view →
-        </Link>
+        <div className="flex flex-wrap justify-end gap-x-3 gap-y-1">
+          <Link
+            to={`${prefix}/review?month=${month}`}
+            className="font-mono text-xs text-text-muted transition-colors hover:text-neon-cyan"
+          >
+            Monthly review →
+          </Link>
+          <Link
+            to={`${prefix}/year/${month.slice(0, 4)}`}
+            className="font-mono text-xs text-text-muted transition-colors hover:text-neon-cyan"
+          >
+            Year view →
+          </Link>
+        </div>
       </div>
 
       {loading && !stats && (
