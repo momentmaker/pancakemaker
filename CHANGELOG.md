@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.10.0] - 2026-12-13
+
+### Added
+
+- Monthly review shows the biggest category changes and the expenses behind them. It compares the current month with the same portion of the previous month.
+- Import expenses from Settings using your own AI. Reuse CSV mappings, paste draft transactions, review possible duplicates, and undo an entire batch. Pancakemaker applies CSV mappings on your device.
+- Share a trip recap from a Lens as text or a downloadable PNG. Preview the totals and choose whether to include daily totals and the largest expense amount.
+- The site now includes an AI assistance guide and `/llms.txt`.
+
+### Changed
+
+- CSV and Tax Envelope exports protect formula-like expense descriptions when opened in a spreadsheet.
+
 ## [1.9.0] - 2026-11-27
 
 ### Added
