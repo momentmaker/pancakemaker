@@ -4,9 +4,11 @@ import { type ExpenseRow as ExpenseRowType, type CategoryRow } from '../db/queri
 import { AmountDisplay } from './AmountDisplay'
 import { Badge } from './Badge'
 import { useExpenseEditor } from '../hooks/useExpenseEditor'
+import { formatCostPerUse, type ExpenseReview } from '../lib/expense-review'
+import { buyAgainTone } from './ExpenseReviewControls'
 
 interface ExpenseRowProps {
-  expense: ExpenseRowType
+  expense: ExpenseRowType & Partial<ExpenseReview>
   category?: CategoryRow
   onUpdateAmount: (id: string, amount: number) => Promise<void>
   onUpdateDescription?: (id: string, description: string) => Promise<void>
@@ -35,6 +37,12 @@ function centsToDollars(cents: number): string {
   return (cents / 100).toFixed(2)
 }
 
+const reviewLabel = {
+  yes: 'Would buy again',
+  maybe: 'Might buy again',
+  no: 'Would skip next time',
+} as const
+
 function dollarsToCents(dollars: string): number | null {
   const parsed = parseFloat(dollars)
   if (isNaN(parsed) || parsed < 0) return null
@@ -58,6 +66,14 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
   ref,
 ) {
   const openEditor = useExpenseEditor()
+  const costPerUse =
+    expense.actual_uses != null
+      ? expense.actual_uses > 0
+        ? `About ${formatCostPerUse(expense.amount, expense.currency, expense.actual_uses)}`
+        : '0 uses yet'
+      : expense.planned_uses
+        ? `Planned · ${formatCostPerUse(expense.amount, expense.currency, expense.planned_uses)}`
+        : null
   const [editingAmount, setEditingAmount] = useState(false)
   const [editValue, setEditValue] = useState('')
   const [editingDescription, setEditingDescription] = useState(false)
@@ -244,6 +260,22 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
             )}
           </span>
         ))}
+        {(expense.buy_again || costPerUse) && (
+          <button
+            type="button"
+            disabled={!openEditor}
+            onClick={() => openEditor?.(expense.id)}
+            className="flex basis-full flex-wrap items-center gap-x-2 text-left font-mono text-[11px] text-text-secondary enabled:transition-colors enabled:hover:text-neon-cyan"
+          >
+            {expense.buy_again && (
+              <span className={buyAgainTone[expense.buy_again]}>
+                {reviewLabel[expense.buy_again]}
+              </span>
+            )}
+            {expense.buy_again && costPerUse && <span aria-hidden="true">·</span>}
+            {costPerUse && <span>{costPerUse}</span>}
+          </button>
+        )}
       </div>
       <div className="ml-2 flex shrink-0 items-center gap-2">
         {editingAmount ? (

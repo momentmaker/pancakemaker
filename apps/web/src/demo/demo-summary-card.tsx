@@ -1,36 +1,54 @@
 import { useEffect, useState, useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext.js'
+import { EXPENSE_REVIEW_JOIN } from '../db/queries.js'
 import { useAppState } from '../hooks/useAppState.js'
-import { useDemoContext } from './demo-context.js'
+import { currentMonth } from '../lib/month.js'
+import { useDemoContext, useRoutePrefix } from './demo-context.js'
 import { AmountDisplay } from '../components/AmountDisplay.js'
 import { DemoShareButton } from './demo-share.js'
 
 interface SummaryData {
   totalAmount: number
   topExpenses: { description: string; amount: number }[]
+  reviewCategory: { id: string; route: 'personal' | 'business' } | null
 }
 
 export function DemoSummaryCard() {
   const persona = useDemoContext()
+  const prefix = useRoutePrefix()
   const db = useDatabase()
   const { baseCurrency } = useAppState()
   const [data, setData] = useState<SummaryData | null>(null)
 
   useEffect(() => {
     async function load() {
-      const currentMonth = new Date().toISOString().slice(0, 7)
+      const monthPattern = `${currentMonth()}%`
 
       const totalRows = await db.query<{ total: number }>(
         `SELECT COALESCE(SUM(amount), 0) as total FROM expenses
          WHERE deleted_at IS NULL AND date LIKE ?`,
-        [`${currentMonth}%`],
+        [monthPattern],
       )
 
       const topExpenses = await db.query<{ description: string; amount: number }>(
         `SELECT description, amount FROM expenses
          WHERE deleted_at IS NULL AND date LIKE ? AND description IS NOT NULL
          ORDER BY amount DESC LIMIT 3`,
-        [`${currentMonth}%`],
+        [monthPattern],
+      )
+
+      const [reviewCategory] = await db.query<NonNullable<SummaryData['reviewCategory']>>(
+        `SELECT c.id, r.type AS route
+         FROM expenses e
+         JOIN categories c ON c.id = e.category_id
+         JOIN routes r ON r.id = c.route_id
+         ${EXPENSE_REVIEW_JOIN}
+         WHERE e.deleted_at IS NULL AND e.date LIKE ? AND review.buy_again IS NOT NULL
+         GROUP BY c.id, r.type
+         ORDER BY COUNT(DISTINCT review.buy_again) DESC, COUNT(*) DESC, c.sort_order
+         LIMIT 1`,
+        [monthPattern],
       )
 
       setData({
@@ -39,6 +57,7 @@ export function DemoSummaryCard() {
           description: e.description as string,
           amount: e.amount as number,
         })),
+        reviewCategory: reviewCategory ?? null,
       })
     }
     load()
@@ -83,6 +102,14 @@ export function DemoSummaryCard() {
               </div>
             ))}
           </div>
+        )}
+        {data.reviewCategory && (
+          <Link
+            to={`${prefix}/${data.reviewCategory.route}/category/${data.reviewCategory.id}`}
+            className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-md border border-neon-cyan/30 px-3 font-mono text-xs text-neon-cyan transition-colors hover:bg-neon-cyan/10"
+          >
+            Explore purchase reviews <span aria-hidden="true">→</span>
+          </Link>
         )}
       </div>
 

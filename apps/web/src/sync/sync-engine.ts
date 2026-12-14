@@ -4,14 +4,17 @@ import { getUnsyncedEntries, markEntriesSynced, pruneOldSyncEntries } from '../d
 import {
   pushEntries,
   pullEntries,
+  pullAllEntries,
   getStoredToken,
   getStoredSyncCursor,
   storeSyncCursor,
   cursorAfter,
   isAfterCursor,
+  hasSyncedReviewHistory,
+  markReviewHistorySynced,
   type SyncPullEntry,
 } from './api-client.js'
-import { applyEntries, yieldToMain } from './apply-entries.js'
+import { applyEntries, applyRemoteEntry, yieldToMain } from './apply-entries.js'
 
 export type SyncStatus = 'synced' | 'pending' | 'offline' | 'local' | 'error'
 
@@ -86,6 +89,30 @@ export function createSyncEngine(db: Database): SyncEngine {
 
   async function pull(): Promise<boolean> {
     let cursor = storedCompoundCursor()
+    const initialCursor = cursor
+    const [user] = await db.query<{ id: string }>('SELECT id FROM users LIMIT 1')
+    const recoverReviews = user && !hasSyncedReviewHistory(user.id)
+    if (cursor && recoverReviews) {
+      // Older clients advanced the ledger cursor past review entries they couldn't apply.
+      const history = await pullAllEntries({ reviewHistoryThrough: cursor })
+      if (!history.success) {
+        console.log('[sync] review history pull failed:', history.error)
+        return false
+      }
+      const appliedTables = new Set<string>()
+      if (history.data.length > 0) {
+        await db.transaction(async (tx) => {
+          await applyEntries(tx, history.data, appliedTables)
+          for (const entry of await getUnsyncedEntries(tx)) {
+            if (entry.table_name === 'expense_reviews') await applyRemoteEntry(tx, entry)
+          }
+        })
+      }
+      markReviewHistorySynced(user.id)
+      if (appliedTables.size > 0) {
+        for (const fn of dataListeners) fn(appliedTables)
+      }
+    }
     console.log('[sync] pull: cursor=%s', cursor)
 
     let result = await pullEntries(cursor)
@@ -126,6 +153,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       for (const fn of dataListeners) fn(appliedTables)
     }
 
+    if (!initialCursor && recoverReviews) markReviewHistorySynced(user.id)
     return true
   }
 

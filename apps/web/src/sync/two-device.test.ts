@@ -3,11 +3,14 @@ import { createTestDatabase } from '../db/test-db.js'
 import { runMigrations } from '../db/migrations.js'
 import { seedDefaultData } from '../db/seed.js'
 import { createCategory, createExpense } from '../db/queries.js'
+import { saveNewExpense } from '../db/save-expense.js'
+import { getEditableExpense } from '../db/expense-actions.js'
+import { saveExpenseReview } from '../db/expense-reviews.js'
 import type { Database } from '../db/interface.js'
 import { reconcileAfterAuth } from './reconcile.js'
 import { createSyncEngine } from './sync-engine.js'
 import { installFakeSyncServer } from './test-sync-server.js'
-import { getStoredSyncCursor, storeSyncCursor, clearSyncCursor } from './api-client.js'
+import { getStoredSyncCursor, storeSyncCursor, clearSyncCursor, cursorAfter } from './api-client.js'
 
 const SERVER_USER = { id: 'server-user-id', email: 'real@email.com', baseCurrency: 'USD' }
 
@@ -99,5 +102,55 @@ describe('two devices on one account', () => {
 
     // #then
     expect(deviceA.routes).toHaveLength(2)
+  })
+
+  it('catches up review history on upgrade while leaving the existing ledger cursor in place', async () => {
+    const server = installFakeSyncServer({ pushTimestamp: '2026-01-06T00:00:00.000Z' })
+    const deviceA = await createDevice()
+    await reconcileAfterAuth(deviceA, SERVER_USER)
+    const [panel] = await deviceA.query<{ id: string; route_id: string }>(
+      'SELECT id, route_id FROM panels WHERE is_default = 1',
+    )
+    const [category] = await deviceA.query<{ id: string }>(
+      'SELECT id FROM categories WHERE route_id = ?',
+      [panel.route_id],
+    )
+    const expense = await saveNewExpense(deviceA, SERVER_USER.id, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 2400,
+      currency: 'USD',
+      date: '2026-01-05',
+    })
+    await syncOnce(deviceA)
+
+    clearSyncCursor()
+    const deviceB = await createDevice()
+    await reconcileAfterAuth(deviceB, SERVER_USER)
+    await syncOnce(deviceB)
+
+    await saveExpenseReview(deviceA, SERVER_USER.id, expense, {
+      buy_again: 'maybe',
+      planned_uses: 8,
+    })
+    await syncOnce(deviceA)
+    const skippedReviewCursor = cursorAfter(server.entries.at(-1)!)
+    await saveExpenseReview(deviceA, SERVER_USER.id, expense, { actual_uses: 3 })
+    await syncOnce(deviceA)
+
+    // Simulate the older build keeping its position after skipping the first review entry.
+    clearSyncCursor()
+    storeSyncCursor(skippedReviewCursor)
+    await syncOnce(deviceB)
+
+    expect(await getEditableExpense(deviceB, SERVER_USER.id, expense.id)).toMatchObject({
+      buy_again: 'maybe',
+      planned_uses: 8,
+      actual_uses: 3,
+    })
+    expect(server.reviewPullCursors).toEqual([null])
+    expect(server.pullCursors.at(-1)).toBe(skippedReviewCursor)
+    await syncOnce(deviceB)
+    expect(server.reviewPullCursors).toEqual([null])
   })
 })

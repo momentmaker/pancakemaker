@@ -15,7 +15,7 @@ import type { Database } from '../db/interface.js'
 import { createSyncEngine, type SyncStatus } from './sync-engine.js'
 import { MAX_PUSH_ENTRIES } from '@pancakemaker/shared'
 import { installFakeSyncServer } from './test-sync-server.js'
-import { getStoredSyncCursor, type SyncPullEntry } from './api-client.js'
+import { getStoredSyncCursor, markReviewHistorySynced, type SyncPullEntry } from './api-client.js'
 
 let db: Database
 let userId: string
@@ -31,6 +31,7 @@ beforeEach(async () => {
   routeId = route.id
 
   localStorage.clear()
+  markReviewHistorySynced(userId)
   vi.restoreAllMocks()
 })
 

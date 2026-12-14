@@ -5,7 +5,10 @@ import {
   restoreExpense,
   softDeleteExpense,
   updateExpense,
+  EXPENSE_REVIEW_FIELDS,
+  EXPENSE_REVIEW_JOIN,
   type ExpenseRow,
+  type ReviewedExpense,
 } from './queries'
 import { getTagsForExpenses, tagExpense, untagExpense } from './lenses'
 import { splitTags } from '../lib/keyboard/capture'
@@ -18,7 +21,7 @@ import {
 } from './recurring-generator'
 import type { UndoEntry } from '../hooks/useUndo'
 
-export interface EditableExpense extends ExpenseRow {
+export interface EditableExpense extends ReviewedExpense {
   route_id: string
   panel_name: string
   panel_recurrence_type: string | null
@@ -36,11 +39,12 @@ export interface ExpenseEdit {
 export async function getEditableExpense(db: Database, userId: string, id: string) {
   const [row] = await db.query<EditableExpense>(
     `SELECT e.*, r.id AS route_id, p.name AS panel_name, p.recurrence_type AS panel_recurrence_type,
-            c.name AS category_name
+            c.name AS category_name, ${EXPENSE_REVIEW_FIELDS}
      FROM expenses e
      JOIN panels p ON e.panel_id = p.id
      JOIN routes r ON p.route_id = r.id
      JOIN categories c ON e.category_id = c.id
+     ${EXPENSE_REVIEW_JOIN}
      WHERE e.id = ? AND r.user_id = ?`,
     [id, userId],
   )

@@ -1,9 +1,12 @@
+import type { ExpenseReviewPatch } from '../db/expense-reviews.js'
+
 export interface DemoExpense {
   description: string
   amount: number
   categoryIndex: number
   panelIndex: number
   dayOffset: number
+  review?: ExpenseReviewPatch
 }
 
 export interface DemoCategory {
@@ -66,9 +69,10 @@ function buildPersonaExpenses(
   currentMonthExpenses: Omit<DemoExpense, 'dayOffset'>[],
   historicalTemplates: Omit<DemoExpense, 'dayOffset'>[],
 ): DemoExpense[] {
+  const daysThisMonth = Math.min(new Date().getDate(), 25)
   const current = currentMonthExpenses.map((e) => ({
     ...e,
-    dayOffset: -Math.floor(Math.random() * 25),
+    dayOffset: -Math.floor(Math.random() * daysThisMonth),
   }))
 
   const historical = spreadExpensesAcrossMonths(historicalTemplates, [30, 60, 90, 120, 150])
@@ -142,6 +146,7 @@ const chaosGoblin: DemoPersona = {
         amount: 13400,
         categoryIndex: 5,
         panelIndex: 0,
+        review: { buy_again: 'maybe', planned_uses: 12, actual_uses: 2 },
       },
       {
         description: 'Locksmith because I locked my keys inside AGAIN',
@@ -166,6 +171,7 @@ const chaosGoblin: DemoPersona = {
         amount: 20000,
         categoryIndex: 5,
         panelIndex: 0,
+        review: { buy_again: 'yes', planned_uses: 20, actual_uses: 8 },
       },
       {
         description: 'Apologized with donuts (whole office, again)',
@@ -178,12 +184,20 @@ const chaosGoblin: DemoPersona = {
         amount: 2850,
         categoryIndex: 5,
         panelIndex: 0,
+        review: { buy_again: 'no', actual_uses: 1 },
+      },
+      {
+        description: 'Emergency disco ball (for Zoom calls)',
+        amount: 3299,
+        categoryIndex: 5,
+        panelIndex: 0,
       },
       {
         description: 'Streaming service I forgot I had (month 14)',
         amount: 1599,
         categoryIndex: 7,
         panelIndex: 1,
+        review: { buy_again: 'no', planned_uses: 6, actual_uses: 0 },
       },
       {
         description: 'Emergency pizza fund (self-imposed tax)',
@@ -757,18 +771,21 @@ const gymBro: DemoPersona = {
         amount: 7900,
         categoryIndex: 6,
         panelIndex: 1,
+        review: { buy_again: 'yes', planned_uses: 16, actual_uses: 12 },
       },
       {
         description: 'Gym membership #2 (the one with the sauna)',
         amount: 4900,
         categoryIndex: 6,
         panelIndex: 1,
+        review: { buy_again: 'maybe', planned_uses: 8, actual_uses: 3 },
       },
       {
         description: "Gym membership #3 (it's near Chipotle)",
         amount: 2999,
         categoryIndex: 6,
         panelIndex: 1,
+        review: { buy_again: 'no', planned_uses: 4, actual_uses: 1 },
       },
       {
         description: 'Creatine gummies (regular creatine is for casuals)',

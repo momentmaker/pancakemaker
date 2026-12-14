@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.12.0] - 2026-12-13
+
+### Added
+
+- Answer **Would you buy it again?** with Yes, Maybe, or No. Category views show how your reviewed spending breaks down and let you open the purchases behind each answer.
+- Add planned or actual use counts to see cost per use. Edit a rough total or log one use with **+1**. Recurring charges each have their own counts.
+- Explore purchase reviews and cost per use with sample expenses in the Chaos Goblin and Gym Bro demos.
+
+### Fixed
+
+- Devices upgrading from an older version recover purchase reviews they skipped while syncing.
+- The mobile add-expense button sits above the tab bar in category and panel views.
+
 ## [1.11.0] - 2026-12-13
 
 ### Added

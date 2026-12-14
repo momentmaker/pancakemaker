@@ -8,11 +8,13 @@ import {
   createExpense,
 } from '../db/queries.js'
 import type { DemoPersona } from './demo-personas.js'
+import { applyExpenseReview, expenseReviewId } from '../db/expense-reviews.js'
+import { localDateString } from '../lib/month.js'
 
 function dayOffsetToDate(dayOffset: number): string {
   const d = new Date()
   d.setDate(d.getDate() + dayOffset)
-  return d.toISOString().slice(0, 10)
+  return localDateString(d)
 }
 
 export async function seedDemoData(db: Database, persona: DemoPersona): Promise<AppState> {
@@ -53,7 +55,7 @@ export async function seedDemoData(db: Database, persona: DemoPersona): Promise<
     const panelId = panelIds[expense.panelIndex]
     if (!categoryId || !panelId) continue
 
-    await createExpense(db, {
+    const row = await createExpense(db, {
       panelId,
       categoryId,
       amount: expense.amount,
@@ -61,6 +63,13 @@ export async function seedDemoData(db: Database, persona: DemoPersona): Promise<
       date: dayOffsetToDate(expense.dayOffset),
       description: expense.description,
     })
+    if (expense.review) {
+      await applyExpenseReview(db, {
+        ...expense.review,
+        id: expenseReviewId(row),
+        updated_at: row.created_at,
+      })
+    }
   }
 
   return {

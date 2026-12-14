@@ -1,5 +1,6 @@
 const TOKEN_KEY = 'pancakemaker_jwt'
 const SYNC_CURSOR_KEY = 'pancakemaker_last_sync'
+const REVIEW_HISTORY_KEY = 'pancakemaker_review_history'
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
@@ -37,6 +38,15 @@ export function storeSyncCursor(timestamp: string): void {
 
 export function clearSyncCursor(): void {
   localStorage.removeItem(SYNC_CURSOR_KEY)
+  localStorage.removeItem(REVIEW_HISTORY_KEY)
+}
+
+export function hasSyncedReviewHistory(userId: string): boolean {
+  return localStorage.getItem(REVIEW_HISTORY_KEY) === userId
+}
+
+export function markReviewHistorySynced(userId: string): void {
+  localStorage.setItem(REVIEW_HISTORY_KEY, userId)
 }
 
 export interface SyncPushEntry {
@@ -133,23 +143,35 @@ export function isAfterCursor(
   )
 }
 
-export async function pullEntries(cursor?: string | null): Promise<ApiResult<PullResult>> {
-  const params = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
-  return apiRequest<PullResult>(`/sync/pull${params}`)
+export async function pullEntries(
+  cursor?: string | null,
+  reviewsOnly = false,
+): Promise<ApiResult<PullResult>> {
+  const params = new URLSearchParams()
+  if (cursor) params.set('cursor', cursor)
+  if (reviewsOnly) params.set('table', 'expense_reviews')
+  const query = params.toString()
+  return apiRequest<PullResult>(`/sync/pull${query ? `?${query}` : ''}`)
 }
 
-export async function pullAllEntries(): Promise<ApiResult<SyncPullEntry[]>> {
+export async function pullAllEntries(options?: {
+  reviewHistoryThrough: string
+}): Promise<ApiResult<SyncPullEntry[]>> {
   const entries: SyncPullEntry[] = []
+  const through = options?.reviewHistoryThrough
   let cursor: string | null = null
   for (;;) {
-    const result = await pullEntries(cursor)
+    const result = await pullEntries(cursor, Boolean(through))
     if (!result.success) return { success: false, error: result.error }
 
     const page = result.data.entries
     if (page.length > 0 && !isAfterCursor(page[0], cursor)) {
       return { success: false, error: 'Server returned entries at or before the cursor' }
     }
-    entries.push(...page)
+    for (const entry of page) {
+      if (through && isAfterCursor(entry, through)) return { success: true, data: entries }
+      if (!through || entry.table_name === 'expense_reviews') entries.push(entry)
+    }
 
     const lastEntry = page[page.length - 1]
     if (!result.data.has_more || !lastEntry) return { success: true, data: entries }

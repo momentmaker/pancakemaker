@@ -12,16 +12,14 @@ import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths } from '../lib/month'
 import { useExchangeRates } from '../hooks/useExchangeRates'
 import { useDatabase } from '../db/DatabaseContext'
+import { saveNewExpense, type NewExpenseInput } from '../db/save-expense'
 import { useSync } from '../sync/SyncContext'
 import {
   getCategoryTotalsByCurrency,
   getPanelsByRoute,
-  createExpense,
-  logSyncEntry,
   type CategoryCurrencyTotal,
   type ExpenseRow,
   type PanelRow,
-  type CreateExpenseInput,
 } from '../db/queries'
 import { PanelCard } from '../components/PanelCard'
 import { CategoryCard } from '../components/CategoryCard'
@@ -117,16 +115,8 @@ export function RouteView({ type }: RouteViewProps) {
   }, [panels, db])
 
   const handleAddExpense = useCallback(
-    async (input: CreateExpenseInput) => {
-      const expense = await createExpense(db, input)
-      await logSyncEntry(
-        db,
-        userId,
-        'expenses',
-        expense.id,
-        'create',
-        expense as unknown as Record<string, unknown>,
-      )
+    async (input: NewExpenseInput) => {
+      await saveNewExpense(db, userId, input, { parseTags: false })
       markPending()
       triggerSync()
       const totals = await getCategoryTotalsByCurrency(db, routeId, month)

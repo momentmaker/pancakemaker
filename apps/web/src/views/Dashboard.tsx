@@ -5,7 +5,7 @@ import { useDatabase } from '../db/DatabaseContext'
 import { useSync } from '../sync/SyncContext'
 import { useRoutePrefix } from '../demo/demo-context'
 import { useCapture } from '../hooks/useCapture'
-import { saveNewExpense } from '../db/save-expense'
+import { saveNewExpense, type NewExpenseInput } from '../db/save-expense'
 import { useDashboardStats, type BurnRate } from '../hooks/useDashboardStats'
 import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { useMonthScrub } from '../hooks/useMonthScrub'
@@ -331,14 +331,7 @@ export function Dashboard() {
   }, [db, personalRouteId, businessRouteId])
 
   const handleAdd = useCallback(
-    async (data: {
-      panelId: string
-      categoryId: string
-      amount: number
-      currency: string
-      date: string
-      description?: string
-    }) => {
+    async (data: NewExpenseInput) => {
       await saveNewExpense(db, userId, data)
       markPending()
       triggerSync()

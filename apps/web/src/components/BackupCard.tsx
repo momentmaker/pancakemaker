@@ -49,13 +49,17 @@ export function BackupCard() {
       try {
         const backup = parseBackup(await readFileText(file))
         const result = await restoreBackup(db, userId, backup)
-        if (result.added + result.updated > 0) {
+        if (result.added + result.updated + (result.reviewsRestored ?? 0) > 0) {
           markPending()
           triggerSync()
         }
         setStatus({
           kind: 'ok',
-          message: `Restored: ${result.added} added, ${result.updated} updated, ${result.unchanged} already up to date.`,
+          message: `Restored: ${result.added} added, ${result.updated} updated, ${result.unchanged} already up to date.${
+            result.reviewsRestored
+              ? ` ${result.reviewsRestored} purchase ${result.reviewsRestored === 1 ? 'review' : 'reviews'} restored.`
+              : ''
+          }`,
         })
       } catch (err) {
         if (!(err instanceof InvalidBackupError)) console.error('Restore failed:', err)

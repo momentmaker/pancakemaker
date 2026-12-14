@@ -17,6 +17,7 @@ import {
   getCategoryMonthlyTrend,
   type PanelRow,
   type MonthlyTotal,
+  type ExpenseRow as Expense,
 } from '../db/queries'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Button } from '../components/Button'
@@ -27,6 +28,8 @@ import { QuickAdd } from '../components/QuickAdd'
 import { UnconvertedNote } from '../components/UnconvertedNote'
 import { summarizeUnconverted } from '../lib/currency'
 import { SparkBars } from '../components/SparkBars'
+import { CategoryExpenseReviews } from '../components/CategoryExpenseReviews'
+import { summarizeExpenseReviews, type BuyAgain } from '../lib/expense-review'
 
 function monthLabel(month: string): string {
   const [y, m] = month.split('-')
@@ -49,6 +52,7 @@ export function CategoryDetail() {
   const [allPanels, setAllPanels] = useState<PanelRow[]>([])
   const [collapsedPanels, setCollapsedPanels] = useState<Set<string>>(new Set())
   const [showQuickAdd, setShowQuickAdd] = useState(false)
+  const [reviewFilter, setReviewFilter] = useState<{ view: string; choice: BuyAgain } | null>(null)
 
   const { categories, load: loadCategories } = useCategories(routeId)
   const {
@@ -69,6 +73,22 @@ export function CategoryDetail() {
     month,
   })
   const { convert, canConvert } = useExchangeRates(baseCurrency)
+  const reviewView = `${categoryId}/${month}`
+  const reviewSummary = useMemo(
+    () => summarizeExpenseReviews(expenses, convert),
+    [expenses, convert],
+  )
+  const selectedReview =
+    reviewFilter?.view === reviewView && reviewSummary.groups[reviewFilter.choice].count > 0
+      ? reviewFilter.choice
+      : null
+  const visibleExpenses = useMemo(
+    () =>
+      selectedReview
+        ? expenses.filter((expense) => expense.amount > 0 && expense.buy_again === selectedReview)
+        : expenses,
+    [expenses, selectedReview],
+  )
 
   const category = useMemo(
     () => categories.find((c) => c.id === categoryId),
@@ -102,7 +122,7 @@ export function CategoryDetail() {
 
   const panelGroups = useMemo(() => {
     const groups = new Map<string, typeof expenses>()
-    for (const e of expenses) {
+    for (const e of visibleExpenses) {
       const existing = groups.get(e.panel_id) ?? []
       existing.push(e)
       groups.set(e.panel_id, existing)
@@ -119,7 +139,7 @@ export function CategoryDetail() {
       const sortedDates = Array.from(dateGroups.entries()).sort(([a], [b]) => b.localeCompare(a))
       return { panelId, panel, panelExpenses, subtotal, sortedDates }
     })
-  }, [expenses, panelMap])
+  }, [visibleExpenses, panelMap])
 
   const orderedExpenseIds = useMemo(
     () =>
@@ -136,6 +156,14 @@ export function CategoryDetail() {
   )
   const unconverted = useMemo(
     () => summarizeUnconverted(expenses, canConvert),
+    [expenses, canConvert],
+  )
+  const unconvertedSpending = useMemo(
+    () =>
+      summarizeUnconverted(
+        expenses.filter((expense) => expense.amount > 0),
+        canConvert,
+      ),
     [expenses, canConvert],
   )
 
@@ -165,7 +193,7 @@ export function CategoryDetail() {
   )
 
   const handleDuplicate = useCallback(
-    async (expense: (typeof expenses)[0]) => {
+    async (expense: Expense) => {
       await handleAdd({
         panelId: expense.panel_id,
         categoryId: expense.category_id,
@@ -213,7 +241,7 @@ export function CategoryDetail() {
   )
 
   const handleStopRecurring = useCallback(
-    async (expense: (typeof expenses)[0]) => {
+    async (expense: Expense) => {
       const stopped = await stopRecurring(expense)
       await refreshTrend()
       undo?.offerUndo({
@@ -303,6 +331,14 @@ export function CategoryDetail() {
         </div>
       )}
 
+      <CategoryExpenseReviews
+        summary={reviewSummary}
+        currency={baseCurrency}
+        unconverted={unconvertedSpending}
+        selected={selectedReview}
+        onSelect={(choice) => setReviewFilter(choice ? { view: reviewView, choice } : null)}
+      />
+
       <div className="mt-6">
         {loading ? (
           <div className="flex justify-center py-8">
@@ -387,7 +423,7 @@ export function CategoryDetail() {
 
       <button
         onClick={() => setShowQuickAdd(true)}
-        className="fixed bottom-6 right-6 flex h-14 w-14 items-center justify-center rounded-full bg-neon-cyan text-bg-primary shadow-lg shadow-neon-cyan/20 transition-transform hover:scale-105 active:scale-95 sm:hidden"
+        className="fixed bottom-20 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-neon-cyan text-bg-primary shadow-lg shadow-neon-cyan/20 transition-transform hover:scale-105 active:scale-95 sm:hidden"
         aria-label="Add expense"
       >
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none">

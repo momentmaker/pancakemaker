@@ -1,6 +1,7 @@
 import type { Database } from '../db/interface.js'
 import type { UserRow, RouteRow, CategoryRow, PanelRow, TagRow } from '../db/queries.js'
 import { logSyncEntry } from '../db/queries.js'
+import { logExpenseReview, type ExpenseReviewRecord } from '../db/expense-reviews.js'
 import { applyEntries } from './apply-entries.js'
 import { cursorAfter, storeSyncCursor, type SyncPullEntry } from './api-client.js'
 
@@ -16,6 +17,7 @@ interface DeviceRows {
   panels: Set<string>
   tags: Set<string>
   expenses: Set<string>
+  expenseReviews: Set<string>
   touched: Set<string>
 }
 
@@ -40,6 +42,7 @@ async function snapshotDeviceRows(db: Database): Promise<DeviceRows> {
     panels: await idsOf(db, 'panels'),
     tags: await idsOf(db, 'tags'),
     expenses: await idsOf(db, 'expenses'),
+    expenseReviews: await idsOf(db, 'expense_reviews'),
     touched: new Set(pending.map((r) => r.record_id)),
   }
 }
@@ -207,6 +210,9 @@ async function queueDeviceRows(db: Database, userId: string, device: DeviceRows)
   for (const expense of expenses) {
     const id = expense.id as string
     if (device.expenses.has(id)) await logSyncEntry(db, userId, 'expenses', id, 'create', expense)
+  }
+  for (const review of await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews')) {
+    if (device.expenseReviews.has(review.id)) await logExpenseReview(db, userId, review)
   }
 }
 

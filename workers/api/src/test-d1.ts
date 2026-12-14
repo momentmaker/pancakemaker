@@ -3,7 +3,12 @@ import BetterSqlite3 from 'better-sqlite3'
 
 export interface TestD1 {
   db: D1Database
-  insertSyncEntry(entry: { id: string; user_id: string; server_timestamp: string }): void
+  insertSyncEntry(entry: {
+    id: string
+    user_id: string
+    server_timestamp: string
+    table_name?: string
+  }): void
   insertAuthToken(token: { id: string; email: string; token: string }): void
 }
 
@@ -32,7 +37,7 @@ export function createTestD1(): TestD1 {
 
   const insertSync = sqlite.prepare(
     `INSERT INTO sync_log (id, user_id, table_name, record_id, action, payload, local_timestamp, server_timestamp, synced_at)
-     VALUES (?, ?, 'expenses', ?, 'create', '{}', ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, 'create', '{}', ?, ?, ?)`,
   )
   const insertToken = sqlite.prepare(
     `INSERT INTO auth_tokens (id, email, token, code, expires_at, created_at)
@@ -41,8 +46,16 @@ export function createTestD1(): TestD1 {
 
   return {
     db,
-    insertSyncEntry: ({ id, user_id, server_timestamp }) => {
-      insertSync.run(id, user_id, id, server_timestamp, server_timestamp, server_timestamp)
+    insertSyncEntry: ({ id, user_id, server_timestamp, table_name = 'expenses' }) => {
+      insertSync.run(
+        id,
+        user_id,
+        table_name,
+        id,
+        server_timestamp,
+        server_timestamp,
+        server_timestamp,
+      )
     },
     insertAuthToken: ({ id, email, token }) => {
       insertToken.run(id, email, token)

@@ -178,6 +178,19 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 5,
+    name: 'expense-reviews',
+    sql: `
+      CREATE TABLE IF NOT EXISTS expense_reviews (
+        id TEXT PRIMARY KEY,
+        buy_again TEXT CHECK(buy_again IN ('yes', 'maybe', 'no')),
+        planned_uses INTEGER CHECK(planned_uses IS NULL OR (typeof(planned_uses) = 'integer' AND planned_uses > 0)),
+        actual_uses INTEGER CHECK(actual_uses IS NULL OR (typeof(actual_uses) = 'integer' AND actual_uses >= 0)),
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ]
 
 const MIGRATION_TABLE_SQL = `

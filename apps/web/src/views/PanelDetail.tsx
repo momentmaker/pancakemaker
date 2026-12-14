@@ -20,6 +20,7 @@ import {
   type PanelRow,
   type CategoryRow,
   type MonthlyTotal,
+  type ExpenseRow as Expense,
 } from '../db/queries'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Badge } from '../components/Badge'
@@ -160,7 +161,7 @@ export function PanelDetail() {
   )
 
   const handleDuplicate = useCallback(
-    async (expense: (typeof expenses)[0]) => {
+    async (expense: Expense) => {
       await handleAdd({
         panelId: expense.panel_id,
         categoryId: expense.category_id,
@@ -207,7 +208,7 @@ export function PanelDetail() {
   )
 
   const handleStopRecurring = useCallback(
-    async (expense: (typeof expenses)[0]) => {
+    async (expense: Expense) => {
       const stopped = await stopRecurring(expense)
       refreshTrend()
       undo?.offerUndo({
@@ -436,7 +437,7 @@ export function PanelDetail() {
 
       <button
         onClick={() => setShowQuickAdd(true)}
-        className="fixed bottom-6 right-6 flex h-14 w-14 items-center justify-center rounded-full bg-neon-cyan text-bg-primary shadow-lg shadow-neon-cyan/20 transition-transform hover:scale-105 active:scale-95 sm:hidden"
+        className="fixed bottom-20 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-neon-cyan text-bg-primary shadow-lg shadow-neon-cyan/20 transition-transform hover:scale-105 active:scale-95 sm:hidden"
         aria-label="Add expense"
       >
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -449,6 +450,7 @@ export function PanelDetail() {
         onClose={() => setShowQuickAdd(false)}
         panelId={panelId!}
         currency={panel.currency}
+        recurring={Boolean(panel.recurrence_type)}
         categories={categories}
         onAdd={handleAdd}
       />
