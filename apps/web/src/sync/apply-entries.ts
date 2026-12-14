@@ -1,4 +1,5 @@
 import type { Database } from '../db/interface.js'
+import { applyExpenseReview, type ExpenseReviewRecord } from '../db/expense-reviews.js'
 import type { SyncPullEntry } from './api-client.js'
 
 const APPLY_BATCH_SIZE = 20
@@ -12,15 +13,27 @@ export const TABLE_PRIORITY: Record<string, number> = {
   recurring_templates: 5,
   expenses: 6,
   expense_tags: 7,
+  expense_reviews: 8,
 }
 
 export function yieldToMain(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-export async function applyRemoteEntry(db: Database, entry: SyncPullEntry): Promise<void> {
+export async function applyRemoteEntry(
+  db: Database,
+  entry: Pick<SyncPullEntry, 'payload' | 'table_name' | 'record_id' | 'action'>,
+): Promise<void> {
   const payload = JSON.parse(entry.payload) as Record<string, unknown>
   const table = entry.table_name
+
+  if (table === 'expense_reviews') {
+    await applyExpenseReview(db, {
+      ...(payload as unknown as ExpenseReviewRecord),
+      id: entry.record_id,
+    })
+    return
+  }
 
   if (entry.action === 'create') {
     const cols = Object.keys(payload)

@@ -20,7 +20,10 @@ import { useRoutePrefix } from '../demo/demo-context'
 import { useAppState } from '../hooks/useAppState'
 import { useUndo, type UndoEntry } from '../hooks/useUndo'
 import { useSync } from '../sync/SyncContext'
+import { saveExpenseReview, type ExpenseReviewPatch } from '../db/expense-reviews'
+import { formatMonth } from '../lib/month'
 import { Button } from './Button'
+import { ExpenseReviewControls } from './ExpenseReviewControls'
 import { FormInput } from './FormInput'
 import { Modal } from './Modal'
 
@@ -47,6 +50,7 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
   const [categoryId, setCategoryId] = useState(expense.category_id)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [review, setReview] = useState(expense)
   const busyRef = useRef(false)
   const recurring = belongsToSeries(expense)
   const route = expense.route_id === personalRouteId ? 'personal' : 'business'
@@ -103,6 +107,32 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
     }
   }
 
+  async function updateReview(change: ExpenseReviewPatch | 'increment') {
+    if (busyRef.current) return false
+    busyRef.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await saveExpenseReview(db, userId, expense, change)
+      setReview((previous) => ({
+        ...previous,
+        buy_again: saved.buy_again,
+        planned_uses: saved.planned_uses,
+        actual_uses: saved.actual_uses,
+      }))
+      markPending()
+      notifyLocalChange(['expense_reviews'])
+      void triggerSync()
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t save this change. Try again.')
+      return false
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
   return (
     <Modal open title="Expense details" busy={busy} onClose={onClose}>
       <form
@@ -147,6 +177,13 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
             value={note}
             maxLength={500}
             onChange={(event) => setNote(event.target.value)}
+          />
+          <ExpenseReviewControls
+            review={review}
+            amount={expense.amount}
+            currency={expense.currency}
+            period={recurring ? formatMonth(expense.date.slice(0, 7)) : undefined}
+            onChange={updateReview}
           />
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0 space-y-1 text-xs text-text-secondary">

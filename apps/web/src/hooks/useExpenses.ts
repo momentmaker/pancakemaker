@@ -8,6 +8,7 @@ import {
   restoreExpense,
   logSyncEntry,
   type ExpenseRow,
+  type ReviewedExpense,
   type CreateExpenseInput,
 } from '../db/queries.js'
 import {
@@ -16,7 +17,7 @@ import {
   type StopRecurringResult,
 } from '../db/recurring-generator.js'
 import { tagExpense, untagExpense, getTagsForExpenses } from '../db/lenses.js'
-import { saveNewExpense } from '../db/save-expense.js'
+import { saveNewExpense, type NewExpenseInput } from '../db/save-expense.js'
 import { splitTags } from '../lib/keyboard/capture.js'
 import { useAppState } from './useAppState.js'
 import { useSync } from '../sync/SyncContext.js'
@@ -33,8 +34,8 @@ export function useExpenses(params: UseExpensesParams | string) {
   const db = useDatabase()
   const { userId } = useAppState()
   const { triggerSync, markPending, tableVersions } = useSync()
-  const expenseVersion = tableVersions['expenses'] ?? 0
-  const [expenses, setExpenses] = useState<ExpenseRow[]>([])
+  const expenseVersion = (tableVersions['expenses'] ?? 0) + (tableVersions['expense_reviews'] ?? 0)
+  const [expenses, setExpenses] = useState<ReviewedExpense[]>([])
   const [tagsByExpense, setTagsByExpense] = useState<Map<string, string[]>>(new Map())
   const [loading, setLoading] = useState(false)
   const queryKey = `${normalized.panelId}-${normalized.categoryId}-${normalized.month}`
@@ -60,7 +61,7 @@ export function useExpenses(params: UseExpensesParams | string) {
     const isNewQuery = queryKey !== lastQueryKeyRef.current
     if (isNewQuery) setLoading(true)
     try {
-      let rows: ExpenseRow[]
+      let rows: ReviewedExpense[]
       if (normalized.categoryId) {
         rows = await getExpensesByCategory(db, normalized.categoryId, normalized.month)
       } else if (normalized.panelId) {
@@ -121,7 +122,7 @@ export function useExpenses(params: UseExpensesParams | string) {
   )
 
   const add = useCallback(
-    async (input: CreateExpenseInput) => {
+    async (input: NewExpenseInput) => {
       const expense = await saveNewExpense(db, userId, input)
       setExpenses((prev) => [expense, ...prev])
       const fresh = await getTagsForExpenses(db, [expense.id])
@@ -147,7 +148,7 @@ export function useExpenses(params: UseExpensesParams | string) {
       const updated = await updateExpense(db, id, updates)
       await applyTags(id, tags)
       if (updated) {
-        setExpenses((prev) => prev.map((e) => (e.id === id ? updated : e)))
+        setExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ...updated } : e)))
         await logSyncEntry(
           db,
           userId,

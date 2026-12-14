@@ -1,5 +1,6 @@
 import type { Database } from './interface.js'
 import type { HistoryEntry } from '../lib/usual.js'
+import type { ExpenseReview } from '../lib/expense-review.js'
 
 function uuid(): string {
   return crypto.randomUUID()
@@ -319,6 +320,14 @@ export interface ExpenseRow {
   deleted_at: string | null
 }
 
+export type ReviewedExpense = ExpenseRow & ExpenseReview
+
+export const EXPENSE_REVIEW_JOIN = `LEFT JOIN expense_reviews review
+  ON review.id = CASE WHEN e.source_expense_id IS NULL THEN e.id
+                      ELSE e.source_expense_id || ':' || e.date END`
+
+export const EXPENSE_REVIEW_FIELDS = 'review.buy_again, review.planned_uses, review.actual_uses'
+
 export interface CreateExpenseInput {
   panelId: string
   categoryId: string
@@ -364,18 +373,24 @@ export async function getExpensesByPanel(
   db: Database,
   panelId: string,
   month?: string,
-): Promise<ExpenseRow[]> {
-  if (month) {
-    return db.query<ExpenseRow>(
-      `SELECT * FROM expenses
-       WHERE panel_id = ? AND deleted_at IS NULL AND date LIKE ?
-       ORDER BY date DESC`,
-      [panelId, `${month}%`],
-    )
-  }
-  return db.query<ExpenseRow>(
-    'SELECT * FROM expenses WHERE panel_id = ? AND deleted_at IS NULL ORDER BY date DESC',
-    [panelId],
+): Promise<ReviewedExpense[]> {
+  return getReviewedExpenses(db, 'panel_id', panelId, month)
+}
+
+function getReviewedExpenses(
+  db: Database,
+  column: 'panel_id' | 'category_id',
+  id: string,
+  month?: string,
+): Promise<ReviewedExpense[]> {
+  const monthClause = month ? ' AND e.date LIKE ?' : ''
+  return db.query<ReviewedExpense>(
+    `SELECT e.*, ${EXPENSE_REVIEW_FIELDS}
+     FROM expenses e
+     ${EXPENSE_REVIEW_JOIN}
+     WHERE e.${column} = ? AND e.deleted_at IS NULL${monthClause}
+     ORDER BY e.date DESC`,
+    month ? [id, `${month}%`] : [id],
   )
 }
 
@@ -553,19 +568,8 @@ export async function getExpensesByCategory(
   db: Database,
   categoryId: string,
   month?: string,
-): Promise<ExpenseRow[]> {
-  if (month) {
-    return db.query<ExpenseRow>(
-      `SELECT * FROM expenses
-       WHERE category_id = ? AND deleted_at IS NULL AND date LIKE ?
-       ORDER BY date DESC`,
-      [categoryId, `${month}%`],
-    )
-  }
-  return db.query<ExpenseRow>(
-    'SELECT * FROM expenses WHERE category_id = ? AND deleted_at IS NULL ORDER BY date DESC',
-    [categoryId],
-  )
+): Promise<ReviewedExpense[]> {
+  return getReviewedExpenses(db, 'category_id', categoryId, month)
 }
 
 export interface CategoryTotal {

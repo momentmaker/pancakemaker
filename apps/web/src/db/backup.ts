@@ -1,5 +1,10 @@
 import type { Database } from './interface.js'
 import { logSyncEntry } from './queries.js'
+import {
+  applyExpenseReview,
+  logExpenseReview,
+  type ExpenseReviewRecord,
+} from './expense-reviews.js'
 
 export const BACKUP_FORMAT = 'pancakemaker-backup'
 export const BACKUP_VERSION = 1
@@ -16,12 +21,14 @@ export interface PancakeBackup {
   expenses: Row[]
   tags: Row[]
   expenseTags: Row[]
+  expenseReviews?: ExpenseReviewRecord[]
 }
 
 export interface RestoreSummary {
   added: number
   updated: number
   unchanged: number
+  reviewsRestored?: number
 }
 
 export class InvalidBackupError extends Error {
@@ -44,6 +51,7 @@ export async function createBackup(db: Database): Promise<PancakeBackup> {
     expenses: await db.query<Row>('SELECT * FROM expenses'),
     tags: await db.query<Row>('SELECT * FROM tags'),
     expenseTags: await db.query<Row>('SELECT * FROM expense_tags'),
+    expenseReviews: await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews'),
   }
 }
 
@@ -74,6 +82,9 @@ export function parseBackup(text: string): PancakeBackup {
     if (!Array.isArray(backup[key])) {
       throw new InvalidBackupError(`This backup is incomplete: "${key}" is missing.`)
     }
+  }
+  if (backup.expenseReviews !== undefined && !Array.isArray(backup.expenseReviews)) {
+    throw new InvalidBackupError('This backup contains invalid expense reviews.')
   }
   return backup as PancakeBackup
 }
@@ -200,6 +211,17 @@ export async function restoreBackup(
       } else {
         summary.unchanged++
       }
+    }
+
+    for (const review of backup.expenseReviews ?? []) {
+      const [existing] = await db.query<ExpenseReviewRecord>(
+        'SELECT * FROM expense_reviews WHERE id = ?',
+        [review.id],
+      )
+      if (existing && existing.updated_at >= review.updated_at) continue
+      await applyExpenseReview(db, review)
+      await logExpenseReview(db, userId, review)
+      summary.reviewsRestored = (summary.reviewsRestored ?? 0) + 1
     }
 
     const tagMap = new Map<unknown, unknown>()

@@ -12,15 +12,10 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppState } from './useAppState'
 import { useDatabase } from '../db/DatabaseContext'
 import { useSync } from '../sync/SyncContext'
-import { saveNewExpense } from '../db/save-expense'
+import { saveNewExpense, type NewExpenseInput } from '../db/save-expense'
 import { useCategories } from './useCategories'
 import { usePanels } from './usePanels'
-import {
-  getCaptureHistory,
-  type CategoryRow,
-  type CreateExpenseInput,
-  type ExpenseRow,
-} from '../db/queries'
+import { getCaptureHistory, type CategoryRow, type ExpenseRow } from '../db/queries'
 import { QuickAdd, type QuickAddPrefill } from '../components/QuickAdd'
 import { CaptureBar, type UsualChip } from '../components/CaptureBar'
 import { CaptureToast, type CaptureToastSummary } from '../components/CaptureToast'
@@ -36,11 +31,6 @@ const USUAL_CHIP_LIMIT = 6
 function withTags(note: string, tags: readonly string[]): string {
   return [note, ...tags.map((t) => `+${t}`)].filter(Boolean).join(' ')
 }
-
-type ExpenseInput = Pick<
-  CreateExpenseInput,
-  'panelId' | 'categoryId' | 'amount' | 'currency' | 'date' | 'description'
->
 
 export interface CaptureContextValue {
   targetRouteId: string
@@ -134,7 +124,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const submittingRef = useRef(false)
 
   const handleAdd = useCallback(
-    async (data: ExpenseInput) => {
+    async (data: NewExpenseInput) => {
       let saved!: ExpenseRow
       await db.transaction(async (tx) => {
         saved = await saveNewExpense(tx, userId, data)

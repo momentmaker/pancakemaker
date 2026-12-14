@@ -20,6 +20,7 @@ const VALID_TABLES = new Set([
   'expenses',
   'tags',
   'expense_tags',
+  'expense_reviews',
 ])
 
 const VALID_ACTIONS = new Set(['create', 'update', 'delete'])
@@ -101,12 +102,14 @@ function pullStatement(
   userId: string,
   cursor: string | undefined,
   since: string,
+  reviewsOnly: boolean,
 ): D1PreparedStatement {
+  const tableClause = reviewsOnly ? " AND table_name = 'expense_reviews'" : ''
   if (cursor === undefined) {
     return db
       .prepare(
         `SELECT ${PULL_COLUMNS} FROM sync_log
-         WHERE user_id = ? AND server_timestamp > ?
+         WHERE user_id = ? AND server_timestamp > ?${tableClause}
          ORDER BY server_timestamp ASC, id ASC
          LIMIT ${PULL_PAGE_SIZE}`,
       )
@@ -117,7 +120,7 @@ function pullStatement(
   return db
     .prepare(
       `SELECT ${PULL_COLUMNS} FROM sync_log
-       WHERE user_id = ? AND (server_timestamp > ? OR (server_timestamp = ? AND id > ?))
+       WHERE user_id = ? AND (server_timestamp > ? OR (server_timestamp = ? AND id > ?))${tableClause}
        ORDER BY server_timestamp ASC, id ASC
        LIMIT ${PULL_PAGE_SIZE}`,
     )
@@ -130,6 +133,7 @@ syncRoutes.get('/pull', async (c) => {
     c.get('userId'),
     c.req.query('cursor'),
     c.req.query('since') ?? '1970-01-01T00:00:00.000Z',
+    c.req.query('table') === 'expense_reviews',
   )
   const { results } = await statement.all<PullRow>()
 

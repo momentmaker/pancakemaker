@@ -12,7 +12,7 @@ describe('migrations', () => {
 
   it('creates all tables on first run', async () => {
     const count = await runMigrations(db)
-    expect(count).toBe(4)
+    expect(count).toBe(5)
 
     const tables = await db.query<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
@@ -24,6 +24,7 @@ describe('migrations', () => {
     expect(tableNames).toContain('categories')
     expect(tableNames).toContain('panels')
     expect(tableNames).toContain('expenses')
+    expect(tableNames).toContain('expense_reviews')
     expect(tableNames).toContain('tags')
     expect(tableNames).toContain('expense_tags')
     expect(tableNames).toContain('exchange_rates')
@@ -43,7 +44,7 @@ describe('migrations', () => {
     const records = await db.query<{ version: number; name: string }>(
       'SELECT version, name FROM schema_migrations',
     )
-    expect(records).toHaveLength(4)
+    expect(records).toHaveLength(5)
     expect(records[0].version).toBe(1)
     expect(records[0].name).toBe('initial-schema')
     expect(records[1].version).toBe(2)
@@ -52,6 +53,7 @@ describe('migrations', () => {
     expect(records[2].name).toBe('panel-based-recurrence')
     expect(records[3].version).toBe(4)
     expect(records[3].name).toBe('ensure-recurring-templates-table')
+    expect(records[4]).toMatchObject({ version: 5, name: 'expense-reviews' })
   })
 
   it('creates indexes', async () => {

@@ -5,6 +5,7 @@ import type { SyncPullEntry, SyncPushEntry } from './api-client.js'
 export interface FakeSyncServer {
   entries: SyncPullEntry[]
   pullCursors: (string | null)[]
+  reviewPullCursors: (string | null)[]
 }
 
 interface FakeSyncServerOptions {
@@ -32,7 +33,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 export function installFakeSyncServer(options: FakeSyncServerOptions = {}): FakeSyncServer {
   const pageSize = options.pageSize ?? 1000
-  const server: FakeSyncServer = { entries: [], pullCursors: [] }
+  const server: FakeSyncServer = { entries: [], pullCursors: [], reviewPullCursors: [] }
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input))
@@ -51,7 +52,9 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
 
     if (url.pathname === '/sync/pull') {
       const cursor = url.searchParams.get('cursor')
-      server.pullCursors.push(cursor)
+      const reviewsOnly = url.searchParams.get('table') === 'expense_reviews'
+      const cursors = reviewsOnly ? server.reviewPullCursors : server.pullCursors
+      cursors.push(cursor)
       if (server.pullCursors.length === options.failPullNumber) {
         return jsonResponse({ error: 'Server error' }, 500)
       }
@@ -64,6 +67,7 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
         .filter(
           (e) => e.server_timestamp > timestamp || (e.server_timestamp === timestamp && e.id > id),
         )
+        .filter((e) => !reviewsOnly || e.table_name === 'expense_reviews')
         .slice(0, pageSize)
       return jsonResponse({
         entries: page,
