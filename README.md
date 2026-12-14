@@ -2,25 +2,33 @@
 
 _Stack your expenses. Keep your data._
 
-A personal and business expense tracker that works offline-first with optional cloud sync. Built as a PWA with an in-browser SQLite database, so your data stays on your device until you choose to sync. Open-source and privacy-respecting — no account required to start tracking.
+Pancakemaker is an open-source expense tracker for personal and business spending. It works offline and stores your ledger in your browser. Install it on mobile or desktop as a PWA, and turn on cloud sync with email sign-in if you want to use the same ledger on multiple devices.
 
-**[Try the demo](https://demo.pancakemaker.com)** — explore with 7 pre-built spending personas, no sign-up needed.
+[Open Pancakemaker](https://pancakemaker.com/) · [Try the demo](https://demo.pancakemaker.com/) · [Read the changelog](CHANGELOG.md)
+
+The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and select **Explore purchase reviews** to try the category breakdown and cost per use with sample expenses.
 
 ## Features
 
-- **Offline-first** — All data stored locally in wa-sqlite (IndexedDB-backed). Works without a network connection. No account required
-- **Privacy by default** — Your data lives on your device. Cloud sync is opt-in, never forced
-- **Open-source** — MIT licensed. Audit the code, self-host, or contribute
-- **Recurring expenses** — Auto-generated monthly or annual expenses that keep your subscriptions and bills tracked
-- **Dual tracking** — Separate personal and business expense routes with independent categories and panels
-- **Panels** — Flexible containers for grouping expenses (monthly budgets, trips, projects)
-- **Categories** — Color-coded spending categories with per-route customization
-- **Multi-currency** — Track expenses in 33 currencies with daily exchange rates from Frankfurter API
-- **Inline editing** — Click any expense amount or description to edit in place
-- **Cloud sync** — Optional bidirectional sync via Cloudflare Workers + D1
-- **Magic link auth** — Passwordless email authentication for sync
-- **Export** — Download all expenses as CSV or JSON
-- **PWA** — Installable on mobile and desktop, works like a native app
+### Track and organize expenses
+
+- **Personal and business ledgers.** Keep categories and panels separate, track expenses in multiple currencies, and choose a base currency for reports. Panels can group daily spending, trips, projects, or recurring bills.
+- **Quick capture and search.** Use the **+** button on mobile or press `:` on desktop. Quick capture remembers categories for things you buy often. Search expenses from the header, or use the command palette with `⌘K` or `Ctrl+K`. Press `?` on desktop for the shortcut guide.
+- **Expense details and Undo.** Open an expense from a ledger, the dashboard, a Lens, or Monthly Review. Edit or move it, duplicate it for today, or remove it with Undo.
+- **Recurring expenses and renewals.** Set up monthly or annual charges. **Upcoming** shows renewal dates and price changes. Remove a single charge or stop the series from that charge forward.
+
+### Understand what you spent
+
+- **Pancake Stack and spending pace.** Tap a layer to see its share of spending, compare it with the previous month, or open the expenses behind it. Spending pace compares the current month with your usual month.
+- **Monthly and yearly reviews.** See which categories changed, open the transactions behind those changes, and compare recurring and one-off spending. Yearly Review includes a daily activity calendar and links back to each month.
+- **Purchase satisfaction and cost per use.** Open an expense and answer **Would you buy it again?** with **Yes**, **Maybe**, or **No**. Category views show how much spending you reviewed and let you filter by answer. You can also enter planned and actual use counts or tap **+1** to update the cost per use.
+- **Lenses and trip recaps.** Add a tag like `+japan-trip` to track related expenses across categories and months. Share a Lens recap as text or download it as a PNG.
+
+### Import, export, and back up your ledger
+
+- **Import with your own AI.** Preview transactions, check possible duplicates, and choose which expenses to import. Save CSV mappings for later and undo an import as a batch.
+- **Export records.** Download CSV or JSON for a date range, or export a Tax Envelope containing business expenses and personal expenses tagged `+deductible`.
+- **Back up and restore.** Download a full `.pancake` backup, including recurring history and purchase reviews. Restore it on another device or merge it into an existing ledger.
 
 ## Tech Stack
 
@@ -59,8 +67,8 @@ pancakemaker/
 
 ## Prerequisites
 
-- Node.js >= 20
-- npm >= 10
+- Node.js 22, the version used in CI
+- npm 10 or later
 
 For cloud sync and self-hosting the backend:
 
@@ -155,7 +163,7 @@ npx wrangler deploy
 
 #### 6. Point the frontend at your API
 
-Set the API URL in your frontend deployment environment so the sync client connects to your worker.
+Set `VITE_API_URL` to your deployed Worker URL before building the frontend.
 
 ## Contributing
 
