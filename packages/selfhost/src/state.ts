@@ -7,9 +7,9 @@ export interface SelfhostState {
   accountId: string
   workerName: string
   databaseName: string
-  databaseId: string
+  databaseId?: string
   pagesProject: string
-  appUrl: string
+  appUrl?: string
   apiUrl?: string
   emailEnabled: boolean
   emailFrom?: string
@@ -67,9 +67,9 @@ export function parseState(text: string): SelfhostState {
     accountId: requireString(record, 'accountId'),
     workerName: requireString(record, 'workerName'),
     databaseName: requireString(record, 'databaseName'),
-    databaseId: requireString(record, 'databaseId'),
+    databaseId: optionalString(record, 'databaseId'),
     pagesProject: requireString(record, 'pagesProject'),
-    appUrl: requireString(record, 'appUrl'),
+    appUrl: optionalString(record, 'appUrl'),
     apiUrl: optionalString(record, 'apiUrl'),
     emailEnabled: record.emailEnabled === true,
     emailFrom: optionalString(record, 'emailFrom'),

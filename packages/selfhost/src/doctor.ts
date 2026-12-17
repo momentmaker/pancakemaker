@@ -64,11 +64,12 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   if (!saved) {
     return [fail(SETTINGS, RUN_SETUP)]
   }
-  if (!saved.setupComplete || !saved.apiUrl) {
+  if (!saved.setupComplete || !saved.apiUrl || !saved.appUrl) {
     return [{ name: SETTINGS, ok: true }, fail('Setup finished', 'Run npm run setup to finish it')]
   }
   const state = saved
   const apiUrl = saved.apiUrl
+  const appUrl = saved.appUrl
 
   let secretNames: Promise<string[]> | undefined
   const getSecrets = () => (secretNames ??= deps.wrangler.listSecrets(state.workerName))
@@ -88,13 +89,13 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   results.push(
     await check(
       'API accepts the app',
-      `The API doesn’t allow ${state.appUrl}. Run npm run setup (add --app-url for a custom domain).`,
+      `The API doesn’t allow ${appUrl}. Run npm run setup (add --app-url for a custom domain).`,
       async () => {
         const res = await deps.fetch(`${apiUrl}/health`, {
           method: 'OPTIONS',
-          headers: { Origin: state.appUrl, 'Access-Control-Request-Method': 'GET' },
+          headers: { Origin: appUrl, 'Access-Control-Request-Method': 'GET' },
         })
-        return res.headers.get('Access-Control-Allow-Origin') === state.appUrl
+        return res.headers.get('Access-Control-Allow-Origin') === appUrl
       },
     ),
   )
@@ -119,12 +120,10 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
       ),
     )
   }
-  results.push(
-    await check('Frontend is up', RUN_SETUP, async () => (await deps.fetch(state.appUrl)).ok),
-  )
+  results.push(await check('Frontend is up', RUN_SETUP, async () => (await deps.fetch(appUrl)).ok))
   results.push(
     await check('Frontend uses this API', 'Run npm run setup to rebuild the frontend', () =>
-      frontendUsesApi(deps.fetch, state.appUrl, apiUrl),
+      frontendUsesApi(deps.fetch, appUrl, apiUrl),
     ),
   )
   return results
