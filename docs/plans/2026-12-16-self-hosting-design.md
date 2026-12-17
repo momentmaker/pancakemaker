@@ -160,6 +160,15 @@ Each step checks the real state first and only changes what's missing, so runnin
 
 **Existing resources.** Unless `--use-existing` is given, setup stops when a Pages project, D1 database or Worker it's about to use already exists and isn't the one this install recorded: every resource on a first install, and on a re-run any name that differs from `.selfhost.json` (all of them if the account changed). The message names the resource and says: pass `--use-existing` if it's from an earlier run of `npm run setup`, or pick other names. This keeps setup from deploying over an unrelated app, including pancakemaker.com itself when run in the maintainer's account, where the default names are the production names. A Worker's existence is checked with `secret list --name <worker>`: wrangler's "not found" means it doesn't exist, and any other failure stops setup.
 
+6. **Write settings.** Writes `.selfhost.json` and `wrangler.selfhost.jsonc`.
+7. **Migrations.** Runs `d1 migrations apply <database> --remote`.
+8. **Deploy the Worker.** Runs `wrangler deploy` with the terminal fully handed over (stdin, stdout and stderr), so wrangler can ask a new account to register its `workers.dev` subdomain. The address comes from the deploy record wrangler writes to `WRANGLER_OUTPUT_FILE_PATH` (a temporary file); that address, or `--api-url`, becomes `apiUrl`. Without a terminal (agents), wrangler can't ask, so a failed deploy points to the account's `workers.dev` onboarding page.
+9. **Secrets.** Reads `secret list --format json`. It generates and sets `JWT_SECRET` (32 random bytes, base64url) only if it's missing. Regenerating it would sign everyone out. When email is on and a Resend key was given (hidden prompt or `RESEND_API_KEY`), it sets `RESEND_API_KEY`. Secret values are passed through stdin, never as arguments.
+10. **Frontend.** Builds the web app with `VITE_API_URL=<apiUrl>`, then runs `pages deploy apps/web/dist --project-name <name> --branch main`.
+11. **Health check.** `GET <apiUrl>/health` and `GET <appUrl>` should return 200. A new `pages.dev` or `workers.dev` address can take a minute or more to start answering, so each is retried for about a minute. If one still fails, setup warns that new addresses can take a few minutes and suggests `npm run doctor`, but finishes and prints the sign-in link.
+12. **Sign-in link.** Until an install has finished once, or whenever `--email` is given, it creates a sign-in link the same way `sign-in-link` does.
+13. **Summary.** Marks the install finished (`setupComplete`) and prints the app URL, how to install it on a phone (open the URL, then Add to Home Screen), how to add devices (Settings → Add a device), how to add a family member (`npm run sign-in-link`) and how to update (`git pull && npm install && npm run setup`).
+
 If a step fails, setup prints the step name, wrangler's error and a suggestion to run `npm run doctor`, then exits non-zero. Earlier steps don't need to be undone, because the next run picks up from the real state.
 
 ### `doctor`
