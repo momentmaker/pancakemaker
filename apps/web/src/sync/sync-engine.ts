@@ -5,7 +5,12 @@ import {
   pushEntries,
   pullEntries,
   pullAllEntries,
+  renewToken,
+  isTokenDueForRenewal,
   getStoredToken,
+  storeToken,
+  clearToken,
+  getStoredUserEmail,
   getStoredSyncCursor,
   storeSyncCursor,
   cursorAfter,
@@ -16,7 +21,7 @@ import {
 } from './api-client.js'
 import { applyEntries, applyRemoteEntry, yieldToMain } from './apply-entries.js'
 
-export type SyncStatus = 'synced' | 'pending' | 'offline' | 'local' | 'error'
+export type SyncStatus = 'synced' | 'pending' | 'offline' | 'local' | 'error' | 'signed-out'
 
 export interface SyncEngine {
   getStatus(): SyncStatus
@@ -37,8 +42,27 @@ function storedCompoundCursor(): string | null {
   return stored?.includes('|') ? stored : null
 }
 
+function statusWithoutToken(): SyncStatus {
+  return getStoredUserEmail() ? 'signed-out' : 'local'
+}
+
+class SignedOutError extends Error {
+  constructor() {
+    super('The server no longer accepts this device’s sign-in')
+    this.name = 'SignedOutError'
+  }
+}
+
+function throwIfSignedOut(result: { success: false; status?: number }): void {
+  if (result.status === 401) throw new SignedOutError()
+}
+
 export function createSyncEngine(db: Database): SyncEngine {
-  let status: SyncStatus = !navigator.onLine ? 'offline' : getStoredToken() ? 'pending' : 'local'
+  let status: SyncStatus = !navigator.onLine
+    ? 'offline'
+    : getStoredToken()
+      ? 'pending'
+      : statusWithoutToken()
   let syncing = false
   let consecutiveFailures = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -49,6 +73,19 @@ export function createSyncEngine(db: Database): SyncEngine {
     if (next === status) return
     status = next
     for (const fn of listeners) fn(status)
+  }
+
+  async function renewIfDue(token: string): Promise<string> {
+    if (!isTokenDueForRenewal()) return token
+    const result = await renewToken()
+    if (!result.success) {
+      throwIfSignedOut(result)
+      console.log('[sync] token renewal failed:', result.error)
+      return token
+    }
+    if (getStoredToken() !== token) return token
+    storeToken(result.data.token)
+    return result.data.token
   }
 
   async function push(): Promise<boolean> {
@@ -70,6 +107,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       )
 
       if (!result.success) {
+        throwIfSignedOut(result)
         console.log('[sync] push failed:', result.error)
         return false
       }
@@ -96,6 +134,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       // Older clients advanced the ledger cursor past review entries they couldn't apply.
       const history = await pullAllEntries({ reviewHistoryThrough: cursor })
       if (!history.success) {
+        throwIfSignedOut(history)
         console.log('[sync] review history pull failed:', history.error)
         return false
       }
@@ -117,6 +156,7 @@ export function createSyncEngine(db: Database): SyncEngine {
 
     let result = await pullEntries(cursor)
     if (!result.success) {
+      throwIfSignedOut(result)
       console.log('[sync] pull failed:', result.error)
       return false
     }
@@ -141,6 +181,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       cursor = nextCursor
       result = await pullEntries(cursor)
       if (!result.success) {
+        throwIfSignedOut(result)
         console.log('[sync] pull failed:', result.error)
         return false
       }
@@ -178,8 +219,9 @@ export function createSyncEngine(db: Database): SyncEngine {
       setStatus('offline')
       return
     }
-    if (!getStoredToken()) {
-      setStatus('local')
+    const storedToken = getStoredToken()
+    if (!storedToken) {
+      setStatus(statusWithoutToken())
       return
     }
     if (force) {
@@ -199,7 +241,9 @@ export function createSyncEngine(db: Database): SyncEngine {
     setStatus('pending')
     console.log('[sync] starting sync cycle')
 
+    let cycleToken = storedToken
     try {
+      cycleToken = await renewIfDue(cycleToken)
       const pushOk = await push()
       const pullOk = await pull()
 
@@ -221,7 +265,16 @@ export function createSyncEngine(db: Database): SyncEngine {
         setStatus('synced')
         scheduleRetry(SYNC_INTERVAL_MS)
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof SignedOutError) {
+        if (getStoredToken() === cycleToken) {
+          markSignedOut()
+        } else {
+          setStatus('pending')
+          scheduleRetry(SYNC_CATCHUP_MS)
+        }
+        return
+      }
       consecutiveFailures++
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         setStatus('error')
@@ -231,6 +284,27 @@ export function createSyncEngine(db: Database): SyncEngine {
       }
     } finally {
       syncing = false
+    }
+  }
+
+  function markSignedOut(): void {
+    console.log('[sync] the server rejected this device’s sign-in; signing out')
+    clearToken()
+    clearRetryTimer()
+    setStatus(statusWithoutToken())
+  }
+
+  function handleStorageChange(): void {
+    if (!navigator.onLine) return
+    if (!getStoredToken()) {
+      clearRetryTimer()
+      setStatus(statusWithoutToken())
+      return
+    }
+    if (status === 'signed-out' || status === 'local') {
+      consecutiveFailures = 0
+      setStatus('pending')
+      scheduleRetry(SYNC_INTERVAL_MS)
     }
   }
 
@@ -247,7 +321,7 @@ export function createSyncEngine(db: Database): SyncEngine {
         setStatus('pending')
         void sync()
       } else {
-        setStatus('local')
+        setStatus(statusWithoutToken())
       }
     }
   }
@@ -255,6 +329,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   function start(): void {
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
+    window.addEventListener('storage', handleStorageChange)
     if (getStoredToken() && navigator.onLine) void sync()
   }
 
@@ -262,6 +337,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     clearRetryTimer()
     window.removeEventListener('online', handleOnline)
     window.removeEventListener('offline', handleOffline)
+    window.removeEventListener('storage', handleStorageChange)
   }
 
   function onStatusChange(listener: (s: SyncStatus) => void): () => void {

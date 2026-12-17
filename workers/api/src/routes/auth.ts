@@ -216,3 +216,15 @@ authRoutes.post('/device-code', requireAuth, async (c) => {
   const { code, expiresAt } = await createAuthToken(db, user.email, TOKEN_EXPIRY_MINUTES)
   return c.json({ email: user.email, code, expiresAt })
 })
+
+authRoutes.post('/refresh', requireAuth, async (c) => {
+  const user = await c.env.DB.prepare('SELECT id FROM users WHERE id = ?')
+    .bind(c.get('userId'))
+    .first<{ id: string }>()
+
+  if (!user) {
+    return c.json({ error: 'User not found' }, 401)
+  }
+
+  return c.json({ token: await createToken(user.id, c.env.JWT_SECRET) })
+})

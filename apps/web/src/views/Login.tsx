@@ -7,8 +7,9 @@ import {
   EMAIL_NOT_CONFIGURED,
   storeToken,
   storeUserEmail,
-  clearToken,
-  clearUserEmail,
+  getStoredUserEmail,
+  snapshotSignIn,
+  restoreSignIn,
 } from '../sync/api-client'
 import { useSync } from '../sync/SyncContext'
 import { useDatabase } from '../db/DatabaseContext'
@@ -19,7 +20,7 @@ const CODE_LENGTH = 6
 type CodeSource = 'email' | 'device' | 'server-without-email'
 
 export function Login() {
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(() => getStoredUserEmail() ?? '')
   const [loading, setLoading] = useState(false)
   const [sent, setSent] = useState(false)
   const [codeSource, setCodeSource] = useState<CodeSource>('email')
@@ -75,6 +76,7 @@ export function Login() {
       return
     }
 
+    const previousSignIn = snapshotSignIn()
     storeToken(result.data.token)
     storeUserEmail(result.data.user.email)
     setVerifying(false)
@@ -84,8 +86,7 @@ export function Login() {
       await reconcileAfterAuth(db, result.data.user)
       await forceSync()
     } catch (err) {
-      clearToken()
-      clearUserEmail()
+      restoreSignIn(previousSignIn)
       setError(
         err instanceof AccountSwitchBlockedError
           ? err.message

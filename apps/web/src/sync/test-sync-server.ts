@@ -6,12 +6,17 @@ export interface FakeSyncServer {
   entries: SyncPullEntry[]
   pullCursors: (string | null)[]
   reviewPullCursors: (string | null)[]
+  renewals: number
+  renewalStatus: number
+  rejectedPaths: string[]
+  onRequest?: (path: string) => void
 }
 
 interface FakeSyncServerOptions {
   pageSize?: number
   pushTimestamp?: string
   failPullNumber?: number
+  failPullStatus?: number
 }
 
 function compareStrings(a: string, b: string): number {
@@ -33,10 +38,30 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 export function installFakeSyncServer(options: FakeSyncServerOptions = {}): FakeSyncServer {
   const pageSize = options.pageSize ?? 1000
-  const server: FakeSyncServer = { entries: [], pullCursors: [], reviewPullCursors: [] }
+  const server: FakeSyncServer = {
+    entries: [],
+    pullCursors: [],
+    reviewPullCursors: [],
+    renewals: 0,
+    renewalStatus: 200,
+    rejectedPaths: [],
+  }
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input))
+    server.onRequest?.(url.pathname)
+
+    if (server.rejectedPaths.includes(url.pathname)) {
+      return jsonResponse({ error: 'Invalid or expired token' }, 401)
+    }
+
+    if (url.pathname === '/auth/refresh') {
+      server.renewals++
+      if (server.renewalStatus !== 200) {
+        return jsonResponse({ error: 'Renewal failed' }, server.renewalStatus)
+      }
+      return jsonResponse({ token: `renewed-token-${server.renewals}` })
+    }
 
     if (url.pathname === '/sync/push') {
       const { entries } = JSON.parse(String(init?.body)) as { entries: SyncPushEntry[] }
@@ -56,7 +81,7 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
       const cursors = reviewsOnly ? server.reviewPullCursors : server.pullCursors
       cursors.push(cursor)
       if (server.pullCursors.length === options.failPullNumber) {
-        return jsonResponse({ error: 'Server error' }, 500)
+        return jsonResponse({ error: 'Server error' }, options.failPullStatus ?? 500)
       }
       const [timestamp, id] = splitCursor(cursor)
       const page = [...server.entries]

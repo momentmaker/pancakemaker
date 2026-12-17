@@ -1,8 +1,9 @@
 import { screen, fireEvent, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Login } from './Login.js'
-import { getStoredToken } from '../sync/api-client.js'
-import { renderWithProviders, setupTestDb } from '../test-utils.js'
+import { getStoredToken, getStoredUserEmail, storeUserEmail } from '../sync/api-client.js'
+import { logSyncEntry } from '../db/queries.js'
+import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
 
 beforeEach(async () => {
   localStorage.clear()
@@ -15,6 +16,17 @@ afterEach(() => {
 })
 
 describe('Login', () => {
+  it('fills in the account email when this device was signed out', () => {
+    // #given
+    storeUserEmail('you@example.com')
+
+    // #when
+    renderWithProviders(<Login />, '/login')
+
+    // #then
+    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('you@example.com')
+  })
+
   it('clears the stored token when reconciling local data fails', async () => {
     // #given
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -48,6 +60,44 @@ describe('Login', () => {
 
     // #then
     expect(getStoredToken()).toBeNull()
+  })
+
+  it('keeps the account this device was signed out of when switching is refused', async () => {
+    // #given
+    storeUserEmail('first@example.com')
+    const { db, state } = getTestDb()
+    await logSyncEntry(db, state.userId, 'tags', 'tag-1', 'delete', { id: 'tag-1' })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/auth/magic-link')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      if (url.includes('/auth/verify-code')) {
+        return new Response(
+          JSON.stringify({
+            token: 'jwt',
+            user: { id: 'server-user-id', email: 'real@email.com', baseCurrency: 'USD' },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(JSON.stringify({ error: 'Server error' }), { status: 500 })
+    })
+    renderWithProviders(<Login />, '/login')
+    fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
+      target: { value: 'real@email.com' },
+    })
+    fireEvent.submit(screen.getByPlaceholderText('you@example.com').closest('form')!)
+    await screen.findByText(/enter the code/i)
+
+    // #when
+    fireEvent.paste(screen.getAllByRole('textbox')[0], {
+      clipboardData: { getData: () => '123456' },
+    })
+    await screen.findByText(/sign in to that account first/i)
+
+    // #then
+    expect(getStoredUserEmail()).toBe('first@example.com')
   })
 
   function mockServerWithoutEmail(): void {

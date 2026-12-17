@@ -13,6 +13,10 @@ import {
   verifyToken,
   getStoredUserEmail,
   storeUserEmail,
+  isTokenDueForRenewal,
+  renewToken,
+  snapshotSignIn,
+  restoreSignIn,
 } from './api-client.js'
 import { installFakeSyncServer } from './test-sync-server.js'
 
@@ -363,6 +367,21 @@ describe('pullAllEntries', () => {
     expect(result.success).toBe(false)
   })
 
+  it('reports the status when the server rejects the sign-in token', async () => {
+    // #given
+    storeToken('test-jwt')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ error: 'Invalid or expired token' }), { status: 401 }),
+    )
+
+    // #when
+    const result = await pullAllEntries()
+
+    // #then
+    expect(!result.success && result.status).toBe(401)
+  })
+
   it('fails when the server ignores the cursor', async () => {
     // #given
     storeToken('test-jwt')
@@ -383,5 +402,155 @@ describe('pullAllEntries', () => {
 
     // #then
     expect(result.success).toBe(false)
+  })
+})
+
+describe('isTokenDueForRenewal', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+
+  it('is not due within a day of storing the token', () => {
+    // #given
+    storeToken('jwt')
+
+    // #when
+    const due = isTokenDueForRenewal(Date.now() + DAY_MS - 60_000)
+
+    // #then
+    expect(due).toBe(false)
+  })
+
+  it('is due a day after storing the token', () => {
+    // #given
+    storeToken('jwt')
+
+    // #when
+    const due = isTokenDueForRenewal(Date.now() + DAY_MS + 60_000)
+
+    // #then
+    expect(due).toBe(true)
+  })
+
+  it('is due when the token was stored by a version that kept no time', () => {
+    // #given
+    localStorage.setItem('pancakemaker_jwt', 'jwt')
+
+    // #when
+    const due = isTokenDueForRenewal(Date.now())
+
+    // #then
+    expect(due).toBe(true)
+  })
+
+  it('is due when the clock has moved back since storing the token', () => {
+    // #given
+    storeToken('jwt')
+
+    // #when
+    const due = isTokenDueForRenewal(Date.now() - DAY_MS)
+
+    // #then
+    expect(due).toBe(true)
+  })
+})
+
+describe('renewToken', () => {
+  it('returns the fresh token from the server', async () => {
+    // #given
+    storeToken('old-jwt')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () => new Response(JSON.stringify({ token: 'new-jwt' }), { status: 200 }),
+    )
+
+    // #when
+    const result = await renewToken()
+
+    // #then
+    expect(result.success && result.data.token).toBe('new-jwt')
+  })
+
+  it('asks the refresh endpoint with the stored token', async () => {
+    // #given
+    storeToken('old-jwt')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ token: 'new-jwt' }), { status: 200 }),
+      )
+
+    // #when
+    await renewToken()
+
+    // #then
+    const [url, init] = fetchSpy.mock.calls[0]
+    expect({
+      path: new URL(String(url)).pathname,
+      method: init?.method,
+      auth: (init?.headers as Record<string, string>).Authorization,
+    }).toEqual({ path: '/auth/refresh', method: 'POST', auth: 'Bearer old-jwt' })
+  })
+
+  it('reports the status when the server rejects the token', async () => {
+    // #given
+    storeToken('old-jwt')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ error: 'Invalid or expired token' }), { status: 401 }),
+    )
+
+    // #when
+    const result = await renewToken()
+
+    // #then
+    expect(!result.success && result.status).toBe(401)
+  })
+})
+
+describe('restoreSignIn', () => {
+  it('puts back the sign-in a failed attempt replaced', () => {
+    // #given
+    storeToken('first-jwt')
+    storeUserEmail('first@example.com')
+    const snapshot = snapshotSignIn()
+    storeToken('second-jwt')
+    storeUserEmail('second@example.com')
+
+    // #when
+    restoreSignIn(snapshot)
+
+    // #then
+    expect({ token: getStoredToken(), email: getStoredUserEmail() }).toEqual({
+      token: 'first-jwt',
+      email: 'first@example.com',
+    })
+  })
+
+  it('keeps a signed-out device signed out of the same account', () => {
+    // #given
+    storeUserEmail('first@example.com')
+    const snapshot = snapshotSignIn()
+    storeToken('second-jwt')
+    storeUserEmail('second@example.com')
+
+    // #when
+    restoreSignIn(snapshot)
+
+    // #then
+    expect({ token: getStoredToken(), email: getStoredUserEmail() }).toEqual({
+      token: null,
+      email: 'first@example.com',
+    })
+  })
+
+  it('keeps the renewal timing of the restored token', () => {
+    // #given
+    localStorage.setItem('pancakemaker_jwt', 'first-jwt')
+    const snapshot = snapshotSignIn()
+    storeToken('second-jwt')
+
+    // #when
+    restoreSignIn(snapshot)
+
+    // #then
+    expect(isTokenDueForRenewal()).toBe(true)
   })
 })

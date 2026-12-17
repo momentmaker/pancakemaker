@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { AddDevicePanel } from './AddDevicePanel.js'
 import { storeToken } from '../sync/api-client.js'
@@ -13,8 +13,8 @@ function minutesFromNow(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString()
 }
 
-function requestCode(): void {
-  render(<AddDevicePanel />)
+function requestCode(onSignInRejected: () => void = () => {}): void {
+  render(<AddDevicePanel onSignInRejected={onSignInRejected} />)
   fireEvent.click(screen.getByRole('button', { name: 'Add a device' }))
 }
 
@@ -82,5 +82,32 @@ describe('AddDevicePanel', () => {
 
     // #then
     expect(await screen.findByText('Server error')).toBeTruthy()
+  })
+})
+
+describe('AddDevicePanel when the server rejects the sign-in', () => {
+  it('reports the rejected sign-in', async () => {
+    // #given
+    respondWith(401, { error: 'Invalid or expired token' })
+    const onSignInRejected = vi.fn()
+
+    // #when
+    requestCode(onSignInRejected)
+
+    // #then
+    await waitFor(() => expect(onSignInRejected).toHaveBeenCalled())
+  })
+
+  it('does not report a server error as a rejected sign-in', async () => {
+    // #given
+    respondWith(500, { error: 'Server error' })
+    const onSignInRejected = vi.fn()
+
+    // #when
+    requestCode(onSignInRejected)
+    await screen.findByText('Server error')
+
+    // #then
+    expect(onSignInRejected).not.toHaveBeenCalled()
   })
 })

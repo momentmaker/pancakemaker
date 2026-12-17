@@ -15,7 +15,17 @@ import type { Database } from '../db/interface.js'
 import { createSyncEngine, type SyncStatus } from './sync-engine.js'
 import { MAX_PUSH_ENTRIES } from '@pancakemaker/shared'
 import { installFakeSyncServer } from './test-sync-server.js'
-import { getStoredSyncCursor, markReviewHistorySynced, type SyncPullEntry } from './api-client.js'
+import {
+  getStoredSyncCursor,
+  getStoredToken,
+  getStoredUserEmail,
+  clearToken,
+  markReviewHistorySynced,
+  storeSyncCursor,
+  storeToken,
+  storeUserEmail,
+  type SyncPullEntry,
+} from './api-client.js'
 
 let db: Database
 let userId: string
@@ -104,7 +114,7 @@ describe('createSyncEngine', () => {
   it('notifies listeners on status change', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     const statuses: SyncStatus[] = []
     const engine = createSyncEngine(db)
     engine.onStatusChange((s) => statuses.push(s))
@@ -127,7 +137,7 @@ describe('createSyncEngine', () => {
   it('starts with pending status when authenticated', () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     // #when
     const engine = createSyncEngine(db)
@@ -154,7 +164,7 @@ describe('createSyncEngine', () => {
   it('pushes unsynced entries to server', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     await logSyncEntry(db, userId, 'expenses', 'exp-1', 'create', { amount: 1000 })
 
@@ -195,7 +205,7 @@ describe('createSyncEngine', () => {
   it("pushes a backlog larger than the server's per-request limit", async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     for (let i = 0; i <= MAX_PUSH_ENTRIES; i++) {
       await logSyncEntry(db, userId, 'tags', `tag-${i}`, 'delete', { id: `tag-${i}` })
     }
@@ -213,7 +223,7 @@ describe('createSyncEngine', () => {
   it('handles push failure gracefully', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     await logSyncEntry(db, userId, 'expenses', 'exp-1', 'create', { amount: 1000 })
 
@@ -251,7 +261,7 @@ describe('createSyncEngine', () => {
   it('sets error status after 3 consecutive sync failures', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'Server error' }), { status: 500 }),
@@ -274,7 +284,7 @@ describe('createSyncEngine', () => {
   it('force sync resets circuit breaker and retries', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     const serverTs = new Date().toISOString()
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -308,7 +318,7 @@ describe('createSyncEngine', () => {
     // #given
     vi.useFakeTimers()
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     const serverTs = new Date().toISOString()
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -338,7 +348,7 @@ describe('createSyncEngine', () => {
     // #given
     vi.useFakeTimers()
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
@@ -366,7 +376,7 @@ describe('createSyncEngine', () => {
     // #given
     vi.useFakeTimers()
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
 
     const serverTs = new Date().toISOString()
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -394,7 +404,7 @@ describe('sync cursor', () => {
   it('receives a change another device pushed before this device pushes', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     localStorage.setItem('pancakemaker_last_sync', '2026-01-01T00:00:00.000Z|')
     const server = installFakeSyncServer({ pushTimestamp: '2026-01-03T00:00:00.000Z' })
     server.entries.push(remoteCategoryEntry('cat-remote', '2026-01-02T00:00:00.000Z'))
@@ -412,7 +422,7 @@ describe('sync cursor', () => {
   it('applies every page when the server has more than one page', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     const server = installFakeSyncServer({ pageSize: 2 })
     server.entries.push(
       remoteCategoryEntry('cat-1', '2026-01-02T00:00:00.000Z'),
@@ -432,7 +442,7 @@ describe('sync cursor', () => {
   it('stores the cursor of the last applied entry', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     const server = installFakeSyncServer()
     server.entries.push(remoteCategoryEntry('cat-1', '2026-01-02T00:00:00.000Z'))
     const engine = createSyncEngine(db)
@@ -448,7 +458,7 @@ describe('sync cursor', () => {
   it('stops paging when a page leaves the cursor unchanged', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
       async () =>
         new Response(
@@ -473,7 +483,7 @@ describe('sync cursor', () => {
   it('leaves the cursor at the last applied page when a later page fails', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     const server = installFakeSyncServer({ pageSize: 2, failPullNumber: 2 })
     server.entries.push(
       remoteCategoryEntry('cat-1', '2026-01-02T00:00:00.000Z'),
@@ -493,7 +503,7 @@ describe('sync cursor', () => {
   it('keeps the data it just pushed on a first sign-in with no expenses', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     await createCategory(db, routeId, 'Food', '#ffffff', 0)
     await logExistingRows('users')
     await logExistingRows('routes')
@@ -515,7 +525,7 @@ describe('sync cursor', () => {
   it('keeps data it pushed on an earlier cycle when it has no expenses', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     localStorage.setItem('pancakemaker_last_sync', '2026-01-01T00:00:00.000Z|')
     await createCategory(db, routeId, 'Custom', '#ffffff', 0)
     await logExistingRows('users')
@@ -536,7 +546,7 @@ describe('sync cursor', () => {
   it("converges to the server's last write when another device edited the same record first", async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     localStorage.setItem('pancakemaker_last_sync', '2026-01-01T00:00:00.000Z|')
     const category = await createCategory(db, routeId, 'Original', '#ffffff', 0)
     const server = installFakeSyncServer({ pushTimestamp: '2026-01-03T00:00:00.000Z' })
@@ -570,7 +580,7 @@ describe('sync cursor', () => {
   it('pulls the full history when no cursor is stored', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     const category = await createCategory(db, routeId, 'Food', '#ffffff', 0)
     const panel = await createPanel(db, routeId, 'Daily', 'USD', 0, null, true)
     await createExpense(db, {
@@ -596,7 +606,7 @@ describe('sync cursor', () => {
   it('keeps expenses when a pulled create replaces the category they reference', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     localStorage.setItem('pancakemaker_last_sync', '2026-01-01T00:00:00.000Z|')
     const category = await createCategory(db, routeId, 'Food', '#ffffff', 0)
     const panel = await createPanel(db, routeId, 'Daily', 'USD', 0, null, true)
@@ -636,7 +646,7 @@ describe('sync cursor', () => {
   it('does not apply a page that starts at or before the stored cursor', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     localStorage.setItem('pancakemaker_last_sync', '2026-06-01T00:00:00.000Z|zzz')
     vi.spyOn(globalThis, 'fetch').mockImplementation(
       async () =>
@@ -668,7 +678,7 @@ describe('sync cursor', () => {
   it('keeps local data when a pull finds nothing new and there are no expenses', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     localStorage.setItem('pancakemaker_last_sync', '2026-01-02T00:00:00.000Z|entry-cat-remote')
     const server = installFakeSyncServer()
     server.entries.push(remoteCategoryEntry('cat-remote', '2026-01-02T00:00:00.000Z'))
@@ -686,7 +696,7 @@ describe('sync cursor', () => {
   it('pulls the full history once when the stored cursor predates compound cursors', async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    localStorage.setItem('pancakemaker_jwt', 'test-token')
+    storeToken('test-token')
     localStorage.setItem('pancakemaker_last_sync', '2026-06-01T00:00:00.000Z')
     const category = await createCategory(db, routeId, 'Food', '#ffffff', 0)
     const panel = await createPanel(db, routeId, 'Daily', 'USD', 0, null, true)
@@ -707,5 +717,373 @@ describe('sync cursor', () => {
 
     // #then
     expect(await categoryIds()).toContain('cat-remote')
+  })
+})
+
+describe('staying signed in', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+  const EVERY_PATH = ['/auth/refresh', '/sync/push', '/sync/pull']
+
+  beforeEach(() => {
+    storeUserEmail('test@example.com')
+  })
+
+  function storeTokenDaysAgo(days: number): void {
+    vi.useFakeTimers({ now: Date.now() - days * DAY_MS, toFake: ['Date'] })
+    storeToken('test-token')
+    vi.useRealTimers()
+  }
+
+  function onlineEngine(): ReturnType<typeof createSyncEngine> {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    return createSyncEngine(db)
+  }
+
+  it('renews a token stored more than a day ago', async () => {
+    // #given
+    installFakeSyncServer()
+    storeTokenDaysAgo(2)
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredToken()).toBe('renewed-token-1')
+    engine.stop()
+  })
+
+  it('keeps a token stored less than a day ago', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(server.renewals).toBe(0)
+    engine.stop()
+  })
+
+  it('still syncs when renewal fails for a server reason', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.renewalStatus = 500
+    storeTokenDaysAgo(2)
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('synced')
+    engine.stop()
+  })
+
+  it('signs out when the server refuses to renew the token', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.renewalStatus = 401
+    storeTokenDaysAgo(2)
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('signs out when the server rejects the token during a push', async () => {
+    // #given
+    installFakeSyncServer().rejectedPaths = ['/sync/push']
+    storeToken('test-token')
+    await logSyncEntry(db, userId, 'expenses', 'exp-1', 'create', { amount: 1000 })
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('signs out when the server rejects the token during a pull', async () => {
+    // #given
+    installFakeSyncServer().rejectedPaths = ['/sync/pull']
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('signs out when the server rejects the token while recovering review history', async () => {
+    // #given
+    installFakeSyncServer().rejectedPaths = ['/sync/pull']
+    storeToken('test-token')
+    localStorage.removeItem('pancakemaker_review_history')
+    storeSyncCursor('2026-01-01T00:00:00.000Z|entry-1')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('forgets a token the server rejected', async () => {
+    // #given
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredToken()).toBeNull()
+    engine.stop()
+  })
+
+  it('stops retrying once signed out', async () => {
+    // #given
+    vi.useFakeTimers()
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+    await engine.sync()
+    const requestsWhenSignedOut = vi.mocked(globalThis.fetch).mock.calls.length
+
+    // #when
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+    // #then
+    expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(requestsWhenSignedOut)
+    engine.stop()
+    vi.useRealTimers()
+  })
+
+  it('starts signed out when this device belongs to an account but holds no token', () => {
+    // #when
+    const engine = onlineEngine()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('stays signed out when asked to sync without a token', async () => {
+    // #given
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('shows signed out when the connection returns without a token', () => {
+    // #given
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const engine = createSyncEngine(db)
+    engine.start()
+
+    // #when
+    onLine.mockReturnValue(true)
+    window.dispatchEvent(new Event('online'))
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('syncs again after signing back in', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+    await engine.sync()
+    server.rejectedPaths = []
+    storeToken('new-token')
+
+    // #when
+    await engine.sync(true)
+
+    // #then
+    expect(engine.getStatus()).toBe('synced')
+    engine.stop()
+  })
+
+  it('signs out when the server rejects the token on a later pull page', async () => {
+    // #given
+    const server = installFakeSyncServer({ pageSize: 1, failPullNumber: 2, failPullStatus: 401 })
+    server.entries.push(
+      remoteCategoryEntry('cat-1', '2026-01-01T00:00:00.000Z'),
+      remoteCategoryEntry('cat-2', '2026-01-02T00:00:00.000Z'),
+    )
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('keeps the account email after the server rejects the token', async () => {
+    // #given
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredUserEmail()).toBe('test@example.com')
+    engine.stop()
+  })
+
+  it('falls back to local mode when a rejected token had no account email', async () => {
+    // #given
+    localStorage.removeItem('pancakemaker_user_email')
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('local')
+    engine.stop()
+  })
+
+  it('pushes changes made while signed out after signing back in', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+    await engine.sync()
+    await logSyncEntry(db, userId, 'expenses', 'exp-offline', 'create', { amount: 1000 })
+    server.rejectedPaths = []
+    storeToken('new-token')
+
+    // #when
+    await engine.sync(true)
+
+    // #then
+    expect(server.entries.map((e) => e.record_id)).toContain('exp-offline')
+    engine.stop()
+  })
+
+  it('does not bring back a token cleared while it was being renewed', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.onRequest = (path) => {
+      if (path === '/auth/refresh') clearToken()
+    }
+    storeTokenDaysAgo(2)
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredToken()).toBeNull()
+    engine.stop()
+  })
+
+  it('keeps a sign-in that finished while a rejected request was in flight', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.rejectedPaths = ['/sync/pull']
+    server.onRequest = (path) => {
+      if (path === '/sync/pull') storeToken('new-token')
+    }
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredToken()).toBe('new-token')
+    engine.stop()
+  })
+
+  it('syncs with a sign-in that finished while a rejected request was in flight', async () => {
+    // #given
+    vi.useFakeTimers()
+    const server = installFakeSyncServer()
+    server.rejectedPaths = ['/sync/pull']
+    server.onRequest = (path) => {
+      if (path === '/sync/pull') storeToken('new-token')
+    }
+    storeToken('test-token')
+    const engine = onlineEngine()
+    await engine.sync()
+    server.rejectedPaths = []
+    server.onRequest = undefined
+
+    // #when
+    await vi.advanceTimersByTimeAsync(5_000)
+
+    // #then
+    expect(engine.getStatus()).toBe('synced')
+    engine.stop()
+    vi.useRealTimers()
+  })
+
+  it('shows signed out when another tab loses the sign-in', async () => {
+    // #given
+    installFakeSyncServer()
+    storeToken('test-token')
+    const engine = onlineEngine()
+    engine.start()
+    await vi.waitFor(() => expect(engine.getStatus()).toBe('synced'))
+
+    // #when
+    clearToken()
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pancakemaker_jwt' }))
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('syncs after another tab signs back in', async () => {
+    // #given
+    vi.useFakeTimers()
+    installFakeSyncServer()
+    const engine = onlineEngine()
+    engine.start()
+
+    // #when
+    storeToken('new-token')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pancakemaker_jwt' }))
+    await vi.advanceTimersByTimeAsync(61_000)
+
+    // #then
+    expect(engine.getStatus()).toBe('synced')
+    engine.stop()
+    vi.useRealTimers()
   })
 })

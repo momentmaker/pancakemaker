@@ -21,7 +21,7 @@ import {
 import type { Database } from '../db/interface.js'
 import { reconcileAfterAuth, AccountSwitchBlockedError } from './reconcile.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
-import { getStoredSyncCursor } from './api-client.js'
+import { getStoredSyncCursor, storeToken } from './api-client.js'
 
 let db: Database
 
@@ -29,7 +29,7 @@ beforeEach(async () => {
   db = createTestDatabase()
   await runMigrations(db)
   localStorage.clear()
-  localStorage.setItem('pancakemaker_jwt', 'test-token')
+  storeToken('test-token')
 })
 
 afterEach(() => {

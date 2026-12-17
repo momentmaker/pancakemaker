@@ -81,6 +81,25 @@ describe('SyncIndicator', () => {
     renderWithProviders(<SyncIndicator status="local" />)
     expect(screen.getByText('Local')).toBeInTheDocument()
   })
+
+  it('shows signed-out status', () => {
+    renderWithProviders(<SyncIndicator status="signed-out" />)
+    expect(screen.getByText('Signed out')).toBeInTheDocument()
+  })
+
+  it('offers to sign in again when signed out', () => {
+    // #given
+    renderWithProviders(<SyncIndicator status="signed-out" />)
+
+    // #when
+    fireEvent.click(screen.getByRole('button', { name: /Signed out/ }))
+
+    // #then
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
+      'href',
+      '/auth/login',
+    )
+  })
 })
 
 describe('EmptyState', () => {
