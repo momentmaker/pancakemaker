@@ -70,18 +70,23 @@ function validateTokenRow(
   return { valid: true, row }
 }
 
-async function recordFailedAttempt(db: D1Database, email: string): Promise<'invalid' | 'locked'> {
-  const now = new Date().toISOString()
+async function chargeAttempt(db: D1Database, email: string, now: string): Promise<void> {
   await db
     .prepare(
-      'UPDATE auth_tokens SET failed_attempts = failed_attempts + 1 WHERE email = ? AND used_at IS NULL AND expires_at > ? AND failed_attempts < ?',
+      'UPDATE auth_tokens SET failed_attempts = failed_attempts + 1 WHERE email = ? AND used_at IS NULL AND expires_at > ?',
     )
-    .bind(email, now, MAX_FAILED_ATTEMPTS)
+    .bind(email, now)
     .run()
+}
 
+async function failureReason(
+  db: D1Database,
+  email: string,
+  now: string,
+): Promise<'invalid' | 'locked'> {
   const counts = await db
     .prepare(
-      'SELECT COUNT(*) AS outstanding, COALESCE(SUM(CASE WHEN failed_attempts < ? THEN 1 ELSE 0 END), 0) AS usable FROM auth_tokens WHERE email = ? AND used_at IS NULL AND expires_at > ?',
+      'SELECT COUNT(*) AS outstanding, COALESCE(SUM(CASE WHEN failed_attempts <= ? THEN 1 ELSE 0 END), 0) AS usable FROM auth_tokens WHERE email = ? AND used_at IS NULL AND expires_at > ?',
     )
     .bind(MAX_FAILED_ATTEMPTS, email, now)
     .first<{ outstanding: number; usable: number }>()
@@ -171,15 +176,17 @@ authRoutes.post('/verify-code', async (c) => {
   }
 
   const db = c.env.DB
+  const now = new Date().toISOString()
+  await chargeAttempt(db, email, now)
   const row = await db
     .prepare(
-      'SELECT id, email, expires_at, used_at FROM auth_tokens WHERE email = ? AND code = ? AND used_at IS NULL AND failed_attempts < ? ORDER BY created_at DESC LIMIT 1',
+      'SELECT id, email, expires_at, used_at FROM auth_tokens WHERE email = ? AND code = ? AND used_at IS NULL AND failed_attempts <= ? ORDER BY created_at DESC LIMIT 1',
     )
     .bind(email, code, MAX_FAILED_ATTEMPTS)
     .first<AuthTokenRow>()
 
   if (!row) {
-    const outcome = await recordFailedAttempt(db, email)
+    const outcome = await failureReason(db, email, now)
     return c.json(
       { error: outcome === 'locked' ? 'Too many attempts. Request a new code.' : 'Invalid code' },
       401,

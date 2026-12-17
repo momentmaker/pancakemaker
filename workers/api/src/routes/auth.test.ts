@@ -255,3 +255,23 @@ describe('POST /auth/device-code', () => {
     })
   })
 })
+
+describe('POST /auth/verify-code under concurrent guesses', () => {
+  it('still locks the code when many guesses arrive at once', async () => {
+    // #given
+    const email = 'you@example.com'
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '123456' })
+    const wrongGuesses = Array.from({ length: 20 }, () =>
+      post('/auth/verify-code', { email, code: '000000' }),
+    )
+
+    // #when
+    const responses = await Promise.all([
+      ...wrongGuesses,
+      post('/auth/verify-code', { email, code: '123456' }),
+    ])
+
+    // #then
+    expect(responses[responses.length - 1].status).toBe(401)
+  })
+})

@@ -68,10 +68,10 @@ Rejected alternatives:
 **Attempt limit on `/auth/verify-code`**
 
 - Migration `0003_auth_code_attempts.sql`: `ALTER TABLE auth_tokens ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0;`
-- The lookup only matches unused, unexpired tokens with `failed_attempts < 5`.
-- When no token matches the email and code, every unused, unexpired token for that email gets `failed_attempts = failed_attempts + 1`. Guesses spread across several outstanding codes still count against all of them.
-- If the email has unused, unexpired tokens and none of them are still usable, the response is `401 { error: 'Too many attempts. Request a new code.' }`. Otherwise, including when the email has no outstanding tokens at all, it's `401 { error: 'Invalid code' }`.
-- The column only adds a default value, so the deployed Worker keeps working before and after the migration runs.
+- Every attempt is counted before the code is checked: every unused, unexpired token for that email gets `failed_attempts = failed_attempts + 1`, whether or not the guess turns out right. Counting first means requests sent at the same time can't slip past the limit, because each request's own count lands before its own check. Guesses spread across several outstanding codes still count against all of them.
+- The lookup then only matches unused tokens with `failed_attempts <= 5`. It doesn't filter on expiry, so a matching expired code gets the existing "Token expired" message instead of "Invalid code".
+- When no token matches: if the email has unused, unexpired tokens and none of them are still usable, the response is `401 { error: 'Too many attempts. Request a new code.' }`. Otherwise, including when the email has no outstanding tokens at all, it's `401 { error: 'Invalid code' }`.
+- The column only adds a default value, so the currently deployed Worker keeps working after the migration runs. The new Worker needs the column, so the migration must run first; the deploy workflow and `npm run setup` both apply migrations before deploying.
 
 ### Frontend: `apps/web`
 
