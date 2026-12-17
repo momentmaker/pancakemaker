@@ -12,7 +12,10 @@
     "dev": "turbo dev",
     "test": "turbo test",
     "lint": "turbo lint",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "setup": "turbo run build --filter=@pancakemaker/selfhost --output-logs=errors-only && node packages/selfhost/dist/cli.js setup",
+    "doctor": "turbo run build --filter=@pancakemaker/selfhost --output-logs=errors-only && node packages/selfhost/dist/cli.js doctor",
+    "sign-in-link": "turbo run build --filter=@pancakemaker/selfhost --output-logs=errors-only && node packages/selfhost/dist/cli.js sign-in-link"
   },
   "devDependencies": {
     "turbo": "^2.4.0",

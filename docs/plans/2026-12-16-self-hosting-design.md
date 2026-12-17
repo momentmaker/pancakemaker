@@ -19,7 +19,7 @@ The main audience is privacy-minded people who want their own sync server for th
 
 - A self-hoster can go from nothing to a working, synced Pancakemaker with one command, or by pasting one prompt into an AI agent.
 - No domain or email provider is required.
-- Updating is `git pull && npm run setup`.
+- Updating is `git pull && npm install && npm run setup`.
 - A failed or half-finished setup can be diagnosed with one command that names the fix.
 - Production at pancakemaker.com keeps working, with one deliberate change to its deploy pipeline (applying D1 migrations).
 
@@ -118,7 +118,7 @@ Agents usually run commands without interactive input, so every prompt has a mat
 | Flag                     | Default                 | Purpose                                          |
 | ------------------------ | ----------------------- | ------------------------------------------------ |
 | `--email <address>`      | none (asked)            | Email for the first sign-in link                 |
-| `--yes`                  | off                     | Accept defaults for everything not given         |
+| `--yes`                  | off                     | Never ask; fail with the missing flag instead    |
 | `--account-id <id>`      | the only account        | Pick a Cloudflare account when there are several |
 | `--worker-name <name>`   | `pancakemaker-api`      | Worker name                                      |
 | `--database-name <name>` | `pancakemaker`          | D1 database name                                 |
@@ -137,7 +137,7 @@ When input isn't interactive and a required value is missing, the command stops 
 
 Both files are gitignored and contain no secrets.
 
-- **`.selfhost.json`** (repo root): `{ version: 1, accountId, workerName, databaseName, databaseId, pagesProject, appUrl, apiUrl, emailEnabled, emailFrom }`. Values from flags override it and are saved back.
+- **`.selfhost.json`** (repo root): `{ version: 1, accountId, workerName, databaseName, databaseId, pagesProject, appUrl, apiUrl, emailEnabled, emailFrom, setupComplete }`. `databaseId`, `appUrl` and `apiUrl` are filled in as setup learns them. `setupComplete` is set only when a run finishes; until then setup treats the install as a first install for its questions and the sign-in link. Values from flags override it and are saved back.
 - **`workers/api/wrangler.selfhost.jsonc`**: generated from `.selfhost.json` on every run. It sets `name`, `main = "src/index.ts"`, `compatibility_date` (read from `wrangler.toml` so the two never drift), `vars` (`ENVIRONMENT`, `APP_URL`, and `EMAIL_FROM` when email is on) and the `DB` D1 binding with `migrations_dir = "migrations"`. It has no routes, so the Worker deploys to `*.workers.dev`. Every wrangler call passes `--config wrangler.selfhost.jsonc`.
 
 ### Wrangler wrapper
@@ -152,13 +152,22 @@ All wrangler calls go through one interface, `Wrangler`, that tests replace with
 
 Each step checks the real state first and only changes what's missing, so running setup again on a working install upgrades it and changes nothing else.
 
-1. **Preflight.** Requires Node 22 or later. (The npm script has already built `@pancakemaker/shared` and the CLI.) All questions are asked here, before anything is created, so a non-interactive run with a missing value fails before it changes anything: the sign-in email on a first install, whether to turn on email sign-in on an interactive first install without `--yes`, and the sender address and Resend key when email is being turned on.
+1. **Preflight.** Requires Node 22 or later. (The npm script has already built `@pancakemaker/shared` and the CLI.) All questions are asked here, before anything is created, so a non-interactive run with a missing value fails before it changes anything: the sign-in email on a first install, whether to turn on email sign-in on an interactive first install without `--yes`, and the sender address when email is being turned on. Right after login, before anything is created, setup checks whether the Worker already has `RESEND_API_KEY` and asks for the key only if it doesn't.
 2. **Cloudflare login.** Runs `wrangler whoami --json`. If not logged in, it runs `wrangler login` when input is interactive. Otherwise it stops with "Run `npx wrangler login`, then run setup again."
 3. **Account.** Uses `--account-id`, or the saved one, or the only account. With several accounts and no flag, it asks (or stops and names the flag).
 4. **Pages project.** Finds the project with `pages project list --json`, or creates it with `pages project create <name> --production-branch main`. It reads the project's real `*.pages.dev` domain from the list, because Cloudflare adds a suffix when the name is taken. That domain, or `--app-url`, becomes `appUrl`.
 5. **D1 database.** Finds the database with `d1 list --json` or creates it with `d1 create`, and saves its ID.
 
-**Existing resources on a first install.** With no `.selfhost.json`, finding a Pages project, D1 database or Worker that already has the chosen name stops setup, unless `--use-existing` is given. The message names the resource and says: pass `--use-existing` if it's from an earlier Pancakemaker setup, or pick other names with `--pages-project`, `--database-name` and `--worker-name`. This keeps setup from deploying over an unrelated app, including pancakemaker.com itself when run in the maintainer's account, where the default names are the production names. A Worker's existence is checked with `secret list --name <worker>`, which fails when the Worker doesn't exist. 6. **Write settings.** Writes `.selfhost.json` and `wrangler.selfhost.jsonc`. 7. **Migrations.** Runs `d1 migrations apply <database> --remote`. 8. **Deploy the Worker.** Runs `wrangler deploy` and reads the `*.workers.dev` URL from its output. That URL, or `--api-url`, becomes `apiUrl`. Wrangler stays interactive here, so a new account can register its `workers.dev` subdomain when wrangler asks. 9. **Secrets.** Reads `secret list --format json`. It generates and sets `JWT_SECRET` (32 random bytes, base64url) only if it's missing. Regenerating it would sign everyone out. When email is on, it sets `RESEND_API_KEY` if it's missing or a new key was given. Secret values are passed through stdin, never as arguments. 10. **Frontend.** Builds the web app with `VITE_API_URL=<apiUrl>`, then runs `pages deploy apps/web/dist --project-name <name> --branch main`. 11. **Health check.** `GET <apiUrl>/health` and `GET <appUrl>` should return 200. A new `pages.dev` or `workers.dev` address can take a minute or more to start answering, so each is retried for about a minute. If one still fails, setup warns that new addresses can take a few minutes and suggests `npm run doctor`, but finishes and prints the sign-in link. 12. **Sign-in link.** On first install, or whenever `--email` is given, it creates a sign-in link the same way `sign-in-link` does. 13. **Summary.** Prints the app URL, how to install it on a phone (open the URL, then Add to Home Screen), how to add devices (Settings → Add a device), how to add a family member (`npm run sign-in-link`) and how to update (`git pull && npm run setup`).
+**Existing resources.** Unless `--use-existing` is given, setup stops when a Pages project, D1 database or Worker it's about to use already exists and isn't the one this install recorded: every resource on a first install, and on a re-run any name that differs from `.selfhost.json` (all of them if the account changed). The message names the resource and says: pass `--use-existing` if it's from an earlier run of `npm run setup`, or pick other names. As soon as the check passes, setup writes the account and names to `.selfhost.json`, before creating anything, so a re-run after a failure recognizes resources the failed run created. A new database, project or Worker name, or a different `--account-id`, starts a new, unfinished install: setup asks for the sign-in email again and prints a link, because a new database has no accounts yet. This keeps setup from deploying over an unrelated app, including pancakemaker.com itself when run in the maintainer's account, where the default names are the production names. A Worker's existence is checked with `secret list --name <worker>`: wrangler's "not found" means it doesn't exist, and any other failure stops setup.
+
+6. **Write settings.** Writes `.selfhost.json` and `wrangler.selfhost.jsonc`.
+7. **Migrations.** Runs `d1 migrations apply <database> --remote`.
+8. **Deploy the Worker.** Runs `wrangler deploy` with the terminal fully handed over (stdin, stdout and stderr), so wrangler can ask a new account to register its `workers.dev` subdomain. The address comes from the deploy record wrangler writes to `WRANGLER_OUTPUT_FILE_PATH` (a temporary file); that address, or `--api-url`, becomes `apiUrl`. Without a terminal (agents), wrangler can't ask, so a failed deploy points to the account's `workers.dev` onboarding page.
+9. **Secrets.** Reads `secret list --format json`. It generates and sets `JWT_SECRET` (32 random bytes, base64url) only if it's missing. Regenerating it would sign everyone out. When email is on and a Resend key was given (hidden prompt or `RESEND_API_KEY`), it sets `RESEND_API_KEY`. Secret values are passed through stdin, never as arguments.
+10. **Frontend.** Builds the web app with `VITE_API_URL=<apiUrl>`, then runs `pages deploy apps/web/dist --project-name <name> --branch main`.
+11. **Health check.** `GET <apiUrl>/health` and `GET <appUrl>` should return 200. A new `pages.dev` or `workers.dev` address can take a minute or more to start answering, so each is retried for about a minute. If one still fails, setup warns that new addresses can take a few minutes and suggests `npm run doctor`, but finishes and prints the sign-in link.
+12. **Sign-in link.** Until an install has finished once, or whenever `--email` is given, it creates a sign-in link the same way `sign-in-link` does.
+13. **Summary.** Marks the install finished (`setupComplete`) and prints the app URL, how to install it on a phone (open the URL, then Add to Home Screen), how to add devices (Settings → Add a device), how to add a family member (`npm run sign-in-link`) and how to update (`git pull && npm install && npm run setup`).
 
 If a step fails, setup prints the step name, wrangler's error and a suggestion to run `npm run doctor`, then exits non-zero. Earlier steps don't need to be undone, because the next run picks up from the real state.
 
@@ -219,7 +228,7 @@ Reordered for self-hosters first and developers second:
 2. **What you need.** A free Cloudflare account, and either git and Node 22 or an AI coding agent that can install them. About 10 minutes.
 3. **Set up.** The three commands, what setup asks, and what you have at the end.
 4. **More devices and family.** Add a device from Settings. Add a family member with `npm run sign-in-link`. Each person has their own ledger.
-5. **Updating.** `git pull && npm run setup`.
+5. **Updating.** `git pull && npm install && npm run setup`.
 6. **Optional: email sign-in.** A domain, a Resend account, and `npm run setup -- --with-email --email-from …`.
 7. **Optional: custom domain.** Add the domain to the Pages project (and optionally the Worker) in the Cloudflare dashboard, then run `npm run setup -- --app-url https://… [--api-url https://…]`.
 8. **Cost and limits.** Free-plan limits for Workers, D1 and Pages, checked against Cloudflare's docs when the guide is written.

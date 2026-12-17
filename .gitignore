@@ -29,3 +29,7 @@ dev-dist/
 *.log
 
 .claude/settings.local.json
+
+# Self-hosting settings
+.selfhost.json
+workers/api/wrangler.selfhost.jsonc
