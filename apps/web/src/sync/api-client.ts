@@ -80,7 +80,9 @@ interface PullResult {
   has_more: boolean
 }
 
-type ApiResult<T> = { success: true; data: T } | { success: false; error: string }
+type ApiResult<T> = { success: true; data: T } | { success: false; error: string; code?: string }
+
+export const EMAIL_NOT_CONFIGURED = 'email_not_configured'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787'
 
@@ -193,8 +195,8 @@ export async function requestMagicLink(email: string): Promise<ApiResult<{ ok: t
     })
 
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      return { success: false, error: (body as { error?: string }).error ?? `HTTP ${res.status}` }
+      const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string }
+      return { success: false, error: body.error ?? `HTTP ${res.status}`, code: body.code }
     }
 
     const data = (await res.json()) as { ok: true }
@@ -242,4 +244,14 @@ export async function verifyToken(token: string): Promise<ApiResult<VerifyResult
   } catch {
     return { success: false, error: 'Network error' }
   }
+}
+
+export interface DeviceCode {
+  email: string
+  code: string
+  expiresAt: string
+}
+
+export async function createDeviceCode(): Promise<ApiResult<DeviceCode>> {
+  return apiRequest<DeviceCode>('/auth/device-code', { method: 'POST' })
 }
