@@ -95,19 +95,19 @@ Cloudflare's free Workers plan covers personal and family use. As of December 20
 
 ## Setup flags
 
-| Flag                     | What it does                                          |
-| ------------------------ | ----------------------------------------------------- |
-| `--email <address>`      | The email for your first sign-in link                 |
-| `--yes`                  | Accept defaults instead of asking                     |
-| `--account-id <id>`      | Pick a Cloudflare account when your login has several |
-| `--worker-name <name>`   | Worker name (default `pancakemaker-api`)              |
-| `--database-name <name>` | D1 database name (default `pancakemaker`)             |
-| `--pages-project <name>` | Pages project name (default `pancakemaker`)           |
-| `--app-url <url>`        | Your own app address                                  |
-| `--api-url <url>`        | Your own API address                                  |
-| `--with-email`           | Turn on email sign-in                                 |
-| `--email-from <address>` | Sender address for sign-in emails                     |
-| `--use-existing`         | Reuse same-named resources from an earlier setup      |
+| Flag                     | What it does                                             |
+| ------------------------ | -------------------------------------------------------- |
+| `--email <address>`      | The email for your first sign-in link                    |
+| `--yes`                  | Never ask a question; fail with the missing flag instead |
+| `--account-id <id>`      | Pick a Cloudflare account when your login has several    |
+| `--worker-name <name>`   | Worker name (default `pancakemaker-api`)                 |
+| `--database-name <name>` | D1 database name (default `pancakemaker`)                |
+| `--pages-project <name>` | Pages project name (default `pancakemaker`)              |
+| `--app-url <url>`        | Your own app address                                     |
+| `--api-url <url>`        | Your own API address                                     |
+| `--with-email`           | Turn on email sign-in                                    |
+| `--email-from <address>` | Sender address for sign-in emails                        |
+| `--use-existing`         | Reuse same-named resources from an earlier setup         |
 
 ## Troubleshooting
 
