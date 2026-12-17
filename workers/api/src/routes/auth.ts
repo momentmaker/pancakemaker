@@ -3,6 +3,7 @@ import type { AppEnv } from '../types.js'
 import { createToken } from '../lib/jwt.js'
 import { sendEmail } from '../lib/resend.js'
 import { createAuthToken } from '../lib/auth-code.js'
+import { requireAuth } from '../middleware/auth.js'
 import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
 
 const TOKEN_EXPIRY_MINUTES = 15
@@ -192,4 +193,19 @@ authRoutes.post('/verify-code', async (c) => {
 
   const result = await completeVerification(db, validation.row, c.env.JWT_SECRET)
   return c.json(result)
+})
+
+authRoutes.post('/device-code', requireAuth, async (c) => {
+  const db = c.env.DB
+  const user = await db
+    .prepare('SELECT email FROM users WHERE id = ?')
+    .bind(c.get('userId'))
+    .first<{ email: string }>()
+
+  if (!user) {
+    return c.json({ error: 'User not found' }, 404)
+  }
+
+  const { code, expiresAt } = await createAuthToken(db, user.email, TOKEN_EXPIRY_MINUTES)
+  return c.json({ email: user.email, code, expiresAt })
 })

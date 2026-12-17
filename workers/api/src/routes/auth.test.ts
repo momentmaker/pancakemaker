@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { sign } from 'hono/jwt'
 import app from '../index.js'
 import { createTestD1, type TestD1 } from '../test-d1.js'
 
@@ -184,5 +185,73 @@ describe('POST /auth/verify-code attempt limit', () => {
 
     // #then
     expect(await res.json()).toEqual({ error: 'Invalid code' })
+  })
+})
+
+describe('POST /auth/device-code', () => {
+  interface SignedIn {
+    token: string
+    user: { id: string }
+  }
+
+  async function signIn(email: string): Promise<SignedIn> {
+    d1.insertAuthToken({ id: `tok-${email}`, email, token: `link-${email}` })
+    return (await verify(`link-${email}`)).json() as Promise<SignedIn>
+  }
+
+  async function requestDeviceCode(jwt: string): Promise<{ email: string; code: string }> {
+    return (await post('/auth/device-code', {}, { jwt })).json() as Promise<{
+      email: string
+      code: string
+    }>
+  }
+
+  it('rejects requests without a sign-in token', async () => {
+    // #when
+    const res = await post('/auth/device-code', {})
+
+    // #then
+    expect(res.status).toBe(401)
+  })
+
+  it('signs a new device in as the same user', async () => {
+    // #given
+    const first = await signIn('you@example.com')
+    const device = await requestDeviceCode(first.token)
+
+    // #when
+    const res = await post('/auth/verify-code', { email: device.email, code: device.code })
+
+    // #then
+    const second = (await res.json()) as SignedIn
+    expect(second.user.id).toBe(first.user.id)
+  })
+
+  it('keeps an earlier device code working after a newer one is requested', async () => {
+    // #given
+    const first = await signIn('you@example.com')
+    const earlier = await requestDeviceCode(first.token)
+    await requestDeviceCode(first.token)
+
+    // #when
+    const res = await post('/auth/verify-code', { email: earlier.email, code: earlier.code })
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('returns 404 when the signed-in user no longer exists', async () => {
+    // #given
+    const now = Math.floor(Date.now() / 1000)
+    const jwt = await sign({ sub: 'ghost', iat: now, exp: now + 3600 }, JWT_SECRET)
+
+    // #when
+    const res = await post('/auth/device-code', {}, { jwt })
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 404,
+      body: { error: 'User not found' },
+    })
   })
 })
