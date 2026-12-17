@@ -1051,4 +1051,39 @@ describe('staying signed in', () => {
     engine.stop()
     vi.useRealTimers()
   })
+
+  it('shows signed out when another tab loses the sign-in', async () => {
+    // #given
+    installFakeSyncServer()
+    storeToken('test-token')
+    const engine = onlineEngine()
+    engine.start()
+    await vi.waitFor(() => expect(engine.getStatus()).toBe('synced'))
+
+    // #when
+    clearToken()
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pancakemaker_jwt' }))
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('syncs after another tab signs back in', async () => {
+    // #given
+    vi.useFakeTimers()
+    installFakeSyncServer()
+    const engine = onlineEngine()
+    engine.start()
+
+    // #when
+    storeToken('new-token')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pancakemaker_jwt' }))
+    await vi.advanceTimersByTimeAsync(61_000)
+
+    // #then
+    expect(engine.getStatus()).toBe('synced')
+    engine.stop()
+    vi.useRealTimers()
+  })
 })

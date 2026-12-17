@@ -294,6 +294,20 @@ export function createSyncEngine(db: Database): SyncEngine {
     setStatus(statusWithoutToken())
   }
 
+  function handleStorageChange(): void {
+    if (!navigator.onLine) return
+    if (!getStoredToken()) {
+      clearRetryTimer()
+      setStatus(statusWithoutToken())
+      return
+    }
+    if (status === 'signed-out' || status === 'local') {
+      consecutiveFailures = 0
+      setStatus('pending')
+      scheduleRetry(SYNC_INTERVAL_MS)
+    }
+  }
+
   function handleOffline(): void {
     clearRetryTimer()
     setStatus('offline')
@@ -315,6 +329,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   function start(): void {
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
+    window.addEventListener('storage', handleStorageChange)
     if (getStoredToken() && navigator.onLine) void sync()
   }
 
@@ -322,6 +337,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     clearRetryTimer()
     window.removeEventListener('online', handleOnline)
     window.removeEventListener('offline', handleOffline)
+    window.removeEventListener('storage', handleStorageChange)
   }
 
   function onStatusChange(listener: (s: SyncStatus) => void): () => void {
