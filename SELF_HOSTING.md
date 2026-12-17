@@ -44,7 +44,7 @@ Open the link and you're in.
 
 ## More devices and family members
 
-- **Your phone or another computer:** on a device that's already signed in, open **Settings → Add a device**. On the new device, open **Settings → Sign in with email**, enter your email, then the code.
+- **Your phone or another computer:** on a device that's already signed in, open **Settings → Add a device**. On the new device, open **Settings → Sign in with email**, type your email, choose **I have a code from another device**, then enter the code.
 - **Install it like an app:** open your app address in your phone's browser and choose **Add to Home Screen**.
 - **A family member:** run `npm run sign-in-link -- their@email.com` and send them the link. They get their own separate ledger.
 
