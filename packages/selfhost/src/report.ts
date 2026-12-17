@@ -26,7 +26,7 @@ export function formatSummary(result: SetupResult): string[] {
     '  • Add another device: on a signed-in device, open Settings → Add a device.',
     '  • Add a family member: npm run sign-in-link -- their@email.com',
     '  • Check on it: npm run doctor',
-    '  • Update later: git pull && npm run setup',
+    '  • Update later: git pull && npm install && npm run setup',
   ]
 }
 

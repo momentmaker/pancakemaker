@@ -1,3 +1,4 @@
+import { CliError } from './errors.js'
 import type { SelfhostState } from './state.js'
 import type { Wrangler } from './wrangler.js'
 
@@ -18,6 +19,7 @@ const SETTINGS = 'Settings exist'
 const RUN_SETUP = 'Run npm run setup'
 
 function errorMessage(error: unknown): string {
+  if (error instanceof CliError && error.hint) return `${error.message} ${error.hint}`
   return error instanceof Error ? error.message : String(error)
 }
 
@@ -109,7 +111,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     results.push(
       await check(
         'Email configured',
-        'Set RESEND_API_KEY, then run npm run setup -- --with-email --email-from "Name <address@yourdomain.com>"',
+        'In your own terminal, run npm run setup -- --with-email --email-from "Name <address@yourdomain.com>". It asks for the Resend key without showing it.',
         async () => Boolean(state.emailFrom) && (await getSecrets()).includes('RESEND_API_KEY'),
       ),
     )

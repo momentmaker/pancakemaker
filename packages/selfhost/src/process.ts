@@ -25,18 +25,12 @@ export const runCommand: CommandRunner = (command, args, options) =>
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: { ...process.env, ...options.env },
-      stdio: [
-        options.interactive ? 'inherit' : 'pipe',
-        'pipe',
-        options.interactive ? 'inherit' : 'pipe',
-      ],
+      stdio: options.interactive ? 'inherit' : 'pipe',
     })
     let stdout = ''
     let stderr = ''
     child.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString()
-      stdout += text
-      if (options.interactive) process.stdout.write(text)
+      stdout += chunk.toString()
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString()

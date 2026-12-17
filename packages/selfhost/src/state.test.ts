@@ -32,6 +32,20 @@ describe('parseState', () => {
     expect(() => parseState('{"version": 1,')).toThrow('.selfhost.json isn’t valid')
   })
 
+  it('tells people which flags to repeat if they start over', () => {
+    // #when
+    const error = (() => {
+      try {
+        parseState('{')
+      } catch (caught) {
+        return caught as { hint?: string }
+      }
+    })()
+
+    // #then
+    expect(error?.hint).toContain('--worker-name')
+  })
+
   it('names the field that’s missing', () => {
     const { databaseId: _removed, ...withoutId } = STATE
     expect(() => parseState(JSON.stringify(withoutId))).toThrow('databaseId')

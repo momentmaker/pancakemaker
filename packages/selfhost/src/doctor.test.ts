@@ -76,12 +76,17 @@ describe('runDoctor', () => {
       wrangler: healthyWrangler(),
       fetch: siteFetch(),
       loadState: async () => {
-        throw new CliError('.selfhost.json isn’t valid: it isn’t valid JSON.')
+        throw new CliError(
+          '.selfhost.json isn’t valid: it isn’t valid JSON.',
+          'Fix it or delete it.',
+        )
       },
     })
 
     // #then
-    expect(results[0].detail).toContain('isn’t valid JSON')
+    expect(results[0].detail).toBe(
+      '.selfhost.json isn’t valid: it isn’t valid JSON. Fix it or delete it.',
+    )
   })
 
   it('passes every check on a healthy install', async () => {

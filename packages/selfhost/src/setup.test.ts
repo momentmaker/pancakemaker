@@ -232,4 +232,93 @@ describe('runSetup', () => {
       runSetup(makeDeps(new FakeWrangler(), undefined, { nodeVersion: 'v20.11.0' }), FIRST_RUN),
     ).rejects.toThrow('Node 22')
   })
+
+  it('creates the sign-in link on the run that finishes a failed first install', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    const deploy = wrangler.deployWorker.bind(wrangler)
+    wrangler.deployWorker = async () => {
+      throw new CliError('wrangler deploy failed.')
+    }
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN).catch(() => undefined)
+    wrangler.deployWorker = deploy
+
+    // #when
+    const result = await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+
+    // #then
+    expect(result.signInLink).not.toBeNull()
+  })
+
+  it('asks for the sign-in email again until a first install finishes', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    const deploy = wrangler.deployWorker.bind(wrangler)
+    wrangler.deployWorker = async () => {
+      throw new CliError('wrangler deploy failed.')
+    }
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN).catch(() => undefined)
+    wrangler.deployWorker = deploy
+
+    // #then
+    await expect(runSetup(makeDeps(wrangler, memory.api), OPTIONS)).rejects.toThrow('--email')
+  })
+
+  it('stops a re-run that switches to a database name already in use', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api), {
+      ...FIRST_RUN,
+      databaseName: 'ledger-test',
+    })
+    wrangler.databases.push({ name: 'pancakemaker', uuid: 'prod-db' })
+
+    // #then
+    await expect(
+      runSetup(makeDeps(wrangler, memory.api), { ...OPTIONS, databaseName: 'pancakemaker' }),
+    ).rejects.toThrow('--use-existing')
+  })
+
+  it('asks for the Resend key again when an earlier run never stored it', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    const withEmail = { ...FIRST_RUN, withEmail: true, emailFrom: 'Ledger <signin@example.org>' }
+    const deploy = wrangler.deployWorker.bind(wrangler)
+    wrangler.deployWorker = async () => {
+      throw new CliError('wrangler deploy failed.')
+    }
+    await runSetup(
+      makeDeps(wrangler, memory.api, { env: { RESEND_API_KEY: 're_test' } }),
+      withEmail,
+    ).catch(() => undefined)
+    wrangler.deployWorker = deploy
+
+    // #then
+    await expect(runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)).rejects.toThrow(
+      'RESEND_API_KEY',
+    )
+  })
+
+  it('keeps a finished install finished when an upgrade fails', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+    const deploy = wrangler.deployWorker.bind(wrangler)
+    wrangler.deployWorker = async () => {
+      throw new CliError('wrangler deploy failed.')
+    }
+    await runSetup(makeDeps(wrangler, memory.api), OPTIONS).catch(() => undefined)
+    wrangler.deployWorker = deploy
+
+    // #when
+    const result = await runSetup(makeDeps(wrangler, memory.api), OPTIONS)
+
+    // #then
+    expect(result.signInLink).toBeNull()
+  })
 })

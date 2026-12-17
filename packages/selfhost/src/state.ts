@@ -13,6 +13,7 @@ export interface SelfhostState {
   apiUrl?: string
   emailEnabled: boolean
   emailFrom?: string
+  setupComplete?: boolean
 }
 
 export interface ResourceNames {
@@ -30,7 +31,7 @@ export const DEFAULT_NAMES: ResourceNames = {
 function invalidState(reason: string): CliError {
   return new CliError(
     `.selfhost.json isn’t valid: ${reason}.`,
-    'Fix it or delete it, then run npm run setup -- --use-existing.',
+    'Fix it, or delete it and run npm run setup again with --use-existing and the same --worker-name, --database-name and --pages-project you used before (and --app-url or --api-url if you use your own domain).',
   )
 }
 
@@ -72,6 +73,7 @@ export function parseState(text: string): SelfhostState {
     apiUrl: optionalString(record, 'apiUrl'),
     emailEnabled: record.emailEnabled === true,
     emailFrom: optionalString(record, 'emailFrom'),
+    ...(record.setupComplete === true ? { setupComplete: true } : {}),
   }
 }
 

@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto'
+import { readFile, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CliError } from './errors.js'
 import type { RepoPaths } from './paths.js'
@@ -54,6 +57,7 @@ type Scope = 'worker' | 'account'
 interface ExecExtras {
   input?: string
   interactive?: boolean
+  env?: Record<string, string>
 }
 
 const ERROR_TAIL_LINES = 15
@@ -105,8 +109,26 @@ export function parseSecretNames(stdout: string): string[] {
   return (parseJson(stdout, 'Worker secrets') as { name: string }[]).map((secret) => secret.name)
 }
 
-export function parseWorkersDevUrl(stdout: string): string | null {
-  return stdout.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/i)?.[0] ?? null
+export function parseDeployRecord(record: string): string | null {
+  for (const line of record.split('\n')) {
+    if (!line.trim()) continue
+    const entry = JSON.parse(line) as { type?: string; targets?: unknown }
+    if (entry.type !== 'deploy' || !Array.isArray(entry.targets)) continue
+    const target = entry.targets.find(
+      (value): value is string => typeof value === 'string' && /\.workers\.dev$/.test(value),
+    )
+    if (target) return target.startsWith('https://') ? target : `https://${target}`
+  }
+  return null
+}
+
+async function readIfPresent(path: string): Promise<string> {
+  try {
+    return await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    throw error
+  }
 }
 
 export function reportsPendingMigrations(stdout: string): boolean {
@@ -129,8 +151,9 @@ export function createWrangler(options: CreateWranglerOptions): Wrangler {
     const configArgs = inWorker ? ['--config', options.paths.workerConfigFile] : []
     return options.run(options.nodePath, [options.wranglerBin, ...args, ...configArgs], {
       cwd: inWorker ? options.paths.workerDir : options.paths.webDir,
-      env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {},
-      ...extras,
+      env: { ...(accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {}), ...extras.env },
+      input: extras.input,
+      interactive: extras.interactive,
     })
   }
 
@@ -173,7 +196,10 @@ export function createWrangler(options: CreateWranglerOptions): Wrangler {
         ['secret', 'list', '--name', workerName, '--format', 'json'],
         'account',
       )
-      return result.code === 0
+      if (result.code === 0) return true
+      const output = `${result.stderr}\n${result.stdout}`
+      if (/not found/i.test(output)) return false
+      throw new CliError(`Couldn’t check whether Worker ${workerName} exists.`, tail(output))
     },
     async applyMigrations(databaseName) {
       await wrangler(['d1', 'migrations', 'apply', databaseName, '--remote'], 'worker')
@@ -184,7 +210,24 @@ export function createWrangler(options: CreateWranglerOptions): Wrangler {
       )
     },
     async deployWorker() {
-      return parseWorkersDevUrl(await wrangler(['deploy'], 'worker', { interactive: true }))
+      const recordPath = join(tmpdir(), `pancakemaker-deploy-${randomUUID()}.jsonl`)
+      try {
+        const result = await exec(['deploy'], 'worker', {
+          interactive: true,
+          env: { WRANGLER_OUTPUT_FILE_PATH: recordPath },
+        })
+        if (result.code !== 0) {
+          const onboarding = accountId
+            ? `https://dash.cloudflare.com/${accountId}/workers/onboarding`
+            : 'https://dash.cloudflare.com/?to=/:account/workers/onboarding'
+          throw new CliError(
+            `wrangler deploy failed. See the output above. If it mentions a workers.dev subdomain, pick one at ${onboarding}, then run setup again.`,
+          )
+        }
+        return parseDeployRecord(await readIfPresent(recordPath))
+      } finally {
+        await rm(recordPath, { force: true })
+      }
     },
     async listSecrets(workerName) {
       return parseSecretNames(

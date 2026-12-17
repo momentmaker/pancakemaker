@@ -45,7 +45,9 @@ describe('formatSummary', () => {
   })
 
   it('explains how to update', () => {
-    expect(formatSummary(result)).toContain('  • Update later: git pull && npm run setup')
+    expect(formatSummary(result)).toContain(
+      '  • Update later: git pull && npm install && npm run setup',
+    )
   })
 })
 

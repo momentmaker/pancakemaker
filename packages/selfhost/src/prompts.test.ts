@@ -28,4 +28,18 @@ describe('createPrompter', () => {
     expect(await answer).toBe('you@example.com')
     prompter.close()
   })
+
+  it('stops reading the terminal after each answer', async () => {
+    // #given
+    const input = Object.assign(new PassThrough(), { isTTY: true })
+    const prompter = createPrompter(input, new PassThrough())
+
+    // #when
+    const answer = prompter.ask('Email? ')
+    input.write('you@example.com\n')
+    await answer
+
+    // #then
+    expect(input.listenerCount('data')).toBe(0)
+  })
 })

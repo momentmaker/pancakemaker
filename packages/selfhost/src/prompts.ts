@@ -1,4 +1,4 @@
-import { createInterface, type Interface } from 'node:readline/promises'
+import { createInterface } from 'node:readline/promises'
 import { Writable } from 'node:stream'
 
 export interface Prompter {
@@ -12,7 +12,6 @@ type PromptInput = NodeJS.ReadableStream & { isTTY?: boolean }
 
 export function createPrompter(input: PromptInput, output: NodeJS.WritableStream): Prompter {
   const interactive = input.isTTY === true
-  let lines: Interface | undefined
 
   function requireInteractive(): void {
     if (!interactive) {
@@ -24,13 +23,15 @@ export function createPrompter(input: PromptInput, output: NodeJS.WritableStream
     interactive,
     async ask(question) {
       requireInteractive()
-      lines ??= createInterface({ input, output })
-      return (await lines.question(question)).trim()
+      const lines = createInterface({ input, output })
+      try {
+        return (await lines.question(question)).trim()
+      } finally {
+        lines.close()
+      }
     },
     async askSecret(question) {
       requireInteractive()
-      lines?.close()
-      lines = undefined
       output.write(question)
       const muted = new Writable({ write: (_chunk, _encoding, done) => done() })
       const hidden = createInterface({ input, output: muted, terminal: true })
@@ -41,8 +42,6 @@ export function createPrompter(input: PromptInput, output: NodeJS.WritableStream
         output.write('\n')
       }
     },
-    close() {
-      lines?.close()
-    },
+    close() {},
   }
 }

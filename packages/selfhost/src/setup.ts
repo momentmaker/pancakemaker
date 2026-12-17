@@ -52,7 +52,6 @@ interface SetupAnswers {
   signInEmail: string | null
   emailEnabled: boolean
   emailFrom?: string
-  resendKey?: string
 }
 
 function requireNodeVersion(version: string): void {
@@ -100,10 +99,10 @@ async function collectAnswers(
   options: CliOptions,
   saved: SelfhostState | null,
 ): Promise<SetupAnswers> {
-  const firstInstall = saved === null
+  const unfinished = !saved?.setupComplete
   const signInEmail =
     options.email ??
-    (firstInstall
+    (unfinished
       ? await askOrFail(
           deps.prompter,
           'Email you’ll sign in with: ',
@@ -118,7 +117,10 @@ async function collectAnswers(
   const emailEnabled =
     options.withEmail ||
     (saved?.emailEnabled ??
-      (deps.prompter.interactive && !options.yes && (await askToEnableEmail(deps.prompter))))
+      (unfinished &&
+        deps.prompter.interactive &&
+        !options.yes &&
+        (await askToEnableEmail(deps.prompter))))
   if (!emailEnabled) {
     return { signInEmail, emailEnabled: false }
   }
@@ -132,18 +134,21 @@ async function collectAnswers(
       'the sender address for sign-in emails',
       'Pass --email-from "Name <address@yourdomain.com>".',
     ))
-  const turningEmailOn = !saved?.emailEnabled
-  const resendKey =
-    deps.env.RESEND_API_KEY ??
-    (turningEmailOn
-      ? await askSecretOrFail(
-          deps.prompter,
-          'Resend API key (hidden): ',
-          'the Resend API key',
-          'Set the RESEND_API_KEY environment variable.',
-        )
-      : undefined)
-  return { signInEmail, emailEnabled: true, emailFrom, resendKey }
+  return { signInEmail, emailEnabled: true, emailFrom }
+}
+
+async function resolveResendKey(deps: SetupDeps, workerName: string): Promise<string | undefined> {
+  if (deps.env.RESEND_API_KEY) return deps.env.RESEND_API_KEY
+  const stored =
+    (await deps.wrangler.workerExists(workerName)) &&
+    (await deps.wrangler.listSecrets(workerName)).includes('RESEND_API_KEY')
+  if (stored) return undefined
+  return askSecretOrFail(
+    deps.prompter,
+    'Resend API key (hidden): ',
+    'the Resend API key',
+    'Run setup in your own terminal so it can ask for the key, or set the RESEND_API_KEY environment variable.',
+  )
 }
 
 function describeAccounts(accounts: CloudflareAccount[]): string {
@@ -214,15 +219,27 @@ async function connectAccount(
   return accountId
 }
 
-async function refuseExistingResources(wrangler: Wrangler, names: ResourceNames): Promise<void> {
+async function refuseExistingResources(
+  wrangler: Wrangler,
+  names: ResourceNames,
+  saved: SelfhostState | null,
+  accountId: string,
+): Promise<void> {
+  const known = saved?.accountId === accountId ? saved : null
   const taken: string[] = []
-  if ((await wrangler.listPagesProjects()).some((p) => p.name === names.pagesProject)) {
+  if (
+    known?.pagesProject !== names.pagesProject &&
+    (await wrangler.listPagesProjects()).some((p) => p.name === names.pagesProject)
+  ) {
     taken.push(`Pages project "${names.pagesProject}"`)
   }
-  if ((await wrangler.listD1()).some((d) => d.name === names.databaseName)) {
+  if (
+    known?.databaseName !== names.databaseName &&
+    (await wrangler.listD1()).some((d) => d.name === names.databaseName)
+  ) {
     taken.push(`D1 database "${names.databaseName}"`)
   }
-  if (await wrangler.workerExists(names.workerName)) {
+  if (known?.workerName !== names.workerName && (await wrangler.workerExists(names.workerName))) {
     taken.push(`Worker "${names.workerName}"`)
   }
   if (taken.length > 0) {
@@ -343,8 +360,13 @@ export async function runSetup(deps: SetupDeps, options: CliOptions): Promise<Se
   const accountId = await runStep(deps, 'Cloudflare login', () =>
     connectAccount(deps, options, saved),
   )
-  if (saved === null && !options.useExisting) {
-    await runStep(deps, 'Name check', () => refuseExistingResources(deps.wrangler, names))
+  const resendKey = answers.emailEnabled
+    ? await runStep(deps, 'Email settings', () => resolveResendKey(deps, names.workerName))
+    : undefined
+  if (!options.useExisting) {
+    await runStep(deps, 'Name check', () =>
+      refuseExistingResources(deps.wrangler, names, saved, accountId),
+    )
   }
   const pagesUrl = await runStep(deps, 'Frontend project', () =>
     ensurePagesProject(deps, names.pagesProject),
@@ -363,6 +385,7 @@ export async function runSetup(deps: SetupDeps, options: CliOptions): Promise<Se
     apiUrl: options.apiUrl ?? sameWorker?.apiUrl,
     emailEnabled: answers.emailEnabled,
     emailFrom: answers.emailFrom,
+    setupComplete: saved?.setupComplete,
   }
 
   await runStep(deps, 'Settings', () => writeSettings(deps, state))
@@ -370,7 +393,7 @@ export async function runSetup(deps: SetupDeps, options: CliOptions): Promise<Se
     deps.wrangler.applyMigrations(names.databaseName),
   )
   const apiUrl = await runStep(deps, 'Worker deploy', () => deployWorker(deps, state))
-  await runStep(deps, 'Secrets', () => ensureSecrets(deps, names.workerName, answers.resendKey))
+  await runStep(deps, 'Secrets', () => ensureSecrets(deps, names.workerName, resendKey))
   await runStep(deps, 'Frontend deploy', async () => {
     await deps.buildWeb(apiUrl)
     await deps.wrangler.deployPages(names.pagesProject, deps.webDist)
@@ -388,5 +411,6 @@ export async function runSetup(deps: SetupDeps, options: CliOptions): Promise<Se
           ),
         )
 
+  await deps.files.saveState({ ...state, apiUrl, setupComplete: true })
   return { appUrl, apiUrl, signInLink, warnings }
 }

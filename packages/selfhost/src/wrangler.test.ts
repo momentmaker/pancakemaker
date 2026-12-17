@@ -6,10 +6,11 @@ import {
   parseD1List,
   parsePagesProjects,
   parseSecretNames,
+  parseDeployRecord,
   parseWhoami,
-  parseWorkersDevUrl,
   reportsPendingMigrations,
 } from './wrangler.js'
+import { writeFileSync } from 'node:fs'
 
 const PATHS = repoPaths('/repo')
 const BIN = '/repo/node_modules/wrangler/bin/wrangler.js'
@@ -74,17 +75,19 @@ describe('wrangler output parsers', () => {
     expect(parseSecretNames('[{"name":"JWT_SECRET","type":"secret_text"}]')).toEqual(['JWT_SECRET'])
   })
 
-  it('finds the workers.dev address in deploy output', () => {
+  it('reads the workers.dev address from wrangler’s deploy record', () => {
     // #given
-    const stdout =
-      'Uploaded pancakemaker-api (2.1 sec)\n  https://pancakemaker-api.me.workers.dev\nCurrent Version ID: 1'
+    const record = [
+      JSON.stringify({ type: 'wrangler-session', version: 1 }),
+      JSON.stringify({ type: 'deploy', targets: ['pancakemaker-api.me.workers.dev'] }),
+    ].join('\n')
 
     // #then
-    expect(parseWorkersDevUrl(stdout)).toBe('https://pancakemaker-api.me.workers.dev')
+    expect(parseDeployRecord(record)).toBe('https://pancakemaker-api.me.workers.dev')
   })
 
-  it('returns null when deploy output has no workers.dev address', () => {
-    expect(parseWorkersDevUrl('Uploaded pancakemaker-api')).toBeNull()
+  it('returns null when the deploy record has no workers.dev address', () => {
+    expect(parseDeployRecord(JSON.stringify({ type: 'deploy', targets: [] }))).toBeNull()
   })
 
   it('sees no pending migrations in wrangler’s all-clear message', () => {
@@ -184,9 +187,46 @@ describe('createWrangler', () => {
 
   it('reports a Worker as missing when listing its secrets fails', async () => {
     // #given
-    const { wrangler } = wranglerWith({ code: 1, stderr: 'Worker not found' })
+    const { wrangler } = wranglerWith({
+      code: 1,
+      stderr: '✘ [ERROR] Worker "pancakemaker-api" not found.',
+    })
 
     // #then
     expect(await wrangler.workerExists('pancakemaker-api')).toBe(false)
+  })
+
+  it('reads the deployed address from the record wrangler writes', async () => {
+    // #given
+    const run: CommandRunner = async (_command, _args, options) => {
+      writeFileSync(
+        options.env?.WRANGLER_OUTPUT_FILE_PATH ?? '',
+        `${JSON.stringify({ type: 'deploy', targets: ['pancakemaker-api.me.workers.dev'] })}\n`,
+      )
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    const wrangler = createWrangler({ run, nodePath: '/node', wranglerBin: BIN, paths: PATHS })
+
+    // #then
+    expect(await wrangler.deployWorker()).toBe('https://pancakemaker-api.me.workers.dev')
+  })
+
+  it('points to workers.dev onboarding when the deploy fails', async () => {
+    // #given
+    const { wrangler } = wranglerWith({ code: 1 })
+    wrangler.useAccount('acc-9')
+
+    // #then
+    await expect(wrangler.deployWorker()).rejects.toThrow(
+      'https://dash.cloudflare.com/acc-9/workers/onboarding',
+    )
+  })
+
+  it('stops when it can’t tell whether a Worker exists', async () => {
+    // #given
+    const { wrangler } = wranglerWith({ code: 1, stderr: 'Authentication error [code: 10000]' })
+
+    // #then
+    await expect(wrangler.workerExists('pancakemaker-api')).rejects.toThrow('Couldn’t check')
   })
 })
