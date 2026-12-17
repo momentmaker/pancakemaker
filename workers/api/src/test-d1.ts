@@ -65,7 +65,13 @@ export function createTestD1(): TestD1 {
         server_timestamp,
       )
     },
-    insertAuthToken: ({ id, email, token, code = null, expiresAt = '2099-01-01T00:00:00.000Z' }) => {
+    insertAuthToken: ({
+      id,
+      email,
+      token,
+      code = null,
+      expiresAt = '2099-01-01T00:00:00.000Z',
+    }) => {
       insertToken.run(id, email, token, code, expiresAt)
     },
     authTokenCount: () => (countTokens.get() as { n: number }).n,

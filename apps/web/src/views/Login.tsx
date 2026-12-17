@@ -159,8 +159,8 @@ export function Login() {
                       Settings → Add a device, then enter the code here.
                     </p>
                     <p className="mt-2 text-xs text-text-muted">
-                      No signed-in device yet? Whoever set up this server can create a sign-in
-                      link for you.
+                      No signed-in device yet? Whoever set up this server can create a sign-in link
+                      for you.
                     </p>
                   </>
                 ) : (
