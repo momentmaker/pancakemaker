@@ -6,6 +6,7 @@ import { createAuthToken } from '../lib/auth-code.js'
 import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
 
 const TOKEN_EXPIRY_MINUTES = 15
+const MAX_FAILED_ATTEMPTS = 5
 
 interface AuthTokenRow {
   id: string
@@ -66,6 +67,25 @@ function validateTokenRow(
     return { valid: false, error: 'Token expired', status: 401 }
   }
   return { valid: true, row }
+}
+
+async function recordFailedAttempt(db: D1Database, email: string): Promise<'invalid' | 'locked'> {
+  const now = new Date().toISOString()
+  await db
+    .prepare(
+      'UPDATE auth_tokens SET failed_attempts = failed_attempts + 1 WHERE email = ? AND used_at IS NULL AND expires_at > ? AND failed_attempts < ?',
+    )
+    .bind(email, now, MAX_FAILED_ATTEMPTS)
+    .run()
+
+  const counts = await db
+    .prepare(
+      'SELECT COUNT(*) AS outstanding, COALESCE(SUM(CASE WHEN failed_attempts < ? THEN 1 ELSE 0 END), 0) AS usable FROM auth_tokens WHERE email = ? AND used_at IS NULL AND expires_at > ?',
+    )
+    .bind(MAX_FAILED_ATTEMPTS, email, now)
+    .first<{ outstanding: number; usable: number }>()
+
+  return counts && counts.outstanding > 0 && counts.usable === 0 ? 'locked' : 'invalid'
 }
 
 export const authRoutes = new Hono<AppEnv>()
@@ -152,10 +172,18 @@ authRoutes.post('/verify-code', async (c) => {
   const db = c.env.DB
   const row = await db
     .prepare(
-      'SELECT id, email, expires_at, used_at FROM auth_tokens WHERE email = ? AND code = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1',
+      'SELECT id, email, expires_at, used_at FROM auth_tokens WHERE email = ? AND code = ? AND used_at IS NULL AND failed_attempts < ? ORDER BY created_at DESC LIMIT 1',
     )
-    .bind(email, code)
+    .bind(email, code, MAX_FAILED_ATTEMPTS)
     .first<AuthTokenRow>()
+
+  if (!row) {
+    const outcome = await recordFailedAttempt(db, email)
+    return c.json(
+      { error: outcome === 'locked' ? 'Too many attempts. Request a new code.' : 'Invalid code' },
+      401,
+    )
+  }
 
   const validation = validateTokenRow(row)
   if (!validation.valid) {

@@ -124,3 +124,65 @@ describe('POST /auth/magic-link with email set up', () => {
     })
   })
 })
+
+describe('POST /auth/verify-code attempt limit', () => {
+  const email = 'you@example.com'
+
+  async function guess(code: string, who = email): Promise<Response> {
+    return post('/auth/verify-code', { email: who, code })
+  }
+
+  async function guessWrong(times: number): Promise<void> {
+    for (let i = 0; i < times; i++) {
+      await guess('000000')
+    }
+  }
+
+  it('refuses the right code after five wrong guesses', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '123456' })
+    await guessWrong(5)
+
+    // #when
+    const res = await guess('123456')
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 401,
+      body: { error: 'Too many attempts. Request a new code.' },
+    })
+  })
+
+  it('still accepts the right code after four wrong guesses', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '123456' })
+    await guessWrong(4)
+
+    // #when
+    const res = await guess('123456')
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('counts wrong guesses against every outstanding code for the email', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '111111' })
+    d1.insertAuthToken({ id: 'tok-2', email, token: 'link-2', code: '222222' })
+    await guessWrong(5)
+
+    // #when
+    const res = await guess('222222')
+
+    // #then
+    expect(res.status).toBe(401)
+  })
+
+  it('calls the code invalid when the email has no outstanding codes', async () => {
+    // #when
+    const res = await guess('123456', 'nobody@example.com')
+
+    // #then
+    expect(await res.json()).toEqual({ error: 'Invalid code' })
+  })
+})
