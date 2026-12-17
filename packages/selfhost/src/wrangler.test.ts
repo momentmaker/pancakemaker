@@ -166,9 +166,9 @@ describe('createWrangler', () => {
     const { wrangler } = wranglerWith({ code: 1, stderr: 'Authentication error' })
 
     // #when
-    const error = await wrangler
+    const error = (await wrangler
       .putSecret('pancakemaker-api', 'RESEND_API_KEY', 're_super_secret')
-      .catch((caught: unknown) => caught as Error & { hint?: string })
+      .catch((caught: unknown) => caught)) as Error & { hint?: string }
 
     // #then
     expect(`${error.message} ${error.hint}`).not.toContain('re_super_secret')

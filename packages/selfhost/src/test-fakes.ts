@@ -5,6 +5,8 @@ import type {
   WhoamiResult,
   Wrangler,
 } from './wrangler.js'
+import type { SetupFiles } from './setup.js'
+import type { SelfhostState } from './state.js'
 
 export class FakeWrangler implements Wrangler {
   loggedIn = true
@@ -86,4 +88,30 @@ export class FakeWrangler implements Wrangler {
     this.calls.push(`executeSql ${databaseName}`)
     this.executedSql.push(sql)
   }
+}
+
+export function createMemoryFiles() {
+  const files: { state: SelfhostState | null; workerConfig: string } = {
+    state: null,
+    workerConfig: '',
+  }
+  const api: SetupFiles = {
+    loadState: async () => files.state,
+    saveState: async (state) => {
+      files.state = state
+    },
+    readWranglerToml: async () =>
+      'name = "pancakemaker-api"\nmain = "src/index.ts"\ncompatibility_date = "2025-02-01"\n',
+    writeWorkerConfig: async (content) => {
+      files.workerConfig = content
+    },
+  }
+  return { files, api }
+}
+
+export function createFakeFetch(
+  handler: (url: string, init?: RequestInit) => Response | Promise<Response>,
+): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) =>
+    handler(input instanceof Request ? input.url : String(input), init)) as typeof fetch
 }
