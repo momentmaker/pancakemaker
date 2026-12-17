@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../types.js'
 import { createToken } from '../lib/jwt.js'
 import { sendEmail } from '../lib/resend.js'
-import { DEFAULT_CURRENCY } from '@pancakemaker/shared'
+import { createAuthToken } from '../lib/auth-code.js'
+import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
 
 const TOKEN_EXPIRY_MINUTES = 15
 
@@ -73,28 +74,29 @@ authRoutes.post('/magic-link', async (c) => {
   const body = await c.req.json<{ email?: string }>()
   const email = body.email?.trim().toLowerCase()
 
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!email || !isValidEmail(email)) {
     return c.json({ error: 'Valid email is required' }, 400)
   }
 
-  const db = c.env.DB
-  const tokenId = crypto.randomUUID()
-  const token = crypto.randomUUID()
-  const code = String(Math.floor(Math.random() * 1000000)).padStart(6, '0')
-  const now = new Date()
-  const expiresAt = new Date(now.getTime() + TOKEN_EXPIRY_MINUTES * 60 * 1000)
-
-  await db
-    .prepare(
-      'INSERT INTO auth_tokens (id, email, token, code, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  const apiKey = c.env.RESEND_API_KEY
+  if (!apiKey) {
+    return c.json(
+      { error: 'Email sign-in is not set up on this server', code: 'email_not_configured' },
+      503,
     )
-    .bind(tokenId, email, token, code, expiresAt.toISOString(), now.toISOString())
-    .run()
+  }
+  const emailFrom = c.env.EMAIL_FROM
+  if (!emailFrom) {
+    return c.json({ error: 'EMAIL_FROM must be set when RESEND_API_KEY is set' }, 500)
+  }
+
+  const { token, code } = await createAuthToken(c.env.DB, email, TOKEN_EXPIRY_MINUTES)
 
   const verifyUrl = `${c.env.APP_URL}/auth/verify?token=${token}`
 
   await sendEmail({
-    apiKey: c.env.RESEND_API_KEY,
+    apiKey,
+    from: emailFrom,
     to: email,
     subject: 'Sign in to Pancakemaker',
     html: `

@@ -5,6 +5,7 @@ compatibility_date = "2025-02-01"
 [vars]
 ENVIRONMENT = "production"
 APP_URL = "https://pancakemaker.com"
+EMAIL_FROM = "pancakemaker <noreply@pancakemaker.com>"
 
 [[routes]]
 pattern = "api.pancakemaker.com"

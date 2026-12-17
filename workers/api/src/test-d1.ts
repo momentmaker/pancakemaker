@@ -9,7 +9,14 @@ export interface TestD1 {
     server_timestamp: string
     table_name?: string
   }): void
-  insertAuthToken(token: { id: string; email: string; token: string }): void
+  insertAuthToken(token: {
+    id: string
+    email: string
+    token: string
+    code?: string
+    expiresAt?: string
+  }): void
+  authTokenCount(): number
 }
 
 export function createTestD1(): TestD1 {
@@ -41,8 +48,9 @@ export function createTestD1(): TestD1 {
   )
   const insertToken = sqlite.prepare(
     `INSERT INTO auth_tokens (id, email, token, code, expires_at, created_at)
-     VALUES (?, ?, ?, NULL, '2099-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+     VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00.000Z')`,
   )
+  const countTokens = sqlite.prepare('SELECT COUNT(*) AS n FROM auth_tokens')
 
   return {
     db,
@@ -57,8 +65,9 @@ export function createTestD1(): TestD1 {
         server_timestamp,
       )
     },
-    insertAuthToken: ({ id, email, token }) => {
-      insertToken.run(id, email, token)
+    insertAuthToken: ({ id, email, token, code = null, expiresAt = '2099-01-01T00:00:00.000Z' }) => {
+      insertToken.run(id, email, token, code, expiresAt)
     },
+    authTokenCount: () => (countTokens.get() as { n: number }).n,
   }
 }
