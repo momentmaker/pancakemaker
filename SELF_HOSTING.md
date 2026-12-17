@@ -47,6 +47,7 @@ Open the link and you're in.
 - **Your phone or another computer:** on a device that's already signed in, open **Settings → Add a device**. On the new device, open **Settings → Sign in with email**, type your email, choose **I have a code from another device**, then enter the code.
 - **Install it like an app:** open your app address in your phone's browser and choose **Add to Home Screen**.
 - **A family member:** run `npm run sign-in-link -- their@email.com` and send them the link. They get their own separate ledger.
+- **Staying signed in:** a device stays signed in as long as you open Pancakemaker on it at least once every 90 days.
 
 ## Updating
 
@@ -124,6 +125,7 @@ Start with `npm run doctor`.
 | Doctor: `API accepts the app` failed                 | The app address changed, for example to a custom domain. Run `npm run setup -- --app-url https://…`.                                                          |
 | Sign-in says the code expired                        | Codes from **Add a device** last 15 minutes, and links from `sign-in-link` last 60. Make a new one.                                                           |
 | `Too many attempts. Request a new code.`             | Make a new code from **Add a device** or `npm run sign-in-link`.                                                                                              |
+| The app says **Signed out**                          | The device went unused for 90 days. Choose **Sign in again**, then use **Add a device** on another device or `npm run sign-in-link`.                          |
 | Sync errors mentioning D1's free tier daily limit    | Wait until midnight UTC, or move to Cloudflare's Workers Paid plan.                                                                                           |
 
 ## Removing it

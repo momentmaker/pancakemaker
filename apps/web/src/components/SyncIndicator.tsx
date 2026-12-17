@@ -10,6 +10,7 @@ const statusConfig: Record<SyncStatus, { color: string; label: string; pulse: bo
   offline: { color: 'var(--color-sync-offline)', label: 'Offline', pulse: false },
   local: { color: 'var(--color-text-muted)', label: 'Local', pulse: false },
   error: { color: 'var(--color-sync-error)', label: 'Sync error', pulse: false },
+  'signed-out': { color: 'var(--color-sync-pending)', label: 'Signed out', pulse: false },
 }
 
 export function SyncIndicator({
@@ -97,6 +98,31 @@ export function SyncIndicator({
 
           {status === 'offline' && (
             <p className="text-xs text-text-muted">No network connection.</p>
+          )}
+
+          {status === 'signed-out' && (
+            <>
+              {email && <p className="truncate text-xs text-text-secondary">{email}</p>}
+              <p className="mt-1 text-xs text-text-muted">
+                This device was signed out. Sign in again to keep syncing.
+              </p>
+              <div className="mt-2 flex items-center justify-between">
+                <Link
+                  to="/auth/login"
+                  onClick={() => setOpen(false)}
+                  className="text-xs text-neon-cyan hover:underline"
+                >
+                  Sign in again
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="text-xs text-text-muted hover:text-red-400"
+                >
+                  Turn off sync
+                </button>
+              </div>
+            </>
           )}
 
           {(status === 'synced' || status === 'pending' || status === 'error') && (

@@ -5,7 +5,12 @@ import {
   pushEntries,
   pullEntries,
   pullAllEntries,
+  renewToken,
+  isTokenDueForRenewal,
   getStoredToken,
+  storeToken,
+  clearToken,
+  getStoredUserEmail,
   getStoredSyncCursor,
   storeSyncCursor,
   cursorAfter,
@@ -16,7 +21,7 @@ import {
 } from './api-client.js'
 import { applyEntries, applyRemoteEntry, yieldToMain } from './apply-entries.js'
 
-export type SyncStatus = 'synced' | 'pending' | 'offline' | 'local' | 'error'
+export type SyncStatus = 'synced' | 'pending' | 'offline' | 'local' | 'error' | 'signed-out'
 
 export interface SyncEngine {
   getStatus(): SyncStatus
@@ -37,8 +42,27 @@ function storedCompoundCursor(): string | null {
   return stored?.includes('|') ? stored : null
 }
 
+function statusWithoutToken(): SyncStatus {
+  return getStoredUserEmail() ? 'signed-out' : 'local'
+}
+
+class SignedOutError extends Error {
+  constructor() {
+    super('The server no longer accepts this device’s sign-in')
+    this.name = 'SignedOutError'
+  }
+}
+
+function throwIfSignedOut(result: { success: false; status?: number }): void {
+  if (result.status === 401) throw new SignedOutError()
+}
+
 export function createSyncEngine(db: Database): SyncEngine {
-  let status: SyncStatus = !navigator.onLine ? 'offline' : getStoredToken() ? 'pending' : 'local'
+  let status: SyncStatus = !navigator.onLine
+    ? 'offline'
+    : getStoredToken()
+      ? 'pending'
+      : statusWithoutToken()
   let syncing = false
   let consecutiveFailures = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -49,6 +73,17 @@ export function createSyncEngine(db: Database): SyncEngine {
     if (next === status) return
     status = next
     for (const fn of listeners) fn(status)
+  }
+
+  async function renewIfDue(): Promise<void> {
+    if (!isTokenDueForRenewal()) return
+    const result = await renewToken()
+    if (result.success) {
+      storeToken(result.data.token)
+      return
+    }
+    throwIfSignedOut(result)
+    console.log('[sync] token renewal failed:', result.error)
   }
 
   async function push(): Promise<boolean> {
@@ -70,6 +105,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       )
 
       if (!result.success) {
+        throwIfSignedOut(result)
         console.log('[sync] push failed:', result.error)
         return false
       }
@@ -96,6 +132,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       // Older clients advanced the ledger cursor past review entries they couldn't apply.
       const history = await pullAllEntries({ reviewHistoryThrough: cursor })
       if (!history.success) {
+        throwIfSignedOut(history)
         console.log('[sync] review history pull failed:', history.error)
         return false
       }
@@ -117,6 +154,7 @@ export function createSyncEngine(db: Database): SyncEngine {
 
     let result = await pullEntries(cursor)
     if (!result.success) {
+      throwIfSignedOut(result)
       console.log('[sync] pull failed:', result.error)
       return false
     }
@@ -141,6 +179,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       cursor = nextCursor
       result = await pullEntries(cursor)
       if (!result.success) {
+        throwIfSignedOut(result)
         console.log('[sync] pull failed:', result.error)
         return false
       }
@@ -179,7 +218,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       return
     }
     if (!getStoredToken()) {
-      setStatus('local')
+      setStatus(statusWithoutToken())
       return
     }
     if (force) {
@@ -200,6 +239,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     console.log('[sync] starting sync cycle')
 
     try {
+      await renewIfDue()
       const pushOk = await push()
       const pullOk = await pull()
 
@@ -221,7 +261,11 @@ export function createSyncEngine(db: Database): SyncEngine {
         setStatus('synced')
         scheduleRetry(SYNC_INTERVAL_MS)
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof SignedOutError) {
+        markSignedOut()
+        return
+      }
       consecutiveFailures++
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         setStatus('error')
@@ -232,6 +276,13 @@ export function createSyncEngine(db: Database): SyncEngine {
     } finally {
       syncing = false
     }
+  }
+
+  function markSignedOut(): void {
+    console.log('[sync] the server rejected this device’s sign-in; signing out')
+    clearToken()
+    clearRetryTimer()
+    setStatus('signed-out')
   }
 
   function handleOffline(): void {
@@ -247,7 +298,7 @@ export function createSyncEngine(db: Database): SyncEngine {
         setStatus('pending')
         void sync()
       } else {
-        setStatus('local')
+        setStatus(statusWithoutToken())
       }
     }
   }

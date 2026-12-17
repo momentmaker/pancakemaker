@@ -10,13 +10,19 @@ import type { Database } from '../db/interface.js'
 import { reconcileAfterAuth } from './reconcile.js'
 import { createSyncEngine } from './sync-engine.js'
 import { installFakeSyncServer } from './test-sync-server.js'
-import { getStoredSyncCursor, storeSyncCursor, clearSyncCursor, cursorAfter } from './api-client.js'
+import {
+  getStoredSyncCursor,
+  storeSyncCursor,
+  clearSyncCursor,
+  cursorAfter,
+  storeToken,
+} from './api-client.js'
 
 const SERVER_USER = { id: 'server-user-id', email: 'real@email.com', baseCurrency: 'USD' }
 
 beforeEach(() => {
   localStorage.clear()
-  localStorage.setItem('pancakemaker_jwt', 'test-token')
+  storeToken('test-token')
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 })
 

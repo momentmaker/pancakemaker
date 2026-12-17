@@ -7,6 +7,7 @@ import {
   EMAIL_NOT_CONFIGURED,
   storeToken,
   storeUserEmail,
+  getStoredUserEmail,
   clearToken,
   clearUserEmail,
 } from '../sync/api-client'
@@ -19,7 +20,7 @@ const CODE_LENGTH = 6
 type CodeSource = 'email' | 'device' | 'server-without-email'
 
 export function Login() {
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(() => getStoredUserEmail() ?? '')
   const [loading, setLoading] = useState(false)
   const [sent, setSent] = useState(false)
   const [codeSource, setCodeSource] = useState<CodeSource>('email')

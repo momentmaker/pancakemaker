@@ -6,6 +6,9 @@ export interface FakeSyncServer {
   entries: SyncPullEntry[]
   pullCursors: (string | null)[]
   reviewPullCursors: (string | null)[]
+  renewals: number
+  renewalStatus: number
+  rejectToken: boolean
 }
 
 interface FakeSyncServerOptions {
@@ -33,10 +36,29 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 export function installFakeSyncServer(options: FakeSyncServerOptions = {}): FakeSyncServer {
   const pageSize = options.pageSize ?? 1000
-  const server: FakeSyncServer = { entries: [], pullCursors: [], reviewPullCursors: [] }
+  const server: FakeSyncServer = {
+    entries: [],
+    pullCursors: [],
+    reviewPullCursors: [],
+    renewals: 0,
+    renewalStatus: 200,
+    rejectToken: false,
+  }
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input))
+
+    if (server.rejectToken) {
+      return jsonResponse({ error: 'Invalid or expired token' }, 401)
+    }
+
+    if (url.pathname === '/auth/refresh') {
+      server.renewals++
+      if (server.renewalStatus !== 200) {
+        return jsonResponse({ error: 'Renewal failed' }, server.renewalStatus)
+      }
+      return jsonResponse({ token: `renewed-token-${server.renewals}` })
+    }
 
     if (url.pathname === '/sync/push') {
       const { entries } = JSON.parse(String(init?.body)) as { entries: SyncPushEntry[] }

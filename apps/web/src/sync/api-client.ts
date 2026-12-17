@@ -1,4 +1,6 @@
 const TOKEN_KEY = 'pancakemaker_jwt'
+const TOKEN_STORED_AT_KEY = 'pancakemaker_jwt_stored_at'
+const TOKEN_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000
 const SYNC_CURSOR_KEY = 'pancakemaker_last_sync'
 const REVIEW_HISTORY_KEY = 'pancakemaker_review_history'
 
@@ -8,10 +10,19 @@ export function getStoredToken(): string | null {
 
 export function storeToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
+  localStorage.setItem(TOKEN_STORED_AT_KEY, String(Date.now()))
 }
 
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(TOKEN_STORED_AT_KEY)
+}
+
+export function isTokenDueForRenewal(now: number = Date.now()): boolean {
+  const storedAt = Number(localStorage.getItem(TOKEN_STORED_AT_KEY))
+  if (!storedAt) return true
+  const age = now - storedAt
+  return age < 0 || age >= TOKEN_RENEWAL_INTERVAL_MS
 }
 
 const USER_EMAIL_KEY = 'pancakemaker_user_email'
@@ -80,7 +91,9 @@ interface PullResult {
   has_more: boolean
 }
 
-type ApiResult<T> = { success: true; data: T } | { success: false; error: string; code?: string }
+type ApiResult<T> =
+  | { success: true; data: T }
+  | { success: false; error: string; code?: string; status?: number }
 
 export const EMAIL_NOT_CONFIGURED = 'email_not_configured'
 
@@ -111,6 +124,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<A
       return {
         success: false,
         error: (body as { error?: string }).error ?? `HTTP ${res.status}`,
+        status: res.status,
       }
     }
 
@@ -164,7 +178,7 @@ export async function pullAllEntries(options?: {
   let cursor: string | null = null
   for (;;) {
     const result = await pullEntries(cursor, Boolean(through))
-    if (!result.success) return { success: false, error: result.error }
+    if (!result.success) return result
 
     const page = result.data.entries
     if (page.length > 0 && !isAfterCursor(page[0], cursor)) {
@@ -254,4 +268,8 @@ export interface DeviceCode {
 
 export async function createDeviceCode(): Promise<ApiResult<DeviceCode>> {
   return apiRequest<DeviceCode>('/auth/device-code', { method: 'POST' })
+}
+
+export async function renewToken(): Promise<ApiResult<{ token: string }>> {
+  return apiRequest<{ token: string }>('/auth/refresh', { method: 'POST' })
 }

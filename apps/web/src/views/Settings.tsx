@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { SUPPORTED_CURRENCIES } from '@pancakemaker/shared'
 import { useAppState } from '../hooks/useAppState'
 import { useCategories } from '../hooks/useCategories'
@@ -9,12 +9,9 @@ import { Button } from '../components/Button'
 import { Badge } from '../components/Badge'
 import { FormInput, FormSelect } from '../components/FormInput'
 import { Modal } from '../components/Modal'
-import { SyncIndicator } from '../components/SyncIndicator'
 import { BackupCard } from '../components/BackupCard'
 import { ExportCard } from '../components/ExportCard'
-import { AddDevicePanel } from '../components/AddDevicePanel'
-import { useSync } from '../sync/SyncContext'
-import { getStoredUserEmail, clearToken, clearUserEmail } from '../sync/api-client'
+import { CloudSyncCard } from '../components/CloudSyncCard'
 
 const PALETTE = [
   '#00ffcc',
@@ -39,13 +36,10 @@ export function Settings() {
   const { userId, personalRouteId, businessRouteId, baseCurrency, setBaseCurrency } = useAppState()
   const [savingCurrency, setSavingCurrency] = useState(false)
   const [currencyError, setCurrencyError] = useState('')
-  const { status: syncStatus, forceSync } = useSync()
   const personalCategories = useCategories(personalRouteId)
   const businessCategories = useCategories(businessRouteId)
 
   const db = useDatabase()
-  const navigate = useNavigate()
-  const userEmail = getStoredUserEmail()
 
   const [editingCategory, setEditingCategory] = useState<{
     id: string
@@ -135,12 +129,6 @@ export function Settings() {
     [editingCategory, deleteConfirm, personalRouteId, personalCategories, businessCategories],
   )
 
-  const handleSignOut = useCallback(() => {
-    clearToken()
-    clearUserEmail()
-    window.location.reload()
-  }, [])
-
   async function saveCurrency(currency: string) {
     if (!setBaseCurrency || savingCurrency || currency === baseCurrency) return
     setSavingCurrency(true)
@@ -188,58 +176,7 @@ export function Settings() {
         )}
       </Card>
 
-      {/* Cloud Sync */}
-      <Card className="mt-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-mono text-sm font-semibold text-text-secondary">Cloud Sync</h2>
-          <SyncIndicator status={syncStatus} interactive={false} />
-        </div>
-
-        {userEmail ? (
-          <div className="mt-2">
-            <p className="text-xs text-text-muted">
-              Signed in as <span className="text-text-primary">{userEmail}</span>
-            </p>
-            <div className="mt-2 flex items-center justify-between">
-              <p className="text-xs text-text-muted">
-                {syncStatus === 'offline'
-                  ? 'No network connection.'
-                  : syncStatus === 'error'
-                    ? 'Sync failed. Tap retry to try again.'
-                    : syncStatus === 'pending'
-                      ? 'Syncing changes...'
-                      : 'All changes synced.'}
-              </p>
-              <div className="flex gap-2">
-                <Button variant="ghost" onClick={forceSync} disabled={syncStatus === 'offline'}>
-                  {syncStatus === 'error' ? 'Retry' : 'Sync now'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={handleSignOut}
-                  className="text-red-400 hover:text-red-300"
-                >
-                  Sign out
-                </Button>
-              </div>
-            </div>
-            <div className="mt-3">
-              <AddDevicePanel />
-            </div>
-          </div>
-        ) : (
-          <div className="mt-2">
-            <p className="text-xs text-text-muted">
-              Sync your data across devices. Your data stays on this device until you sign in.
-            </p>
-            <div className="mt-3">
-              <Button variant="secondary" onClick={() => navigate('/auth/login')}>
-                Sign in with email
-              </Button>
-            </div>
-          </div>
-        )}
-      </Card>
+      <CloudSyncCard />
 
       <section className="mt-7" aria-labelledby="data-tools">
         <h2 id="data-tools" className="font-mono text-base font-semibold text-text-primary">

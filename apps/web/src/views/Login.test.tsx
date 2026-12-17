@@ -1,7 +1,7 @@
 import { screen, fireEvent, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Login } from './Login.js'
-import { getStoredToken } from '../sync/api-client.js'
+import { getStoredToken, storeUserEmail } from '../sync/api-client.js'
 import { renderWithProviders, setupTestDb } from '../test-utils.js'
 
 beforeEach(async () => {
@@ -15,6 +15,17 @@ afterEach(() => {
 })
 
 describe('Login', () => {
+  it('fills in the account email when this device was signed out', () => {
+    // #given
+    storeUserEmail('you@example.com')
+
+    // #when
+    renderWithProviders(<Login />, '/login')
+
+    // #then
+    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('you@example.com')
+  })
+
   it('clears the stored token when reconciling local data fails', async () => {
     // #given
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
