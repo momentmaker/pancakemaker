@@ -1,0 +1,179 @@
+import { describe, it, expect } from 'vitest'
+import { runDoctor, type CheckResult } from './doctor.js'
+import { CliError } from './errors.js'
+import type { SelfhostState } from './state.js'
+import { FakeWrangler, createFakeFetch } from './test-fakes.js'
+
+const APP = 'https://pancakemaker-abc.pages.dev'
+const API = 'https://pancakemaker-api.me.workers.dev'
+
+const STATE: SelfhostState = {
+  version: 1,
+  accountId: 'acc-1',
+  workerName: 'pancakemaker-api',
+  databaseName: 'pancakemaker',
+  databaseId: 'uuid-pancakemaker',
+  pagesProject: 'pancakemaker',
+  appUrl: APP,
+  apiUrl: API,
+  emailEnabled: false,
+}
+
+interface Site {
+  allowedOrigin?: string
+  bundle?: string
+  apiDown?: boolean
+}
+
+function siteFetch(site: Site = {}) {
+  return createFakeFetch((url, init) => {
+    if (url === `${API}/health`) {
+      if (site.apiDown) throw new TypeError('fetch failed')
+      if (init?.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
+          headers: { 'Access-Control-Allow-Origin': site.allowedOrigin ?? APP },
+        })
+      }
+      return new Response('{"status":"ok"}')
+    }
+    if (url === APP) {
+      return new Response('<script type="module" crossorigin src="/assets/index-abc.js"></script>')
+    }
+    if (url === `${APP}/assets/index-abc.js`) {
+      return new Response(site.bundle ?? `const API_URL="${API}"`)
+    }
+    return new Response('', { status: 404 })
+  })
+}
+
+function healthyWrangler(): FakeWrangler {
+  const wrangler = new FakeWrangler()
+  wrangler.secrets.set('pancakemaker-api', new Set(['JWT_SECRET']))
+  return wrangler
+}
+
+function check(results: CheckResult[], name: string): CheckResult | undefined {
+  return results.find((result) => result.name === name)
+}
+
+describe('runDoctor', () => {
+  it('reports only the missing settings when setup hasn’t run', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => null,
+    })
+
+    // #then
+    expect(results).toEqual([{ name: 'Settings exist', ok: false, fix: 'Run npm run setup' }])
+  })
+
+  it('explains a damaged settings file instead of crashing', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => {
+        throw new CliError('.selfhost.json isn’t valid: it isn’t valid JSON.')
+      },
+    })
+
+    // #then
+    expect(results[0].detail).toContain('isn’t valid JSON')
+  })
+
+  it('passes every check on a healthy install', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => STATE,
+    })
+
+    // #then
+    expect(results.every((result) => result.ok)).toBe(true)
+  })
+
+  it('flags an API that doesn’t accept the app’s address', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch({ allowedOrigin: 'https://pancakemaker.com' }),
+      loadState: async () => STATE,
+    })
+
+    // #then
+    expect(check(results, 'API accepts the app')?.ok).toBe(false)
+  })
+
+  it('flags pending migrations', async () => {
+    // #given
+    const wrangler = healthyWrangler()
+    wrangler.pendingMigrations = true
+
+    // #when
+    const results = await runDoctor({ wrangler, fetch: siteFetch(), loadState: async () => STATE })
+
+    // #then
+    expect(check(results, 'Migrations applied')?.ok).toBe(false)
+  })
+
+  it('flags a missing sign-in secret', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: new FakeWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => STATE,
+    })
+
+    // #then
+    expect(check(results, 'Sign-in secret set')?.ok).toBe(false)
+  })
+
+  it('flags email that is on without a Resend key', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => ({
+        ...STATE,
+        emailEnabled: true,
+        emailFrom: 'Ledger <s@example.org>',
+      }),
+    })
+
+    // #then
+    expect(check(results, 'Email configured')?.ok).toBe(false)
+  })
+
+  it('flags a frontend built for a different API', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch({ bundle: 'const API_URL="https://api.pancakemaker.com"' }),
+      loadState: async () => STATE,
+    })
+
+    // #then
+    expect(check(results, 'Frontend uses this API')?.ok).toBe(false)
+  })
+
+  it('reports an unreachable API as a failed check', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch({ apiDown: true }),
+      loadState: async () => STATE,
+    })
+
+    // #then
+    expect(check(results, 'API is up')).toEqual({
+      name: 'API is up',
+      ok: false,
+      fix: 'Run npm run setup',
+      detail: 'fetch failed',
+    })
+  })
+})
