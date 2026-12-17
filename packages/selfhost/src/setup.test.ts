@@ -336,4 +336,46 @@ describe('runSetup', () => {
       runSetup(makeDeps(new FakeWrangler(), undefined, { prompter: answeringPrompter }), OPTIONS),
     ).rejects.toThrow('--email')
   })
+
+  it('waits for a new Pages project to show its address', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    let listCalls = 0
+    wrangler.createPagesProject = async (name) => {
+      wrangler.calls.push(`createPagesProject ${name}`)
+      wrangler.projects.push({ name, domains: [] })
+    }
+    wrangler.listPagesProjects = async () => {
+      listCalls += 1
+      return listCalls < 4
+        ? wrangler.projects
+        : wrangler.projects.map((p) => ({ ...p, domains: [`${p.name}-abc.pages.dev`] }))
+    }
+
+    // #when
+    const result = await runSetup(makeDeps(wrangler), FIRST_RUN)
+
+    // #then
+    expect(result.appUrl).toBe('https://pancakemaker-abc.pages.dev')
+  })
+
+  it('waits for a new database to show up', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    let listCalls = 0
+    wrangler.createD1 = async (name) => {
+      wrangler.calls.push(`createD1 ${name}`)
+    }
+    wrangler.listD1 = async () => {
+      listCalls += 1
+      return listCalls < 4 ? [] : [{ name: 'pancakemaker', uuid: 'uuid-late' }]
+    }
+    const memory = createMemoryFiles()
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+
+    // #then
+    expect(memory.files.state?.databaseId).toBe('uuid-late')
+  })
 })
