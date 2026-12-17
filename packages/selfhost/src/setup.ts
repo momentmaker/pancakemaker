@@ -10,6 +10,8 @@ import type { CloudflareAccount, Wrangler } from './wrangler.js'
 const REQUIRED_NODE_MAJOR = 22
 const HEALTH_ATTEMPTS = 12
 const HEALTH_DELAY_MS = 5_000
+const LIST_ATTEMPTS = 12
+const LIST_DELAY_MS = 5_000
 
 export interface SetupFiles {
   loadState(): Promise<SelfhostState | null>
@@ -249,34 +251,53 @@ async function refuseExistingResources(
   }
 }
 
-async function ensurePagesProject(deps: SetupDeps, name: string): Promise<string> {
-  const find = async () =>
-    (await deps.wrangler.listPagesProjects()).find((project) => project.name === name)
-  let project = await find()
-  if (!project) {
-    deps.log(`  Creating Pages project ${name}`)
-    await deps.wrangler.createPagesProject(name)
-    project = await find()
+async function waitFor<T>(
+  deps: SetupDeps,
+  find: () => Promise<T | undefined>,
+): Promise<T | undefined> {
+  for (let attempt = 1; attempt <= LIST_ATTEMPTS; attempt++) {
+    const found = await find()
+    if (found !== undefined) return found
+    if (attempt < LIST_ATTEMPTS) await deps.sleep(LIST_DELAY_MS)
   }
-  const domain = project?.domains.find((d) => d.endsWith('.pages.dev'))
+  return undefined
+}
+
+async function ensurePagesProject(deps: SetupDeps, name: string): Promise<string> {
+  const findDomain = async () =>
+    (await deps.wrangler.listPagesProjects())
+      .find((project) => project.name === name)
+      ?.domains.find((d) => d.endsWith('.pages.dev'))
+  let domain = await findDomain()
   if (!domain) {
-    throw new CliError(`Couldn’t find the pages.dev address of Pages project ${name}.`)
+    if (!(await deps.wrangler.listPagesProjects()).some((project) => project.name === name)) {
+      deps.log(`  Creating Pages project ${name}`)
+      await deps.wrangler.createPagesProject(name)
+    }
+    domain = await waitFor(deps, findDomain)
+  }
+  if (!domain) {
+    throw new CliError(
+      `Couldn’t find the pages.dev address of Pages project ${name}. Cloudflare can take a moment to list new projects; run setup again in a minute.`,
+    )
   }
   return `https://${domain}`
 }
 
 async function ensureDatabase(deps: SetupDeps, name: string): Promise<string> {
-  const find = async () => (await deps.wrangler.listD1()).find((db) => db.name === name)
-  let database = await find()
-  if (!database) {
+  const findId = async () => (await deps.wrangler.listD1()).find((db) => db.name === name)?.uuid
+  let databaseId = await findId()
+  if (!databaseId) {
     deps.log(`  Creating D1 database ${name}`)
     await deps.wrangler.createD1(name)
-    database = await find()
+    databaseId = await waitFor(deps, findId)
   }
-  if (!database) {
-    throw new CliError(`Couldn’t find D1 database ${name} after creating it.`)
+  if (!databaseId) {
+    throw new CliError(
+      `Couldn’t find D1 database ${name} after creating it. Cloudflare can take a moment to list new databases; run setup again in a minute.`,
+    )
   }
-  return database.uuid
+  return databaseId
 }
 
 async function writeSettings(deps: SetupDeps, state: SelfhostState): Promise<void> {
