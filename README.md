@@ -51,18 +51,18 @@ cd pancakemaker && npm install
 npm run setup
 ```
 
-Setup logs you in to Cloudflare in your browser, creates everything and prints a sign-in link. Run `npm run doctor` to check on it, and `git pull && npm run setup` to update. [SELF_HOSTING.md](SELF_HOSTING.md) covers adding devices and family members, email sign-in, custom domains, costs and troubleshooting.
+Setup logs you in to Cloudflare in your browser, creates everything and prints a sign-in link. Run `npm run doctor` to check on it, and `git pull && npm install && npm run setup` to update. [SELF_HOSTING.md](SELF_HOSTING.md) covers adding devices and family members, email sign-in, custom domains, costs and troubleshooting.
 
 ## Tech Stack
 
-| Layer              | Technology                                           |
-| ------------------ | ---------------------------------------------------- |
-| Frontend           | React 19, React Router v7, Tailwind CSS v4, Recharts |
-| Database (browser) | wa-sqlite with IndexedDB persistence                 |
-| Backend            | Cloudflare Workers, Hono.js, Cloudflare D1           |
-| Shared             | TypeScript, Zod validation schemas                   |
-| Build              | Turborepo (npm workspaces), Vite, Vitest             |
-| Auth               | Magic link emails via Resend                         |
+| Layer              | Technology                                                            |
+| ------------------ | --------------------------------------------------------------------- |
+| Frontend           | React 19, React Router v7, Tailwind CSS v4, Recharts                  |
+| Database (browser) | wa-sqlite with IndexedDB persistence                                  |
+| Backend            | Cloudflare Workers, Hono.js, Cloudflare D1                            |
+| Shared             | TypeScript, Zod validation schemas                                    |
+| Build              | Turborepo (npm workspaces), Vite, Vitest                              |
+| Auth               | Device codes and sign-in links; optional magic link emails via Resend |
 
 ## Development
 
