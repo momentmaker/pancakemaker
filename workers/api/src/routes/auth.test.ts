@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { sign } from 'hono/jwt'
+import { sign, decode } from 'hono/jwt'
 import app from '../index.js'
 import { createTestD1, type TestD1 } from '../test-d1.js'
 
 const JWT_SECRET = 'test-secret-key-for-testing'
+const NINETY_DAYS_SECONDS = 90 * 24 * 60 * 60
 
 let d1: TestD1
 
@@ -273,5 +274,98 @@ describe('POST /auth/verify-code under concurrent guesses', () => {
 
     // #then
     expect(responses[responses.length - 1].status).toBe(401)
+  })
+})
+
+describe('sign-in tokens', () => {
+  async function signIn(email: string): Promise<string> {
+    d1.insertAuthToken({ id: `tok-${email}`, email, token: `link-${email}` })
+    const body = (await (await verify(`link-${email}`)).json()) as { token: string }
+    return body.token
+  }
+
+  async function refresh(jwt?: string): Promise<Response> {
+    return post('/auth/refresh', {}, { jwt })
+  }
+
+  async function signedToken(sub: string, secondsLeft: number): Promise<string> {
+    const now = Math.floor(Date.now() / 1000)
+    return sign({ sub, iat: now - 60, exp: now + secondsLeft }, JWT_SECRET)
+  }
+
+  it('last 90 days from sign-in', async () => {
+    // #given
+    const token = await signIn('you@example.com')
+
+    // #when
+    const { payload } = decode(token)
+
+    // #then
+    expect(Number(payload.exp) - Number(payload.iat)).toBe(NINETY_DAYS_SECONDS)
+  })
+
+  it('renew into a token for the same account', async () => {
+    // #given
+    const token = await signIn('you@example.com')
+    const renewed = (await (await refresh(token)).json()) as { token: string }
+
+    // #when
+    const res = await post('/auth/device-code', {}, { jwt: renewed.token })
+
+    // #then
+    expect(((await res.json()) as { email: string }).email).toBe('you@example.com')
+  })
+
+  it('start a fresh 90 days when renewed', async () => {
+    // #given
+    await signIn('you@example.com')
+    const user = (await d1.db
+      .prepare('SELECT id FROM users WHERE email = ?')
+      .bind('you@example.com')
+      .first()) as { id: string }
+    const nearlyExpired = await signedToken(user.id, 60)
+    const before = Math.floor(Date.now() / 1000)
+
+    // #when
+    const renewed = (await (await refresh(nearlyExpired)).json()) as { token: string }
+
+    // #then
+    expect(Number(decode(renewed.token).payload.exp)).toBeGreaterThanOrEqual(
+      before + NINETY_DAYS_SECONDS,
+    )
+  })
+
+  it('do not renew without a sign-in token', async () => {
+    // #when
+    const res = await refresh()
+
+    // #then
+    expect(res.status).toBe(401)
+  })
+
+  it('do not renew once expired', async () => {
+    // #given
+    await signIn('you@example.com')
+    const expired = await signedToken('any-user', -60)
+
+    // #when
+    const res = await refresh(expired)
+
+    // #then
+    expect(res.status).toBe(401)
+  })
+
+  it('do not renew for an account that no longer exists', async () => {
+    // #given
+    const ghost = await signedToken('ghost', 3600)
+
+    // #when
+    const res = await refresh(ghost)
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 401,
+      body: { error: 'User not found' },
+    })
   })
 })

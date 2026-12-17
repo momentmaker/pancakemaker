@@ -1,6 +1,6 @@
 import { sign } from 'hono/jwt'
 
-const TOKEN_EXPIRY_SECONDS = 30 * 24 * 60 * 60
+const TOKEN_EXPIRY_SECONDS = 90 * 24 * 60 * 60
 
 export async function createToken(userId: string, secret: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
