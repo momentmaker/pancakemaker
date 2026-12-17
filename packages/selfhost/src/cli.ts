@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseCliArgs } from './args.js'
+import { parseCliArgs, signInLinkEmail } from './args.js'
 import { runDoctor } from './doctor.js'
 import { CliError, UsageError } from './errors.js'
 import { repoPaths, type RepoPaths } from './paths.js'
@@ -67,7 +67,8 @@ async function signInLinkCommand(
 }
 
 async function main(argv: string[]): Promise<number> {
-  const { command, options, positionals } = parseCliArgs(argv)
+  const parsed = parseCliArgs(argv)
+  const { command, options } = parsed
   const paths = repoPaths(ROOT)
   const files = createFiles(paths)
   const wrangler = createWrangler({
@@ -84,7 +85,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === 'sign-in-link') {
-    return signInLinkCommand(wrangler, files, positionals[0])
+    return signInLinkCommand(wrangler, files, signInLinkEmail(parsed))
   }
 
   const prompter = createPrompter(process.stdin, process.stdout)
@@ -119,7 +120,6 @@ main(process.argv.slice(2)).then(
   },
   (error: unknown) => {
     print(formatError(error))
-    print(['', 'Run npm run doctor for a checkup.'])
     process.exitCode = 1
   },
 )

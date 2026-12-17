@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseCliArgs } from './args.js'
+import { parseCliArgs, signInLinkEmail } from './args.js'
 import { UsageError } from './errors.js'
 
 describe('parseCliArgs', () => {
@@ -61,5 +61,13 @@ describe('parseCliArgs', () => {
 
     // #then
     expect(parsed.positionals).toEqual(['you@example.com'])
+  })
+
+  it('takes the sign-in-link email from --email too', () => {
+    // #when
+    const parsed = parseCliArgs(['sign-in-link', '--email', 'you@example.com'])
+
+    // #then
+    expect(signInLinkEmail(parsed)).toBe('you@example.com')
   })
 })

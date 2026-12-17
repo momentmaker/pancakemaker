@@ -118,7 +118,7 @@ Agents usually run commands without interactive input, so every prompt has a mat
 | Flag                     | Default                 | Purpose                                          |
 | ------------------------ | ----------------------- | ------------------------------------------------ |
 | `--email <address>`      | none (asked)            | Email for the first sign-in link                 |
-| `--yes`                  | off                     | Accept defaults for everything not given         |
+| `--yes`                  | off                     | Never ask; fail with the missing flag instead    |
 | `--account-id <id>`      | the only account        | Pick a Cloudflare account when there are several |
 | `--worker-name <name>`   | `pancakemaker-api`      | Worker name                                      |
 | `--database-name <name>` | `pancakemaker`          | D1 database name                                 |
