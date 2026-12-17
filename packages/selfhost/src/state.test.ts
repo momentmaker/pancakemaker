@@ -47,8 +47,8 @@ describe('parseState', () => {
   })
 
   it('names the field that’s missing', () => {
-    const { databaseId: _removed, ...withoutId } = STATE
-    expect(() => parseState(JSON.stringify(withoutId))).toThrow('databaseId')
+    const { workerName: _removed, ...withoutWorker } = STATE
+    expect(() => parseState(JSON.stringify(withoutWorker))).toThrow('workerName')
   })
 })
 

@@ -278,7 +278,7 @@ describe('runSetup', () => {
 
     // #then
     await expect(
-      runSetup(makeDeps(wrangler, memory.api), { ...OPTIONS, databaseName: 'pancakemaker' }),
+      runSetup(makeDeps(wrangler, memory.api), { ...FIRST_RUN, databaseName: 'pancakemaker' }),
     ).rejects.toThrow('--use-existing')
   })
 
@@ -377,5 +377,33 @@ describe('runSetup', () => {
 
     // #then
     expect(memory.files.state?.databaseId).toBe('uuid-late')
+  })
+
+  it('recognizes a Pages project it created when the earlier run failed right after', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    const list = wrangler.listPagesProjects.bind(wrangler)
+    wrangler.listPagesProjects = async () => wrangler.projects.map((p) => ({ ...p, domains: [] }))
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN).catch(() => undefined)
+    wrangler.listPagesProjects = list
+
+    // #when
+    const result = await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+
+    // #then
+    expect(result.appUrl).toBe('https://pancakemaker-abc.pages.dev')
+  })
+
+  it('asks for a sign-in email when a finished install moves to a new database', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+
+    // #then
+    await expect(
+      runSetup(makeDeps(wrangler, memory.api), { ...OPTIONS, databaseName: 'ledger-two' }),
+    ).rejects.toThrow('--email')
   })
 })

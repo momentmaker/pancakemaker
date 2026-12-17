@@ -50,6 +50,8 @@ export class StepError extends CliError {
   }
 }
 
+type ReadySettings = SelfhostState & { databaseId: string; appUrl: string }
+
 interface SetupAnswers {
   signInEmail: string | null
   emailEnabled: boolean
@@ -96,12 +98,27 @@ async function askToEnableEmail(prompter: Prompter): Promise<boolean> {
   return answer.toLowerCase().startsWith('y')
 }
 
+function sameInstall(
+  saved: SelfhostState | null,
+  names: ResourceNames,
+  options: CliOptions,
+): SelfhostState | null {
+  if (!saved) return null
+  const sameNames =
+    saved.workerName === names.workerName &&
+    saved.databaseName === names.databaseName &&
+    saved.pagesProject === names.pagesProject
+  const sameAccount = options.accountId === undefined || options.accountId === saved.accountId
+  return sameNames && sameAccount ? saved : null
+}
+
 async function collectAnswers(
   deps: SetupDeps,
   options: CliOptions,
   saved: SelfhostState | null,
+  current: SelfhostState | null,
 ): Promise<SetupAnswers> {
-  const unfinished = !saved?.setupComplete
+  const unfinished = !current?.setupComplete
   const signInEmail =
     options.email ??
     (unfinished
@@ -300,7 +317,7 @@ async function ensureDatabase(deps: SetupDeps, name: string): Promise<string> {
   return databaseId
 }
 
-async function writeSettings(deps: SetupDeps, state: SelfhostState): Promise<void> {
+async function writeSettings(deps: SetupDeps, state: ReadySettings): Promise<void> {
   const compatibilityDate = readCompatibilityDate(await deps.files.readWranglerToml())
   await deps.files.writeWorkerConfig(renderWorkerConfig(state, compatibilityDate))
   await deps.files.saveState(state)
@@ -388,7 +405,8 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
   requireNodeVersion(deps.nodeVersion)
   const saved = await deps.files.loadState()
   const names = resolveNames(saved, options)
-  const answers = await collectAnswers(deps, options, saved)
+  const current = sameInstall(saved, names, options)
+  const answers = await collectAnswers(deps, options, saved, current)
 
   const accountId = await runStep(deps, 'Cloudflare login', () =>
     connectAccount(deps, options, saved),
@@ -401,6 +419,15 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
       refuseExistingResources(deps.wrangler, names, saved, accountId),
     )
   }
+  if (!current) {
+    await deps.files.saveState({
+      version: 1,
+      accountId,
+      ...names,
+      emailEnabled: answers.emailEnabled,
+      emailFrom: answers.emailFrom,
+    })
+  }
   const pagesUrl = await runStep(deps, 'Frontend project', () =>
     ensurePagesProject(deps, names.pagesProject),
   )
@@ -409,7 +436,7 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
   const sameProject = saved?.pagesProject === names.pagesProject ? saved : null
   const sameWorker = saved?.workerName === names.workerName ? saved : null
   const appUrl = options.appUrl ?? sameProject?.appUrl ?? pagesUrl
-  const state: SelfhostState = {
+  const state: ReadySettings = {
     version: 1,
     accountId,
     ...names,
@@ -418,7 +445,7 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     apiUrl: options.apiUrl ?? sameWorker?.apiUrl,
     emailEnabled: answers.emailEnabled,
     emailFrom: answers.emailFrom,
-    setupComplete: saved?.setupComplete,
+    setupComplete: current?.setupComplete,
   }
 
   await runStep(deps, 'Settings', () => writeSettings(deps, state))

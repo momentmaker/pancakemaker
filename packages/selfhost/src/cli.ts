@@ -54,8 +54,8 @@ async function signInLinkCommand(
     )
   }
   const state = await files.loadState()
-  if (!state) {
-    throw new CliError('No self-hosted install found here. Run npm run setup first.')
+  if (!state?.appUrl) {
+    throw new CliError('No finished self-hosted install found here. Run npm run setup first.')
   }
   wrangler.useAccount(state.accountId)
   const link = await createSignInLink(

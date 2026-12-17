@@ -3,8 +3,8 @@ import type { SelfhostState } from './state.js'
 
 export type WorkerConfigInput = Pick<
   SelfhostState,
-  'workerName' | 'databaseName' | 'databaseId' | 'appUrl' | 'emailEnabled' | 'emailFrom'
->
+  'workerName' | 'databaseName' | 'emailEnabled' | 'emailFrom'
+> & { databaseId: string; appUrl: string }
 
 export function readCompatibilityDate(wranglerToml: string): string {
   const match = wranglerToml.match(/^compatibility_date\s*=\s*"(\d{4}-\d{2}-\d{2})"/m)
