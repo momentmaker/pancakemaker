@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] - 2026-12-17
+
+### Added
+
+- Run your own Pancakemaker on your own Cloudflare account. `npm run setup` creates and deploys everything and prints your first sign-in link, `npm run doctor` checks an install, and `npm run sign-in-link` signs in a family member. The self-hosting guide (`SELF_HOSTING.md`) includes a prompt you can give an AI agent to do the setup for you.
+- Add a device from **Settings → Add a device**, which shows a code that lasts 15 minutes. On the new device, choose **I have a code from another device** on the sign-in screen. No email needed.
+- Email sign-in is optional on self-hosted servers, and the sender address is configurable. Servers without email point you to a code from another device.
+- Devices stay signed in while you use them. Sign-ins last 90 days and renew automatically, so a device you open at least once every 90 days stays signed in.
+- A device whose sign-in has expired shows **Signed out** with **Sign in again** instead of retrying sync. Changes you make meanwhile stay on the device and sync after you sign back in, the sign-in screen fills in your email, and other open tabs update too.
+
+### Changed
+
+- The README covers current features and how to run your own copy.
+- Deploys apply database migrations before publishing the API.
+
+### Fixed
+
+- Sign-in codes lock after five wrong guesses, including guesses sent at the same time.
+- A sign-in that fails partway, such as a refused switch to another account with unsynced changes, keeps the sign-in the device had before instead of signing it out.
+
 ## [1.12.0] - 2026-12-13
 
 ### Added
