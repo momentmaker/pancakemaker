@@ -321,4 +321,19 @@ describe('runSetup', () => {
     // #then
     expect(result.signInLink).toBeNull()
   })
+
+  it('never asks a question with --yes, even in a terminal', async () => {
+    // #given
+    const answeringPrompter = {
+      interactive: true,
+      ask: async () => 'asked@example.com',
+      askSecret: async () => 'asked-secret',
+      close: () => {},
+    }
+
+    // #then
+    await expect(
+      runSetup(makeDeps(new FakeWrangler(), undefined, { prompter: answeringPrompter }), OPTIONS),
+    ).rejects.toThrow('--email')
+  })
 })

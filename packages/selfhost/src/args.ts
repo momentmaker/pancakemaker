@@ -75,6 +75,10 @@ function readArgs(argv: string[]) {
   }
 }
 
+export function signInLinkEmail(parsed: ParsedCli): string | undefined {
+  return parsed.positionals[0] ?? parsed.options.email
+}
+
 export function parseCliArgs(argv: string[]): ParsedCli {
   const { values, positionals } = readArgs(argv)
   const [command, ...rest] = positionals

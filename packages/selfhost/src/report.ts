@@ -1,6 +1,6 @@
 import type { CheckResult } from './doctor.js'
 import { CliError } from './errors.js'
-import type { SetupResult } from './setup.js'
+import { StepError, type SetupResult } from './setup.js'
 import { SIGN_IN_LINK_EXPIRY_MINUTES, type SignInLink } from './sign-in.js'
 
 export function formatSignInLink(link: SignInLink): string[] {
@@ -36,7 +36,7 @@ export function formatChecks(results: CheckResult[]): string[] {
       ? [`✓ ${result.name}`]
       : [
           `✗ ${result.name}`,
-          ...(result.detail ? [`    ${result.detail}`] : []),
+          ...(result.detail ? result.detail.split('\n').map((line) => `    ${line}`) : []),
           ...(result.fix ? [`    Fix: ${result.fix}`] : []),
         ],
   )
@@ -52,7 +52,11 @@ export function formatChecks(results: CheckResult[]): string[] {
 
 export function formatError(error: unknown): string[] {
   if (error instanceof CliError) {
-    return [`✗ ${error.message}`, ...(error.hint ? [`  ${error.hint}`] : [])]
+    return [
+      `✗ ${error.message}`,
+      ...(error.hint ? [`  ${error.hint}`] : []),
+      ...(error instanceof StepError ? ['', 'Run npm run doctor for a checkup.'] : []),
+    ]
   }
   const detail = error instanceof Error ? (error.stack ?? error.message) : String(error)
   return [`✗ Unexpected error: ${detail}`]

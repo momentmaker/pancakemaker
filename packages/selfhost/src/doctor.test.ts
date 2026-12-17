@@ -17,6 +17,7 @@ const STATE: SelfhostState = {
   appUrl: APP,
   apiUrl: API,
   emailEnabled: false,
+  setupComplete: true,
 }
 
 interface Site {
@@ -180,5 +181,37 @@ describe('runDoctor', () => {
       fix: 'Run npm run setup',
       detail: 'fetch failed',
     })
+  })
+
+  it('says setup hasn’t finished for a half-finished install', async () => {
+    // #when
+    const results = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => ({ ...STATE, setupComplete: undefined }),
+    })
+
+    // #then
+    expect(results).toEqual([
+      { name: 'Settings exist', ok: true },
+      { name: 'Setup finished', ok: false, fix: 'Run npm run setup to finish it' },
+    ])
+  })
+
+  it('shows wrangler’s error when a check can’t run', async () => {
+    // #given
+    const wrangler = healthyWrangler()
+    wrangler.hasPendingMigrations = async () => {
+      throw new CliError(
+        'wrangler d1 migrations list failed.',
+        'Authentication error [code: 10000]',
+      )
+    }
+
+    // #when
+    const results = await runDoctor({ wrangler, fetch: siteFetch(), loadState: async () => STATE })
+
+    // #then
+    expect(check(results, 'Migrations applied')?.detail).toContain('Authentication error')
   })
 })

@@ -61,8 +61,11 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   } catch (error) {
     return [fail(SETTINGS, RUN_SETUP, errorMessage(error))]
   }
-  if (!saved?.apiUrl) {
+  if (!saved) {
     return [fail(SETTINGS, RUN_SETUP)]
+  }
+  if (!saved.setupComplete || !saved.apiUrl) {
+    return [{ name: SETTINGS, ok: true }, fail('Setup finished', 'Run npm run setup to finish it')]
   }
   const state = saved
   const apiUrl = saved.apiUrl

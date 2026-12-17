@@ -147,7 +147,7 @@ async function resolveResendKey(deps: SetupDeps, workerName: string): Promise<st
     deps.prompter,
     'Resend API key (hidden): ',
     'the Resend API key',
-    'Run setup in your own terminal so it can ask for the key, or set the RESEND_API_KEY environment variable.',
+    'Run setup in your own terminal without --yes so it can ask for the key, or set the RESEND_API_KEY environment variable.',
   )
 }
 
@@ -351,7 +351,19 @@ async function runStep<T>(deps: SetupDeps, name: string, action: () => Promise<T
   }
 }
 
-export async function runSetup(deps: SetupDeps, options: CliOptions): Promise<SetupResult> {
+function withoutQuestions(prompter: Prompter): Prompter {
+  return {
+    interactive: false,
+    ask: (question) => prompter.ask(question),
+    askSecret: (question) => prompter.askSecret(question),
+    close: () => prompter.close(),
+  }
+}
+
+export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promise<SetupResult> {
+  const deps = options.yes
+    ? { ...baseDeps, prompter: withoutQuestions(baseDeps.prompter) }
+    : baseDeps
   requireNodeVersion(deps.nodeVersion)
   const saved = await deps.files.loadState()
   const names = resolveNames(saved, options)
