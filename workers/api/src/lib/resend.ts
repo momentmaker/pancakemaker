@@ -1,5 +1,6 @@
 interface SendEmailParams {
   apiKey: string
+  from: string
   to: string
   subject: string
   html: string
@@ -13,7 +14,7 @@ export async function sendEmail(params: SendEmailParams): Promise<{ id: string }
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      from: 'pancakemaker <noreply@pancakemaker.com>',
+      from: params.from,
       to: params.to,
       subject: params.subject,
       html: params.html,

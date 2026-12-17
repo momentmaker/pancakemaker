@@ -31,6 +31,7 @@ function env(dbOverrides?: Record<string, unknown>) {
   return {
     DB: createMockDb(dbOverrides),
     RESEND_API_KEY: 'test-resend-key',
+    EMAIL_FROM: 'pancakemaker <noreply@pancakemaker.com>',
     JWT_SECRET,
     APP_URL: 'http://localhost:5173',
     ENVIRONMENT: 'test',

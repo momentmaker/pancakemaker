@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { sign } from 'hono/jwt'
 import app from '../index.js'
 import { createTestD1, type TestD1 } from '../test-d1.js'
 
@@ -22,6 +23,29 @@ async function verify(token: string): Promise<Response> {
   )
 }
 
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+async function post(
+  path: string,
+  body: unknown,
+  options: { env?: Record<string, unknown>; jwt?: string } = {},
+): Promise<Response> {
+  return app.request(
+    path,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.jwt ? { Authorization: `Bearer ${options.jwt}` } : {}),
+      },
+      body: JSON.stringify(body),
+    },
+    { DB: d1.db, JWT_SECRET, ...options.env },
+  )
+}
+
 describe('POST /auth/verify', () => {
   it('signs both requests in to one new user when two verifications for a new email race', async () => {
     // #given
@@ -42,5 +66,212 @@ describe('POST /auth/verify', () => {
       statuses: [200, 200],
       sameUser: true,
     })
+  })
+})
+
+describe('POST /auth/magic-link without email set up', () => {
+  it('tells the app that email sign-in is not set up', async () => {
+    // #when
+    const res = await post('/auth/magic-link', { email: 'you@example.com' })
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 503,
+      body: { error: 'Email sign-in is not set up on this server', code: 'email_not_configured' },
+    })
+  })
+
+  it('creates no sign-in code', async () => {
+    // #when
+    await post('/auth/magic-link', { email: 'you@example.com' })
+
+    // #then
+    expect(d1.authTokenCount()).toBe(0)
+  })
+})
+
+describe('POST /auth/magic-link with email set up', () => {
+  it('sends sign-in emails from EMAIL_FROM', async () => {
+    // #given
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ id: 'email-1' }), { status: 200 }))
+
+    // #when
+    await post(
+      '/auth/magic-link',
+      { email: 'you@example.com' },
+      { env: { RESEND_API_KEY: 're_test', EMAIL_FROM: 'Family Ledger <ledger@example.org>' } },
+    )
+
+    // #then
+    const sent = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)) as { from: string }
+    expect(sent.from).toBe('Family Ledger <ledger@example.org>')
+  })
+
+  it('names EMAIL_FROM when the Resend key is set without a sender', async () => {
+    // #when
+    const res = await post(
+      '/auth/magic-link',
+      { email: 'you@example.com' },
+      { env: { RESEND_API_KEY: 're_test' } },
+    )
+
+    // #then
+    const body = (await res.json()) as { error: string }
+    expect({ status: res.status, namesSetting: body.error.includes('EMAIL_FROM') }).toEqual({
+      status: 500,
+      namesSetting: true,
+    })
+  })
+})
+
+describe('POST /auth/verify-code attempt limit', () => {
+  const email = 'you@example.com'
+
+  async function guess(code: string, who = email): Promise<Response> {
+    return post('/auth/verify-code', { email: who, code })
+  }
+
+  async function guessWrong(times: number): Promise<void> {
+    for (let i = 0; i < times; i++) {
+      await guess('000000')
+    }
+  }
+
+  it('refuses the right code after five wrong guesses', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '123456' })
+    await guessWrong(5)
+
+    // #when
+    const res = await guess('123456')
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 401,
+      body: { error: 'Too many attempts. Request a new code.' },
+    })
+  })
+
+  it('still accepts the right code after four wrong guesses', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '123456' })
+    await guessWrong(4)
+
+    // #when
+    const res = await guess('123456')
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('counts wrong guesses against every outstanding code for the email', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '111111' })
+    d1.insertAuthToken({ id: 'tok-2', email, token: 'link-2', code: '222222' })
+    await guessWrong(5)
+
+    // #when
+    const res = await guess('222222')
+
+    // #then
+    expect(res.status).toBe(401)
+  })
+
+  it('calls the code invalid when the email has no outstanding codes', async () => {
+    // #when
+    const res = await guess('123456', 'nobody@example.com')
+
+    // #then
+    expect(await res.json()).toEqual({ error: 'Invalid code' })
+  })
+})
+
+describe('POST /auth/device-code', () => {
+  interface SignedIn {
+    token: string
+    user: { id: string }
+  }
+
+  async function signIn(email: string): Promise<SignedIn> {
+    d1.insertAuthToken({ id: `tok-${email}`, email, token: `link-${email}` })
+    return (await verify(`link-${email}`)).json() as Promise<SignedIn>
+  }
+
+  async function requestDeviceCode(jwt: string): Promise<{ email: string; code: string }> {
+    return (await post('/auth/device-code', {}, { jwt })).json() as Promise<{
+      email: string
+      code: string
+    }>
+  }
+
+  it('rejects requests without a sign-in token', async () => {
+    // #when
+    const res = await post('/auth/device-code', {})
+
+    // #then
+    expect(res.status).toBe(401)
+  })
+
+  it('signs a new device in as the same user', async () => {
+    // #given
+    const first = await signIn('you@example.com')
+    const device = await requestDeviceCode(first.token)
+
+    // #when
+    const res = await post('/auth/verify-code', { email: device.email, code: device.code })
+
+    // #then
+    const second = (await res.json()) as SignedIn
+    expect(second.user.id).toBe(first.user.id)
+  })
+
+  it('keeps an earlier device code working after a newer one is requested', async () => {
+    // #given
+    const first = await signIn('you@example.com')
+    const earlier = await requestDeviceCode(first.token)
+    await requestDeviceCode(first.token)
+
+    // #when
+    const res = await post('/auth/verify-code', { email: earlier.email, code: earlier.code })
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('returns 404 when the signed-in user no longer exists', async () => {
+    // #given
+    const now = Math.floor(Date.now() / 1000)
+    const jwt = await sign({ sub: 'ghost', iat: now, exp: now + 3600 }, JWT_SECRET)
+
+    // #when
+    const res = await post('/auth/device-code', {}, { jwt })
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 404,
+      body: { error: 'User not found' },
+    })
+  })
+})
+
+describe('POST /auth/verify-code under concurrent guesses', () => {
+  it('still locks the code when many guesses arrive at once', async () => {
+    // #given
+    const email = 'you@example.com'
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'link-1', code: '123456' })
+    const wrongGuesses = Array.from({ length: 20 }, () =>
+      post('/auth/verify-code', { email, code: '000000' }),
+    )
+
+    // #when
+    const responses = await Promise.all([
+      ...wrongGuesses,
+      post('/auth/verify-code', { email, code: '123456' }),
+    ])
+
+    // #then
+    expect(responses[responses.length - 1].status).toBe(401)
   })
 })

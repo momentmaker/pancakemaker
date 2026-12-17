@@ -12,6 +12,7 @@ import { Modal } from '../components/Modal'
 import { SyncIndicator } from '../components/SyncIndicator'
 import { BackupCard } from '../components/BackupCard'
 import { ExportCard } from '../components/ExportCard'
+import { AddDevicePanel } from '../components/AddDevicePanel'
 import { useSync } from '../sync/SyncContext'
 import { getStoredUserEmail, clearToken, clearUserEmail } from '../sync/api-client'
 
@@ -221,6 +222,9 @@ export function Settings() {
                   Sign out
                 </Button>
               </div>
+            </div>
+            <div className="mt-3">
+              <AddDevicePanel />
             </div>
           </div>
         ) : (

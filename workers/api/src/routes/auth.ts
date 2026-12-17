@@ -2,9 +2,12 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../types.js'
 import { createToken } from '../lib/jwt.js'
 import { sendEmail } from '../lib/resend.js'
-import { DEFAULT_CURRENCY } from '@pancakemaker/shared'
+import { createAuthToken } from '../lib/auth-code.js'
+import { requireAuth } from '../middleware/auth.js'
+import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
 
 const TOKEN_EXPIRY_MINUTES = 15
+const MAX_FAILED_ATTEMPTS = 5
 
 interface AuthTokenRow {
   id: string
@@ -67,34 +70,59 @@ function validateTokenRow(
   return { valid: true, row }
 }
 
+async function chargeAttempt(db: D1Database, email: string, now: string): Promise<void> {
+  await db
+    .prepare(
+      'UPDATE auth_tokens SET failed_attempts = failed_attempts + 1 WHERE email = ? AND used_at IS NULL AND expires_at > ?',
+    )
+    .bind(email, now)
+    .run()
+}
+
+async function failureReason(
+  db: D1Database,
+  email: string,
+  now: string,
+): Promise<'invalid' | 'locked'> {
+  const counts = await db
+    .prepare(
+      'SELECT COUNT(*) AS outstanding, COALESCE(SUM(CASE WHEN failed_attempts <= ? THEN 1 ELSE 0 END), 0) AS usable FROM auth_tokens WHERE email = ? AND used_at IS NULL AND expires_at > ?',
+    )
+    .bind(MAX_FAILED_ATTEMPTS, email, now)
+    .first<{ outstanding: number; usable: number }>()
+
+  return counts && counts.outstanding > 0 && counts.usable === 0 ? 'locked' : 'invalid'
+}
+
 export const authRoutes = new Hono<AppEnv>()
 
 authRoutes.post('/magic-link', async (c) => {
   const body = await c.req.json<{ email?: string }>()
   const email = body.email?.trim().toLowerCase()
 
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!email || !isValidEmail(email)) {
     return c.json({ error: 'Valid email is required' }, 400)
   }
 
-  const db = c.env.DB
-  const tokenId = crypto.randomUUID()
-  const token = crypto.randomUUID()
-  const code = String(Math.floor(Math.random() * 1000000)).padStart(6, '0')
-  const now = new Date()
-  const expiresAt = new Date(now.getTime() + TOKEN_EXPIRY_MINUTES * 60 * 1000)
-
-  await db
-    .prepare(
-      'INSERT INTO auth_tokens (id, email, token, code, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  const apiKey = c.env.RESEND_API_KEY
+  if (!apiKey) {
+    return c.json(
+      { error: 'Email sign-in is not set up on this server', code: 'email_not_configured' },
+      503,
     )
-    .bind(tokenId, email, token, code, expiresAt.toISOString(), now.toISOString())
-    .run()
+  }
+  const emailFrom = c.env.EMAIL_FROM
+  if (!emailFrom) {
+    return c.json({ error: 'EMAIL_FROM must be set when RESEND_API_KEY is set' }, 500)
+  }
+
+  const { token, code } = await createAuthToken(c.env.DB, email, TOKEN_EXPIRY_MINUTES)
 
   const verifyUrl = `${c.env.APP_URL}/auth/verify?token=${token}`
 
   await sendEmail({
-    apiKey: c.env.RESEND_API_KEY,
+    apiKey,
+    from: emailFrom,
     to: email,
     subject: 'Sign in to Pancakemaker',
     html: `
@@ -148,12 +176,22 @@ authRoutes.post('/verify-code', async (c) => {
   }
 
   const db = c.env.DB
+  const now = new Date().toISOString()
+  await chargeAttempt(db, email, now)
   const row = await db
     .prepare(
-      'SELECT id, email, expires_at, used_at FROM auth_tokens WHERE email = ? AND code = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1',
+      'SELECT id, email, expires_at, used_at FROM auth_tokens WHERE email = ? AND code = ? AND used_at IS NULL AND failed_attempts <= ? ORDER BY created_at DESC LIMIT 1',
     )
-    .bind(email, code)
+    .bind(email, code, MAX_FAILED_ATTEMPTS)
     .first<AuthTokenRow>()
+
+  if (!row) {
+    const outcome = await failureReason(db, email, now)
+    return c.json(
+      { error: outcome === 'locked' ? 'Too many attempts. Request a new code.' : 'Invalid code' },
+      401,
+    )
+  }
 
   const validation = validateTokenRow(row)
   if (!validation.valid) {
@@ -162,4 +200,19 @@ authRoutes.post('/verify-code', async (c) => {
 
   const result = await completeVerification(db, validation.row, c.env.JWT_SECRET)
   return c.json(result)
+})
+
+authRoutes.post('/device-code', requireAuth, async (c) => {
+  const db = c.env.DB
+  const user = await db
+    .prepare('SELECT email FROM users WHERE id = ?')
+    .bind(c.get('userId'))
+    .first<{ email: string }>()
+
+  if (!user) {
+    return c.json({ error: 'User not found' }, 404)
+  }
+
+  const { code, expiresAt } = await createAuthToken(db, user.email, TOKEN_EXPIRY_MINUTES)
+  return c.json({ email: user.email, code, expiresAt })
 })

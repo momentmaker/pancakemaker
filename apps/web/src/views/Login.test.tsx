@@ -49,4 +49,49 @@ describe('Login', () => {
     // #then
     expect(getStoredToken()).toBeNull()
   })
+
+  function mockServerWithoutEmail(): void {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: 'Email sign-in is not set up on this server',
+            code: 'email_not_configured',
+          }),
+          { status: 503 },
+        ),
+    )
+  }
+
+  function submitEmail(email: string): void {
+    fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
+      target: { value: email },
+    })
+    fireEvent.submit(screen.getByPlaceholderText('you@example.com').closest('form')!)
+  }
+
+  it('asks for a code from a signed-in device when the server has no email', async () => {
+    // #given
+    mockServerWithoutEmail()
+    renderWithProviders(<Login />, '/login')
+
+    // #when
+    submitEmail('you@example.com')
+
+    // #then
+    expect(await screen.findByText(/Settings → Add a device/)).toBeTruthy()
+  })
+
+  it('hides the mail app button when the server has no email', async () => {
+    // #given
+    mockServerWithoutEmail()
+    renderWithProviders(<Login />, '/login')
+
+    // #when
+    submitEmail('you@example.com')
+    await screen.findByText(/Settings → Add a device/)
+
+    // #then
+    expect(screen.queryByText('Open Mail App')).toBeNull()
+  })
 })
