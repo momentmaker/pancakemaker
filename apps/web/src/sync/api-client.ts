@@ -39,6 +39,31 @@ export function clearUserEmail(): void {
   localStorage.removeItem(USER_EMAIL_KEY)
 }
 
+export interface SignInSnapshot {
+  token: string | null
+  tokenStoredAt: string | null
+  email: string | null
+}
+
+export function snapshotSignIn(): SignInSnapshot {
+  return {
+    token: localStorage.getItem(TOKEN_KEY),
+    tokenStoredAt: localStorage.getItem(TOKEN_STORED_AT_KEY),
+    email: localStorage.getItem(USER_EMAIL_KEY),
+  }
+}
+
+function restoreItem(key: string, value: string | null): void {
+  if (value === null) localStorage.removeItem(key)
+  else localStorage.setItem(key, value)
+}
+
+export function restoreSignIn(snapshot: SignInSnapshot): void {
+  restoreItem(TOKEN_KEY, snapshot.token)
+  restoreItem(TOKEN_STORED_AT_KEY, snapshot.tokenStoredAt)
+  restoreItem(USER_EMAIL_KEY, snapshot.email)
+}
+
 export function getStoredSyncCursor(): string | null {
   return localStorage.getItem(SYNC_CURSOR_KEY)
 }

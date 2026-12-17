@@ -15,6 +15,8 @@ import {
   storeUserEmail,
   isTokenDueForRenewal,
   renewToken,
+  snapshotSignIn,
+  restoreSignIn,
 } from './api-client.js'
 import { installFakeSyncServer } from './test-sync-server.js'
 
@@ -500,5 +502,55 @@ describe('renewToken', () => {
 
     // #then
     expect(!result.success && result.status).toBe(401)
+  })
+})
+
+describe('restoreSignIn', () => {
+  it('puts back the sign-in a failed attempt replaced', () => {
+    // #given
+    storeToken('first-jwt')
+    storeUserEmail('first@example.com')
+    const snapshot = snapshotSignIn()
+    storeToken('second-jwt')
+    storeUserEmail('second@example.com')
+
+    // #when
+    restoreSignIn(snapshot)
+
+    // #then
+    expect({ token: getStoredToken(), email: getStoredUserEmail() }).toEqual({
+      token: 'first-jwt',
+      email: 'first@example.com',
+    })
+  })
+
+  it('keeps a signed-out device signed out of the same account', () => {
+    // #given
+    storeUserEmail('first@example.com')
+    const snapshot = snapshotSignIn()
+    storeToken('second-jwt')
+    storeUserEmail('second@example.com')
+
+    // #when
+    restoreSignIn(snapshot)
+
+    // #then
+    expect({ token: getStoredToken(), email: getStoredUserEmail() }).toEqual({
+      token: null,
+      email: 'first@example.com',
+    })
+  })
+
+  it('keeps the renewal timing of the restored token', () => {
+    // #given
+    localStorage.setItem('pancakemaker_jwt', 'first-jwt')
+    const snapshot = snapshotSignIn()
+    storeToken('second-jwt')
+
+    // #when
+    restoreSignIn(snapshot)
+
+    // #then
+    expect(isTokenDueForRenewal()).toBe(true)
   })
 })

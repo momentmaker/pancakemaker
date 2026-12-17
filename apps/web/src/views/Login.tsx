@@ -8,8 +8,8 @@ import {
   storeToken,
   storeUserEmail,
   getStoredUserEmail,
-  clearToken,
-  clearUserEmail,
+  snapshotSignIn,
+  restoreSignIn,
 } from '../sync/api-client'
 import { useSync } from '../sync/SyncContext'
 import { useDatabase } from '../db/DatabaseContext'
@@ -76,6 +76,7 @@ export function Login() {
       return
     }
 
+    const previousSignIn = snapshotSignIn()
     storeToken(result.data.token)
     storeUserEmail(result.data.user.email)
     setVerifying(false)
@@ -85,8 +86,7 @@ export function Login() {
       await reconcileAfterAuth(db, result.data.user)
       await forceSync()
     } catch (err) {
-      clearToken()
-      clearUserEmail()
+      restoreSignIn(previousSignIn)
       setError(
         err instanceof AccountSwitchBlockedError
           ? err.message
