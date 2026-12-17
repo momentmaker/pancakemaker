@@ -2,7 +2,7 @@
 
 _Stack your expenses. Keep your data._
 
-Pancakemaker is an open-source expense tracker for personal and business spending. It works offline and stores your ledger in your browser. Install it on mobile or desktop as a PWA, and turn on cloud sync with email sign-in if you want to use the same ledger on multiple devices.
+Pancakemaker is an open-source expense tracker for personal and business spending. It works offline and stores your ledger in your browser. Install it on mobile or desktop as a PWA, and turn on cloud sync with email sign-in if you want to use the same ledger on multiple devices. Or run your own copy on your free Cloudflare account.
 
 [Open Pancakemaker](https://pancakemaker.com/) · [Try the demo](https://demo.pancakemaker.com/) · [Read the changelog](CHANGELOG.md)
 
@@ -30,6 +30,29 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 - **Export records.** Download CSV or JSON for a date range, or export a Tax Envelope containing business expenses and personal expenses tagged `+deductible`.
 - **Back up and restore.** Download a full `.pancake` backup, including recurring history and purchase reviews. Restore it on another device or merge it into an existing ledger.
 
+## Run your own Pancakemaker
+
+You can run a private copy on your own free Cloudflare account, with your own app address, sync server and database. Nothing goes through pancakemaker.com, and you don't need a domain or an email service.
+
+**Ask your AI agent.** Paste this into Claude Code, Codex, Cursor or a similar tool:
+
+```
+Set up my own Pancakemaker on my Cloudflare account.
+Clone https://github.com/momentmaker/pancakemaker if it isn't already here,
+read SELF_HOSTING.md, and follow its "For AI agents" section.
+Ask me before installing anything or creating anything that costs money.
+```
+
+**Or run three commands.** You need git, Node 22 and a free Cloudflare account.
+
+```bash
+git clone https://github.com/momentmaker/pancakemaker.git
+cd pancakemaker && npm install
+npm run setup
+```
+
+Setup logs you in to Cloudflare in your browser, creates everything and prints a sign-in link. Run `npm run doctor` to check on it, and `git pull && npm run setup` to update. [SELF_HOSTING.md](SELF_HOSTING.md) covers adding devices and family members, email sign-in, custom domains, costs and troubleshooting.
+
 ## Tech Stack
 
 | Layer              | Technology                                           |
@@ -41,154 +64,83 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 | Build              | Turborepo (npm workspaces), Vite, Vitest             |
 | Auth               | Magic link emails via Resend                         |
 
-## Project Structure
+## Development
 
-```
-pancakemaker/
-├── apps/
-│   └── web/              # React PWA frontend
-│       └── src/
-│           ├── components/   # Reusable UI (Button, Card, Modal, Badge, etc.)
-│           ├── db/           # SQLite queries, migrations, database interface
-│           ├── hooks/        # React hooks (useExpenses, useCategories, usePanels)
-│           ├── sync/         # Sync engine, API client, SyncContext
-│           ├── views/        # Page components (Dashboard, RouteView, Settings)
-│           └── lib/          # Utilities (export, formatting)
-├── workers/
-│   └── api/              # Cloudflare Worker backend
-│       └── src/
-│           ├── index.ts      # Hono routes (auth, sync, currency)
-│           └── middleware/    # JWT auth middleware
-├── packages/
-│   └── shared/           # Shared types, Zod schemas, constants
-├── turbo.json
-└── package.json
-```
-
-## Prerequisites
+### Prerequisites
 
 - Node.js 22, the version used in CI
 - npm 10 or later
 
-For cloud sync and self-hosting the backend:
-
-- A [Cloudflare](https://dash.cloudflare.com/) account (free tier works)
-- A [Resend](https://resend.com/) account for magic link emails
-
-## Getting Started
-
-### 1. Clone and install
+### Get started
 
 ```bash
 git clone https://github.com/momentmaker/pancakemaker.git
 cd pancakemaker
 npm install
-```
-
-### 2. Build shared packages
-
-```bash
 npm run build
-```
-
-### 3. Start development servers
-
-```bash
 npm run dev
 ```
 
-This starts both the Vite dev server (frontend at `http://localhost:5173`) and the Wrangler dev server (API at `http://localhost:8787`).
+`npm run dev` starts the Vite dev server at `http://localhost:5173` and the Wrangler dev server at `http://localhost:8787`. The frontend works fully offline without the API; sync needs the backend.
 
-The frontend works fully offline without the API — sync features require the backend.
-
-### 4. Run tests
+Run the tests with `npm run test`, or one workspace at a time:
 
 ```bash
-npm run test
+npm run test -w @pancakemaker/web
+npm run test -w @pancakemaker/api
+npm run test -w @pancakemaker/shared
+npm run test -w @pancakemaker/selfhost
 ```
 
-## Self-Hosting
+### Project structure
 
-### Frontend only (no sync)
-
-The frontend is a static PWA. Build and deploy to any static host:
-
-```bash
-npm run build
+```
+pancakemaker/
+├── apps/
+│   └── web/                  # React PWA frontend
+│       └── src/
+│           ├── components/   # Reusable UI
+│           ├── db/           # SQLite queries, migrations, database interface
+│           ├── demo/         # Demo personas and sample data
+│           ├── hooks/        # React hooks
+│           ├── lib/          # Utilities (export, import, formatting)
+│           ├── sync/         # Sync engine, API client, SyncContext
+│           └── views/        # Page components
+├── workers/
+│   └── api/                  # Cloudflare Worker backend
+│       ├── migrations/       # D1 migrations
+│       └── src/
+│           ├── index.ts      # Hono app
+│           ├── routes/       # auth, sync, currency
+│           ├── lib/          # JWT, email, sign-in codes
+│           └── middleware/   # JWT auth middleware
+├── packages/
+│   ├── shared/               # Shared types, Zod schemas, constants, sign-in codes
+│   └── selfhost/             # npm run setup, doctor and sign-in-link
+├── SELF_HOSTING.md
+├── turbo.json
+└── package.json
 ```
 
-The output is in `apps/web/dist/`. Deploy to Cloudflare Pages, Netlify, Vercel, or serve with any static file server.
-
-Without the API, the app works entirely locally — all data stays in the browser's IndexedDB.
-
-### Full stack (with sync)
-
-#### 1. Create a Cloudflare D1 database
-
-```bash
-cd workers/api
-npx wrangler d1 create pancakemaker
-```
-
-Update `wrangler.toml` with the returned `database_id`.
-
-#### 2. Run D1 migrations
-
-```bash
-npx wrangler d1 migrations apply pancakemaker
-```
-
-#### 3. Set secrets
-
-```bash
-npx wrangler secret put JWT_SECRET
-npx wrangler secret put RESEND_API_KEY
-```
-
-#### 4. Configure production vars
-
-In `wrangler.toml`, update for production:
-
-```toml
-[vars]
-ENVIRONMENT = "production"
-APP_URL = "https://your-frontend-domain.com"
-```
-
-#### 5. Deploy the worker
-
-```bash
-npx wrangler deploy
-```
-
-#### 6. Point the frontend at your API
-
-Set `VITE_API_URL` to your deployed Worker URL before building the frontend.
-
-## Contributing
-
-### Development workflow
+### Workflow
 
 1. Fork the repo and create a feature branch
-2. Install dependencies: `npm install`
-3. Build once to compile shared types: `npm run build`
-4. Start dev servers: `npm run dev`
-5. Make changes, write tests
-6. Run the full test suite: `npm run test`
-7. Format code: `npm run format`
-8. Commit with a clear message explaining "why"
-9. Open a pull request
+2. Make changes and write tests
+3. Run the full test suite: `npm run test`
+4. Format code: `npm run format`
+5. Commit with a clear message explaining "why"
+6. Open a pull request
 
 ### Code style
 
-- **Formatting** — Prettier with single quotes, no semicolons, trailing commas. Run `npm run format` before committing
-- **TypeScript** — Strict mode. No `any` without justification. Prefer `unknown` over `any`
-- **Testing** — Vitest with BDD-style comments (`#given`, `#when`, `#then`). Test behavior, not implementation
-- **Naming** — PascalCase for types/components, camelCase for functions/variables, kebab-case for files
+- **Formatting:** Prettier with single quotes, no semicolons and trailing commas. Run `npm run format` before committing.
+- **TypeScript:** strict mode. No `any` without justification. Prefer `unknown` over `any`.
+- **Testing:** Vitest with BDD-style comments (`#given`, `#when`, `#then`). Test behavior, not implementation.
+- **Naming:** PascalCase for types and components, camelCase for functions and variables, kebab-case for files.
 
 ### Database migrations
 
-Migrations are versioned and **immutable once applied**. The browser records applied version numbers in `schema_migrations` and skips them on subsequent loads.
+The browser database and the D1 database each have versioned migrations that are **immutable once applied**.
 
 - **Never** modify an existing migration
 - **Always** add a new migration with the next version number
@@ -199,17 +151,9 @@ Migrations are versioned and **immutable once applied**. The browser records app
 
 - Composition over inheritance
 - Single responsibility per function
-- Explicit data flow — no singletons or global state
-- Test-driven when possible — write the test first
-- Match existing patterns — find 3 similar examples in the codebase before implementing
-
-### Running specific workspace tests
-
-```bash
-npm run test -w @pancakemaker/web
-npm run test -w @pancakemaker/api
-npm run test -w @pancakemaker/shared
-```
+- Explicit data flow, with no singletons or global state
+- Test-driven when possible: write the test first
+- Match existing patterns: find 3 similar examples in the codebase before implementing
 
 ## License
 
