@@ -94,4 +94,58 @@ describe('Login', () => {
     // #then
     expect(screen.queryByText('Open Mail App')).toBeNull()
   })
+
+  function chooseDeviceCode(email: string): void {
+    fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
+      target: { value: email },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'I have a code from another device' }))
+  }
+
+  it('goes straight to code entry when the person has a code from another device', async () => {
+    // #given
+    renderWithProviders(<Login />, '/login')
+
+    // #when
+    chooseDeviceCode('you@example.com')
+
+    // #then
+    expect(await screen.findByText('Enter the code from your other device')).toBeTruthy()
+  })
+
+  it('sends no email when the person has a code from another device', async () => {
+    // #given
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    renderWithProviders(<Login />, '/login')
+
+    // #when
+    chooseDeviceCode('you@example.com')
+    await screen.findByText('Enter the code from your other device')
+
+    // #then
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('asks for the email before going to code entry', () => {
+    // #given
+    renderWithProviders(<Login />, '/login')
+
+    // #when
+    chooseDeviceCode('')
+
+    // #then
+    expect(screen.getByText(/Enter the email you use on your other device/)).toBeTruthy()
+  })
+
+  it('shows which email the code is for when the server has no email', async () => {
+    // #given
+    mockServerWithoutEmail()
+    renderWithProviders(<Login />, '/login')
+
+    // #when
+    submitEmail('you@example.com')
+
+    // #then
+    expect(await screen.findByText('you@example.com')).toBeTruthy()
+  })
 })

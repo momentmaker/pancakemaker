@@ -81,8 +81,8 @@ export function AddDevicePanel() {
       </p>
       <p className="mt-2 text-xs text-text-muted">Expires in {formatCountdown(remaining)}</p>
       <p className="mt-3 text-xs text-text-secondary">
-        On the new device, choose Sign in, enter{' '}
-        <span className="text-text-primary">{state.deviceCode.email}</span>, then this code.
+        On the new device, choose Sign in, then “I have a code from another device”. Use{' '}
+        <span className="text-text-primary">{state.deviceCode.email}</span> and this code.
       </p>
     </div>
   )

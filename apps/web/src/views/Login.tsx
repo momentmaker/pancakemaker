@@ -1,5 +1,6 @@
 import { useState, useRef, type FormEvent, type KeyboardEvent, type ClipboardEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { isValidEmail } from '@pancakemaker/shared'
 import {
   requestMagicLink,
   verifyCode,
@@ -15,11 +16,13 @@ import { reconcileAfterAuth, AccountSwitchBlockedError } from '../sync/reconcile
 
 const CODE_LENGTH = 6
 
+type CodeSource = 'email' | 'device' | 'server-without-email'
+
 export function Login() {
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [sent, setSent] = useState(false)
-  const [emailUnavailable, setEmailUnavailable] = useState(false)
+  const [codeSource, setCodeSource] = useState<CodeSource>('email')
   const [error, setError] = useState<string | null>(null)
   const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(''))
   const [verifying, setVerifying] = useState(false)
@@ -37,13 +40,24 @@ export function Login() {
 
     setLoading(false)
     if (result.success) {
+      setCodeSource('email')
       setSent(true)
     } else if (result.code === EMAIL_NOT_CONFIGURED) {
-      setEmailUnavailable(true)
+      setCodeSource('server-without-email')
       setSent(true)
     } else {
       setError(result.error)
     }
+  }
+
+  function startDeviceCodeEntry(): void {
+    if (!isValidEmail(email.trim())) {
+      setError('Enter the email you use on your other device first.')
+      return
+    }
+    setError(null)
+    setCodeSource('device')
+    setSent(true)
   }
 
   async function submitCode(allDigits: string[]): Promise<void> {
@@ -127,7 +141,7 @@ export function Login() {
 
   function resetToEmail(): void {
     setSent(false)
-    setEmailUnavailable(false)
+    setCodeSource('email')
     setEmail('')
     setDigits(Array(CODE_LENGTH).fill(''))
     setError(null)
@@ -151,25 +165,43 @@ export function Login() {
               <p className="text-sm text-text-secondary">Syncing your data...</p>
             ) : (
               <>
-                {emailUnavailable ? (
-                  <>
-                    <p className="text-sm text-text-primary">Enter a sign-in code</p>
-                    <p className="mt-1 text-xs text-text-muted">
-                      This server doesn’t send email. On a device that’s already signed in, open
-                      Settings → Add a device, then enter the code here.
-                    </p>
-                    <p className="mt-2 text-xs text-text-muted">
-                      No signed-in device yet? Whoever set up this server can create a sign-in link
-                      for you.
-                    </p>
-                  </>
-                ) : (
+                {codeSource === 'email' && (
                   <>
                     <p className="text-sm text-text-primary">Enter the code from your email</p>
                     <p className="mt-1 text-xs text-text-muted">
                       We sent a code to <span className="text-text-primary">{email}</span>
                     </p>
                   </>
+                )}
+                {codeSource === 'device' && (
+                  <>
+                    <p className="text-sm text-text-primary">
+                      Enter the code from your other device
+                    </p>
+                    <p className="mt-1 text-xs text-text-muted">
+                      On a device that’s already signed in, open Settings → Add a device.
+                    </p>
+                  </>
+                )}
+                {codeSource === 'server-without-email' && (
+                  <>
+                    <p className="text-sm text-text-primary">Enter a sign-in code</p>
+                    <p className="mt-1 text-xs text-text-muted">
+                      This server doesn’t send email. On a device that’s already signed in, open
+                      Settings → Add a device, then enter the code here.
+                    </p>
+                  </>
+                )}
+                {codeSource !== 'email' && (
+                  <p className="mt-2 text-xs text-text-muted">
+                    Signing in as <span className="text-text-primary">{email}</span>
+                  </p>
+                )}
+                {codeSource === 'server-without-email' && (
+                  <p className="mt-2 text-xs text-text-muted">
+                    No signed-in device yet? Whoever set up this server can create a sign-in link
+                    for you.
+                  </p>
                 )}
 
                 <div className="mt-6 flex justify-center gap-2">
@@ -196,7 +228,7 @@ export function Login() {
                 {verifying && <p className="mt-4 text-xs text-text-muted">Verifying...</p>}
                 {error && <p className="mt-4 text-xs text-red-400">{error}</p>}
 
-                {!emailUnavailable && (
+                {codeSource === 'email' && (
                   <a
                     href="mailto:"
                     className="mt-4 inline-block rounded-md border border-border-dim px-4 py-2 text-sm text-text-secondary transition-colors hover:border-neon-cyan hover:text-neon-cyan"
@@ -237,6 +269,14 @@ export function Login() {
                 className="mt-4 w-full rounded-md bg-neon-cyan px-4 py-2.5 text-sm font-semibold text-bg-primary transition-colors hover:bg-neon-cyan/80 disabled:opacity-40"
               >
                 {loading ? 'Sending...' : 'Send Magic Link'}
+              </button>
+              <button
+                type="button"
+                onClick={startDeviceCodeEntry}
+                disabled={loading}
+                className="mt-3 w-full text-xs text-neon-cyan hover:underline disabled:opacity-40"
+              >
+                I have a code from another device
               </button>
             </form>
           </>
