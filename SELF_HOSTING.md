@@ -125,7 +125,7 @@ Start with `npm run doctor`.
 | Doctor: `API accepts the app` failed                 | The app address changed, for example to a custom domain. Run `npm run setup -- --app-url https://…`.                                                          |
 | Sign-in says the code expired                        | Codes from **Add a device** last 15 minutes, and links from `sign-in-link` last 60. Make a new one.                                                           |
 | `Too many attempts. Request a new code.`             | Make a new code from **Add a device** or `npm run sign-in-link`.                                                                                              |
-| The app says **Signed out**                          | The device went unused for 90 days. Choose **Sign in again**, then use **Add a device** on another device or `npm run sign-in-link`.                          |
+| The app says **Signed out**                          | Usually the device went unused for 90 days. Choose **Sign in again**, then use **Add a device** on another device or `npm run sign-in-link`.                  |
 | Sync errors mentioning D1's free tier daily limit    | Wait until midnight UTC, or move to Cloudflare's Workers Paid plan.                                                                                           |
 
 ## Removing it

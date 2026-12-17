@@ -75,15 +75,17 @@ export function createSyncEngine(db: Database): SyncEngine {
     for (const fn of listeners) fn(status)
   }
 
-  async function renewIfDue(): Promise<void> {
-    if (!isTokenDueForRenewal()) return
+  async function renewIfDue(token: string): Promise<string> {
+    if (!isTokenDueForRenewal()) return token
     const result = await renewToken()
-    if (result.success) {
-      storeToken(result.data.token)
-      return
+    if (!result.success) {
+      throwIfSignedOut(result)
+      console.log('[sync] token renewal failed:', result.error)
+      return token
     }
-    throwIfSignedOut(result)
-    console.log('[sync] token renewal failed:', result.error)
+    if (getStoredToken() !== token) return token
+    storeToken(result.data.token)
+    return result.data.token
   }
 
   async function push(): Promise<boolean> {
@@ -217,7 +219,8 @@ export function createSyncEngine(db: Database): SyncEngine {
       setStatus('offline')
       return
     }
-    if (!getStoredToken()) {
+    const storedToken = getStoredToken()
+    if (!storedToken) {
       setStatus(statusWithoutToken())
       return
     }
@@ -238,8 +241,9 @@ export function createSyncEngine(db: Database): SyncEngine {
     setStatus('pending')
     console.log('[sync] starting sync cycle')
 
+    let cycleToken = storedToken
     try {
-      await renewIfDue()
+      cycleToken = await renewIfDue(cycleToken)
       const pushOk = await push()
       const pullOk = await pull()
 
@@ -263,7 +267,12 @@ export function createSyncEngine(db: Database): SyncEngine {
       }
     } catch (err) {
       if (err instanceof SignedOutError) {
-        markSignedOut()
+        if (getStoredToken() === cycleToken) {
+          markSignedOut()
+        } else {
+          setStatus('pending')
+          scheduleRetry(SYNC_CATCHUP_MS)
+        }
         return
       }
       consecutiveFailures++
@@ -282,7 +291,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     console.log('[sync] the server rejected this device’s sign-in; signing out')
     clearToken()
     clearRetryTimer()
-    setStatus('signed-out')
+    setStatus(statusWithoutToken())
   }
 
   function handleOffline(): void {

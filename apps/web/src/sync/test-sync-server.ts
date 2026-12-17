@@ -8,13 +8,15 @@ export interface FakeSyncServer {
   reviewPullCursors: (string | null)[]
   renewals: number
   renewalStatus: number
-  rejectToken: boolean
+  rejectedPaths: string[]
+  onRequest?: (path: string) => void
 }
 
 interface FakeSyncServerOptions {
   pageSize?: number
   pushTimestamp?: string
   failPullNumber?: number
+  failPullStatus?: number
 }
 
 function compareStrings(a: string, b: string): number {
@@ -42,13 +44,14 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
     reviewPullCursors: [],
     renewals: 0,
     renewalStatus: 200,
-    rejectToken: false,
+    rejectedPaths: [],
   }
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input))
+    server.onRequest?.(url.pathname)
 
-    if (server.rejectToken) {
+    if (server.rejectedPaths.includes(url.pathname)) {
       return jsonResponse({ error: 'Invalid or expired token' }, 401)
     }
 
@@ -78,7 +81,7 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
       const cursors = reviewsOnly ? server.reviewPullCursors : server.pullCursors
       cursors.push(cursor)
       if (server.pullCursors.length === options.failPullNumber) {
-        return jsonResponse({ error: 'Server error' }, 500)
+        return jsonResponse({ error: 'Server error' }, options.failPullStatus ?? 500)
       }
       const [timestamp, id] = splitCursor(cursor)
       const page = [...server.entries]

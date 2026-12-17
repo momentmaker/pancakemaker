@@ -18,6 +18,8 @@ import { installFakeSyncServer } from './test-sync-server.js'
 import {
   getStoredSyncCursor,
   getStoredToken,
+  getStoredUserEmail,
+  clearToken,
   markReviewHistorySynced,
   storeSyncCursor,
   storeToken,
@@ -720,6 +722,11 @@ describe('sync cursor', () => {
 
 describe('staying signed in', () => {
   const DAY_MS = 24 * 60 * 60 * 1000
+  const EVERY_PATH = ['/auth/refresh', '/sync/push', '/sync/pull']
+
+  beforeEach(() => {
+    storeUserEmail('test@example.com')
+  })
 
   function storeTokenDaysAgo(days: number): void {
     vi.useFakeTimers({ now: Date.now() - days * DAY_MS, toFake: ['Date'] })
@@ -792,7 +799,7 @@ describe('staying signed in', () => {
 
   it('signs out when the server rejects the token during a push', async () => {
     // #given
-    installFakeSyncServer().rejectToken = true
+    installFakeSyncServer().rejectedPaths = ['/sync/push']
     storeToken('test-token')
     await logSyncEntry(db, userId, 'expenses', 'exp-1', 'create', { amount: 1000 })
     const engine = onlineEngine()
@@ -807,7 +814,7 @@ describe('staying signed in', () => {
 
   it('signs out when the server rejects the token during a pull', async () => {
     // #given
-    installFakeSyncServer().rejectToken = true
+    installFakeSyncServer().rejectedPaths = ['/sync/pull']
     storeToken('test-token')
     const engine = onlineEngine()
 
@@ -821,7 +828,7 @@ describe('staying signed in', () => {
 
   it('signs out when the server rejects the token while recovering review history', async () => {
     // #given
-    installFakeSyncServer().rejectToken = true
+    installFakeSyncServer().rejectedPaths = ['/sync/pull']
     storeToken('test-token')
     localStorage.removeItem('pancakemaker_review_history')
     storeSyncCursor('2026-01-01T00:00:00.000Z|entry-1')
@@ -837,7 +844,7 @@ describe('staying signed in', () => {
 
   it('forgets a token the server rejected', async () => {
     // #given
-    installFakeSyncServer().rejectToken = true
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
     storeToken('test-token')
     const engine = onlineEngine()
 
@@ -852,7 +859,7 @@ describe('staying signed in', () => {
   it('stops retrying once signed out', async () => {
     // #given
     vi.useFakeTimers()
-    installFakeSyncServer().rejectToken = true
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
     storeToken('test-token')
     const engine = onlineEngine()
     await engine.sync()
@@ -868,9 +875,6 @@ describe('staying signed in', () => {
   })
 
   it('starts signed out when this device belongs to an account but holds no token', () => {
-    // #given
-    storeUserEmail('test@example.com')
-
     // #when
     const engine = onlineEngine()
 
@@ -881,7 +885,6 @@ describe('staying signed in', () => {
 
   it('stays signed out when asked to sync without a token', async () => {
     // #given
-    storeUserEmail('test@example.com')
     const engine = onlineEngine()
 
     // #when
@@ -894,7 +897,6 @@ describe('staying signed in', () => {
 
   it('shows signed out when the connection returns without a token', () => {
     // #given
-    storeUserEmail('test@example.com')
     const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     const engine = createSyncEngine(db)
     engine.start()
@@ -911,11 +913,11 @@ describe('staying signed in', () => {
   it('syncs again after signing back in', async () => {
     // #given
     const server = installFakeSyncServer()
-    server.rejectToken = true
+    server.rejectedPaths = EVERY_PATH
     storeToken('test-token')
     const engine = onlineEngine()
     await engine.sync()
-    server.rejectToken = false
+    server.rejectedPaths = []
     storeToken('new-token')
 
     // #when
@@ -924,5 +926,129 @@ describe('staying signed in', () => {
     // #then
     expect(engine.getStatus()).toBe('synced')
     engine.stop()
+  })
+
+  it('signs out when the server rejects the token on a later pull page', async () => {
+    // #given
+    const server = installFakeSyncServer({ pageSize: 1, failPullNumber: 2, failPullStatus: 401 })
+    server.entries.push(
+      remoteCategoryEntry('cat-1', '2026-01-01T00:00:00.000Z'),
+      remoteCategoryEntry('cat-2', '2026-01-02T00:00:00.000Z'),
+    )
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    engine.stop()
+  })
+
+  it('keeps the account email after the server rejects the token', async () => {
+    // #given
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredUserEmail()).toBe('test@example.com')
+    engine.stop()
+  })
+
+  it('falls back to local mode when a rejected token had no account email', async () => {
+    // #given
+    localStorage.removeItem('pancakemaker_user_email')
+    installFakeSyncServer().rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(engine.getStatus()).toBe('local')
+    engine.stop()
+  })
+
+  it('pushes changes made while signed out after signing back in', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.rejectedPaths = EVERY_PATH
+    storeToken('test-token')
+    const engine = onlineEngine()
+    await engine.sync()
+    await logSyncEntry(db, userId, 'expenses', 'exp-offline', 'create', { amount: 1000 })
+    server.rejectedPaths = []
+    storeToken('new-token')
+
+    // #when
+    await engine.sync(true)
+
+    // #then
+    expect(server.entries.map((e) => e.record_id)).toContain('exp-offline')
+    engine.stop()
+  })
+
+  it('does not bring back a token cleared while it was being renewed', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.onRequest = (path) => {
+      if (path === '/auth/refresh') clearToken()
+    }
+    storeTokenDaysAgo(2)
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredToken()).toBeNull()
+    engine.stop()
+  })
+
+  it('keeps a sign-in that finished while a rejected request was in flight', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    server.rejectedPaths = ['/sync/pull']
+    server.onRequest = (path) => {
+      if (path === '/sync/pull') storeToken('new-token')
+    }
+    storeToken('test-token')
+    const engine = onlineEngine()
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(getStoredToken()).toBe('new-token')
+    engine.stop()
+  })
+
+  it('syncs with a sign-in that finished while a rejected request was in flight', async () => {
+    // #given
+    vi.useFakeTimers()
+    const server = installFakeSyncServer()
+    server.rejectedPaths = ['/sync/pull']
+    server.onRequest = (path) => {
+      if (path === '/sync/pull') storeToken('new-token')
+    }
+    storeToken('test-token')
+    const engine = onlineEngine()
+    await engine.sync()
+    server.rejectedPaths = []
+    server.onRequest = undefined
+
+    // #when
+    await vi.advanceTimersByTimeAsync(5_000)
+
+    // #then
+    expect(engine.getStatus()).toBe('synced')
+    engine.stop()
+    vi.useRealTimers()
   })
 })
