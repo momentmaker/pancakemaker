@@ -75,7 +75,7 @@ export function CloudSyncCard() {
             </div>
           </div>
           <div className="mt-3">
-            <AddDevicePanel />
+            <AddDevicePanel onSignInRejected={() => void forceSync()} />
           </div>
         </div>
       ) : (

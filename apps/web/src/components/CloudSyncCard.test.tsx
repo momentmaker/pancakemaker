@@ -60,6 +60,22 @@ describe('CloudSyncCard when this device was signed out', () => {
 })
 
 describe('CloudSyncCard when signed in', () => {
+  it('shows signed out when making a device code finds the sign-in rejected', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    storeToken('test-token')
+    storeUserEmail('you@example.com')
+    renderCard()
+    await screen.findByText('All changes synced.')
+    server.rejectedPaths = ['/auth/device-code', '/auth/refresh', '/sync/push', '/sync/pull']
+
+    // #when
+    fireEvent.click(screen.getByRole('button', { name: 'Add a device' }))
+
+    // #then
+    expect(await screen.findByRole('button', { name: 'Sign in again' })).toBeInTheDocument()
+  })
+
   it('offers codes for new devices', () => {
     // #given
     storeToken('test-token')

@@ -18,7 +18,7 @@ function formatCountdown(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
 
-export function AddDevicePanel() {
+export function AddDevicePanel({ onSignInRejected }: { onSignInRejected: () => void }) {
   const [state, setState] = useState<PanelState>({ status: 'idle' })
   const [now, setNow] = useState(() => Date.now())
 
@@ -31,6 +31,7 @@ export function AddDevicePanel() {
   async function requestCode(): Promise<void> {
     setState({ status: 'loading' })
     const result = await createDeviceCode()
+    if (!result.success && result.status === 401) onSignInRejected()
     setNow(Date.now())
     setState(
       result.success
