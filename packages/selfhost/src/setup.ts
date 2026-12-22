@@ -208,13 +208,15 @@ async function resolveKey(
   deps: SetupDeps,
   workerName: string,
   key: ServiceKey,
+  envReplacesStored: boolean,
 ): Promise<string | undefined> {
   const provided = deps.env[key.secret]
-  if (provided) return provided
+  if (provided && envReplacesStored) return provided
   const stored =
     (await deps.wrangler.workerExists(workerName)) &&
     (await deps.wrangler.listSecrets(workerName)).includes(key.secret)
   if (stored) return undefined
+  if (provided) return provided
   return askSecretOrFail(
     deps.prompter,
     `${key.label} (hidden): `,
@@ -413,7 +415,11 @@ async function ensureSecrets(
     await deps.wrangler.putSecret(workerName, 'JWT_SECRET', deps.generateSecret())
   }
   for (const [name, value] of Object.entries(keys)) {
-    if (value) await deps.wrangler.putSecret(workerName, name, value)
+    if (!value) continue
+    await deps.wrangler.putSecret(workerName, name, value)
+    if (name === ANTHROPIC.secret && existing.includes(name)) {
+      deps.log(`  Replaced the stored ${ANTHROPIC.label}`)
+    }
   }
 }
 
@@ -482,10 +488,12 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     connectAccount(deps, options, saved),
   )
   const resendKey = answers.emailEnabled
-    ? await runStep(deps, 'Email settings', () => resolveKey(deps, names.workerName, RESEND))
+    ? await runStep(deps, 'Email settings', () => resolveKey(deps, names.workerName, RESEND, true))
     : undefined
   const anthropicKey = receipts.receiptScanning
-    ? await runStep(deps, 'Receipt scanning', () => resolveKey(deps, names.workerName, ANTHROPIC))
+    ? await runStep(deps, 'Receipt scanning', () =>
+        resolveKey(deps, names.workerName, ANTHROPIC, options.withScanning === true),
+      )
     : undefined
   if (!options.useExisting) {
     await runStep(deps, 'Name check', () =>

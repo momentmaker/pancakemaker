@@ -622,6 +622,86 @@ describe('receipts', () => {
     expect(wrangler.calls).not.toContain('putSecret ANTHROPIC_API_KEY')
   })
 
+  describe('a later run with a different Anthropic key in the environment', () => {
+    const OTHER_KEY = 'other-key'
+
+    async function rerun(options: CliOptions) {
+      const wrangler = new FakeWrangler()
+      const memory = createMemoryFiles()
+      await runSetup(makeDeps(wrangler, memory.api, KEY_ENV), SCANNING)
+      wrangler.workers.add('pancakemaker-api')
+      wrangler.calls = []
+      const lines: string[] = []
+      await runSetup(
+        makeDeps(wrangler, memory.api, {
+          env: { ANTHROPIC_API_KEY: OTHER_KEY },
+          log: (line) => lines.push(line),
+        }),
+        options,
+      )
+      return { wrangler, output: lines.join('\n') }
+    }
+
+    it('keeps the stored key on a plain update', async () => {
+      // #when
+      const { wrangler } = await rerun(OPTIONS)
+
+      // #then
+      expect(wrangler.calls).not.toContain('putSecret ANTHROPIC_API_KEY')
+    })
+
+    it('replaces it with --with-scanning, and says so without showing it', async () => {
+      // #when
+      const { wrangler, output } = await rerun({ ...OPTIONS, withScanning: true })
+
+      // #then
+      expect(wrangler.calls).toContain('putSecret ANTHROPIC_API_KEY')
+      expect(output).toContain('Replaced the stored Anthropic API key')
+      expect(output).not.toContain(OTHER_KEY)
+    })
+  })
+
+  it('takes the key from the environment when the Worker has none', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api, KEY_ENV), SCANNING)
+    wrangler.workers.add('pancakemaker-api')
+    wrangler.secrets.get('pancakemaker-api')?.delete('ANTHROPIC_API_KEY')
+    wrangler.calls = []
+    const lines: string[] = []
+
+    // #when
+    await runSetup(
+      makeDeps(wrangler, memory.api, { ...KEY_ENV, log: (line) => lines.push(line) }),
+      OPTIONS,
+    )
+
+    // #then
+    expect(wrangler.calls).toContain('putSecret ANTHROPIC_API_KEY')
+    expect(lines.join('\n')).not.toContain('Replaced')
+  })
+
+  it('still updates the Resend key from the environment on a plain update', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    const env = { env: { RESEND_API_KEY: 're_test' } }
+    await runSetup(makeDeps(wrangler, memory.api, env), {
+      ...FIRST_RUN,
+      withEmail: true,
+      emailFrom: 'Ledger <signin@example.org>',
+    })
+    wrangler.workers.add('pancakemaker-api')
+    wrangler.calls = []
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api, env), OPTIONS)
+
+    // #then
+    expect(wrangler.calls).toContain('putSecret RESEND_API_KEY')
+  })
+
   it('ignores a key in the environment when scanning is off', async () => {
     // #given
     const wrangler = new FakeWrangler()
