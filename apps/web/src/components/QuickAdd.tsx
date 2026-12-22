@@ -3,6 +3,7 @@ import { Modal } from './Modal'
 import { Button } from './Button'
 import { FormInput, FormSelect } from './FormInput'
 import { BuyAgainPicker } from './ExpenseReviewControls'
+import { pickDefaultPanel } from '../lib/default-panel'
 import { formatCostPerUse, parseUseCount, type BuyAgain } from '../lib/expense-review'
 import type { CategoryRow, PanelRow } from '../db/queries'
 import type { NewExpenseInput } from '../db/save-expense'
@@ -28,17 +29,6 @@ interface QuickAddProps {
   autoFocusField?: 'amount' | 'category'
   prefill?: QuickAddPrefill
   routeLabel?: string
-}
-
-function pickDefaultPanel(panels: PanelRow[] | undefined, routeId: string): PanelRow | undefined {
-  if (!panels) return undefined
-  let fallback: PanelRow | undefined
-  for (const p of panels) {
-    if (p.route_id !== routeId || p.is_archived !== 0) continue
-    if (p.is_default === 1) return p
-    if (!fallback || p.sort_order < fallback.sort_order) fallback = p
-  }
-  return fallback
 }
 
 export function QuickAdd({
