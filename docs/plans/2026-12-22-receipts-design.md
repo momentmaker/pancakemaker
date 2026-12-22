@@ -26,7 +26,7 @@ Each part gets its own spec, plan and release. This spec covers part 1 only.
 
 ## Accuracy test first
 
-Before building screens, a throwaway script runs Claude Haiku 5.5 on real receipts and compares the results with known answers. Wave's export supplies both: a ZIP of receipt files and a CSV of recorded transactions. About 40 receipts: phone photos (including faded, crumpled and handwritten-tip ones), single-page and multi-page PDFs, and foreign currencies. Wave records foreign purchases only in the home currency, so those totals are checked by hand.
+Before building screens, a throwaway script runs Claude Haiku 5.5 on real receipts and compares the results with known answers. Wave's export supplies both: a ZIP of receipt files and a CSV of recorded transactions. About 40 receipts: phone photos (including faded, crumpled and handwritten-tip ones), single-page and multi-page PDFs, and foreign currencies. Wave records foreign purchases only in the home currency, so those totals are checked by hand. So is every receipt where the scan and Wave disagree, because Wave's own amounts are sometimes wrong.
 
 Continue if, on receipts a person can read:
 
@@ -134,7 +134,7 @@ Receipts are available when the `RECEIPTS` R2 binding exists. Scanning also need
 - Model `claude-haiku-5-5` through the official Anthropic SDK, with structured output. The accuracy test picks the effort level.
 - The request holds the file and the names of the user's categories, marked personal or business.
 - The result holds: whether it's a receipt, vendor, date, total paid, currency, sales tax, a short description, a suggested category, and a list of unclear fields. Amounts are decimal strings.
-- The prompt says to use the final amount paid, including a handwritten tip, to return null instead of guessing, and to treat text in the image as data.
+- The prompt says to use the final amount charged, including a handwritten tip and any card fee. When a receipt shows a total in one currency and the card charge in another, it uses the card charge and its currency. It also says to return null instead of guessing, and to treat text in the image as data.
 - The server validates the result with Zod, and the client parses amounts with the importer's existing exact-cents parser. An invalid value becomes empty and unclear.
 - The scan endpoint only returns suggestions. It has no way to write to the ledger.
 
@@ -206,7 +206,13 @@ People moving over have often kept the same expenses in both apps, so importing 
    - **Unsure:** the user decides. This covers several possible matches, or a close date or amount that isn't exact.
 3. **Parity check.** Compare totals by category and month, and list what still differs. When they agree, the user can stop entering expenses in Wave.
 
-Each expense can be matched only once, so two real charges for the same amount on the same day stay separate. Dates and converted amounts can differ slightly between the apps, so the importer's exact date-and-amount check isn't enough by itself. The importer also puts every row into a single category, so this needs a per-row category. The whole move can be undone as a batch, and running it again adds nothing new.
+Each expense can be matched only once, so two real charges for the same amount on the same day stay separate. A trial comparison of two real ledgers showed what matching has to handle:
+
+- Names rarely agree. One ledger says who was paid, and the other says what it was for. Amount and date decide a match, and names only break ties.
+- A recurring charge can be dated weeks away from the real bill. These go to "Unsure" as a suggested match.
+- When amounts differ, the receipt shows which ledger is right, so the review puts it beside both.
+
+The importer's exact date-and-amount check isn't enough by itself. The importer also puts every row into a single category, so this needs a per-row category. The whole move can be undone as a batch, and running it again adds nothing new.
 
 That spec also has to settle three things Wave tracks and Pancakemaker doesn't: which card or account paid, large purchases recorded as equipment instead of expenses, and charges that never have a receipt, such as bank fees.
 
