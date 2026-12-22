@@ -19,7 +19,7 @@ The goal is to make Pancakemaker good enough at expenses that Wave isn't needed 
 Each part gets its own spec, plan and release. This spec covers part 1 only.
 
 1. **Receipts** (this document).
-2. **Move from Wave.** Map Wave's expense accounts to Pancakemaker categories, import expenses and receipt files, then compare totals. See "Wave parity" below.
+2. **Move from Wave.** Match Wave's expenses against the ones already in Pancakemaker, add only what's missing, attach the receipt files, then compare totals. See "Wave parity" below.
 3. **Tax Pack.** Export for any date range, refunds, business-use percentage and a monthly close.
 4. **Receipt inbox.** Email forwarding and phone sharing, landing in the tray built here.
 5. **MCP access.** Read first, then edits the user approves and can undo.
@@ -196,11 +196,17 @@ A real export confirmed the format:
 - Amounts are in the home currency only.
 - Receipt files are named `YYYY-MM-DD-Vendor.ext`, with `(1)`, `(2)` and so on for repeats. Date and vendor matched nearly every file to its expense. Repeats on the same day also need the amount.
 
-That allows three steps:
+People moving over have often kept the same expenses in both apps, so importing everything would create duplicates. The move is a comparison first:
 
 1. **Categories.** List the user's Wave expense accounts beside Pancakemaker's categories. Match them, or create the missing ones.
-2. **Import.** Bring in expenses with their own categories and attach their receipts. Today's importer puts every row into a single category, so this needs a per-row category.
-3. **Parity check.** Compare totals by category and month, and list what differs. When they agree, the user can stop entering expenses in Wave.
+2. **Compare.** Sort every business expense into one of four groups. Nothing is written until the user reviews them.
+   - **In both:** keep the Pancakemaker expense and attach Wave's receipt to it.
+   - **Only in Wave:** offer to add it, with its category and receipt.
+   - **Only in Pancakemaker:** leave it alone and list it.
+   - **Unsure:** the user decides. This covers several possible matches, or a close date or amount that isn't exact.
+3. **Parity check.** Compare totals by category and month, and list what still differs. When they agree, the user can stop entering expenses in Wave.
+
+Each expense can be matched only once, so two real charges for the same amount on the same day stay separate. Dates and converted amounts can differ slightly between the apps, so the importer's exact date-and-amount check isn't enough by itself. The importer also puts every row into a single category, so this needs a per-row category. The whole move can be undone as a batch, and running it again adds nothing new.
 
 That spec also has to settle three things Wave tracks and Pancakemaker doesn't: which card or account paid, large purchases recorded as equipment instead of expenses, and charges that never have a receipt, such as bank fees.
 
