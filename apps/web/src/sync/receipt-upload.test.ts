@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getEditableExpense, removeExpense } from '../db/expense-actions.js'
 import { getReceipt, getUnlinkedReceipts } from '../db/receipts.js'
 import { saveNewExpense } from '../db/save-expense.js'
 import { getTestDb, setupTestDb } from '../test-utils.js'
@@ -146,18 +147,20 @@ describe('uploading waiting receipts', () => {
   it('keeps a link the user makes while the upload is being refused', async () => {
     // #given
     const { db, state } = getTestDb()
-    respond = async () =>
-      new Response(JSON.stringify({ error: 'Receipt storage is full', code: 'storage_full' }), {
-        status: 413,
-      })
     const read = waitingReceipts.get
     let linking: Promise<void> | undefined
-    vi.spyOn(waitingReceipts, 'get').mockImplementationOnce(async (id) => {
-      const beforeLink = await read(id)
-      linking = linkReceipt(db, state.userId, ID, expenseId)
-      await Promise.race([linking, new Promise((resolve) => setTimeout(resolve, 50))])
-      return beforeLink
-    })
+    respond = async () => {
+      vi.spyOn(waitingReceipts, 'get').mockImplementationOnce(async (id) => {
+        const beforeLink = await read(id)
+        linking = linkReceipt(db, state.userId, ID, expenseId)
+        await Promise.race([linking, new Promise((resolve) => setTimeout(resolve, 50))])
+        return beforeLink
+      })
+      return new Response(
+        JSON.stringify({ error: 'Receipt storage is full', code: 'storage_full' }),
+        { status: 413 },
+      )
+    }
 
     // #when
     await upload()
@@ -166,5 +169,157 @@ describe('uploading waiting receipts', () => {
     // #then
     const [stopped] = await waiting()
     expect(stopped).toMatchObject({ problem: 'Receipt storage is full', expenseKey: expenseId })
+  })
+})
+
+describe('after a failed upload', () => {
+  it('sends the file again on the next call', async () => {
+    // #given
+    respond = async () => new Response('{}', { status: 500 })
+    await upload()
+    respond = async () => ok()
+
+    // #when
+    const again = await upload()
+
+    // #then
+    expect(again).toEqual([ID])
+  })
+})
+
+describe('linking when the app closed between creating the row and clearing the file', () => {
+  const rowWithFileLeft = async (expenseKey: string | null): Promise<void> => {
+    const [file] = await waiting()
+    await waitingReceipts.put({ ...file, expenseKey })
+    await upload()
+    await waitingReceipts.put({ ...file, expenseKey })
+  }
+
+  it('removes the receipt with its expense and leaves it there after the retry', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await rowWithFileLeft(null)
+    await linkReceipt(db, state.userId, ID, expenseId)
+    await removeExpense(db, state.userId, (await getEditableExpense(db, state.userId, expenseId))!)
+
+    // #when
+    await upload()
+
+    // #then
+    const receipt = await getReceipt(db, ID)
+    expect(receipt?.expense_key).toBe(expenseId)
+    expect(receipt?.deleted_at).not.toBeNull()
+    expect(await waiting()).toEqual([])
+  })
+
+  it('keeps an unlink and its details after the retry', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await rowWithFileLeft(expenseId)
+    await linkReceipt(db, state.userId, ID, null, { vendor: 'Corner Cafe' })
+
+    // #when
+    await upload()
+
+    // #then
+    expect(await getReceipt(db, ID)).toMatchObject({ expense_key: null, vendor: 'Corner Cafe' })
+    expect(await waiting()).toEqual([])
+  })
+})
+
+describe('overlapping upload passes', () => {
+  const SECOND = '22222222-2222-4222-8222-222222222222'
+  let sent: string[]
+  let finish: Map<string, (response: Response) => void>
+
+  beforeEach(async () => {
+    const [file] = await waiting()
+    await waitingReceipts.put({ ...file, id: SECOND, createdAt: '2026-01-06T00:00:00.000Z' })
+    sent = []
+    finish = new Map()
+    vi.mocked(globalThis.fetch).mockImplementation((url) => {
+      const id = String(url).split('/').pop()!
+      sent.push(id)
+      if (sent.indexOf(id) !== sent.length - 1) return Promise.resolve(ok())
+      return new Promise((resolve) => finish.set(id, resolve))
+    })
+  })
+
+  const answer = async (id: string, response: Response = ok()): Promise<void> => {
+    await vi.waitFor(() => expect(finish.has(id)).toBe(true))
+    finish.get(id)!(response)
+    finish.delete(id)
+  }
+
+  it('sends each file once and reports it to every caller', async () => {
+    // #given
+    const first = upload()
+    const second = upload()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    // #when
+    await answer(ID)
+    await answer(SECOND)
+
+    // #then
+    expect(await Promise.all([first, second])).toEqual([
+      [ID, SECOND],
+      [ID, SECOND],
+    ])
+    expect(sent).toEqual([ID, SECOND])
+  })
+
+  it('does not resend a file that another pass finished after this one listed it', async () => {
+    // #given
+    const all = upload()
+    await vi.waitFor(() => expect(sent).toEqual([ID]))
+    const only = upload({ only: SECOND })
+    await answer(SECOND)
+    await only
+
+    // #when
+    await answer(ID)
+    await all
+
+    // #then
+    expect(sent).toEqual([ID, SECOND])
+  })
+
+  it('does not resend a file that another pass had refused after this one listed it', async () => {
+    // #given
+    const all = upload()
+    await vi.waitFor(() => expect(sent).toEqual([ID]))
+    const only = upload({ only: SECOND })
+    await answer(
+      SECOND,
+      new Response(JSON.stringify({ error: 'Use a JPEG file', code: 'wrong_type' }), {
+        status: 415,
+      }),
+    )
+    await only
+
+    // #when
+    await answer(ID)
+    await all
+
+    // #then
+    expect(sent).toEqual([ID, SECOND])
+  })
+
+  it('still retries a file with a problem while an automatic pass runs', async () => {
+    // #given
+    const [file] = await waiting()
+    await waitingReceipts.put({ ...file, problem: 'Receipt storage is full' })
+    const automatic = upload()
+    const retried = upload({ retry: true })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    // #when
+    await answer(ID)
+    await answer(SECOND)
+
+    // #then
+    expect(await automatic).toEqual([SECOND])
+    expect(await retried).toEqual([ID, SECOND])
   })
 })
