@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../types.js'
 import { createToken } from '../lib/jwt.js'
 import { sendEmail } from '../lib/resend.js'
-import { createAuthToken } from '../lib/auth-code.js'
+import { createAuthToken, MAX_UNUSED, MAX_UNUSED_EMAILED } from '../lib/auth-code.js'
 import { requireAuth } from '../middleware/auth.js'
 import { limitSignIn } from '../middleware/sign-in-limit.js'
 import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
@@ -117,13 +117,18 @@ authRoutes.post('/magic-link', limitSignIn, async (c) => {
     return c.json({ error: 'EMAIL_FROM must be set when RESEND_API_KEY is set' }, 500)
   }
 
-  const created = await createAuthToken(c.env.DB, email, TOKEN_EXPIRY_MINUTES, ({ token, code }) =>
-    sendEmail({
-      apiKey,
-      from: emailFrom,
-      to: email,
-      subject: 'Sign in to Pancakemaker',
-      html: `
+  const created = await createAuthToken(
+    c.env.DB,
+    email,
+    TOKEN_EXPIRY_MINUTES,
+    MAX_UNUSED_EMAILED,
+    ({ token, code }) =>
+      sendEmail({
+        apiKey,
+        from: emailFrom,
+        to: email,
+        subject: 'Sign in to Pancakemaker',
+        html: `
         <div style="font-family: monospace; background: #0a0a0f; color: #e8e8f0; padding: 40px; text-align: center;">
           <h1 style="color: #00ffcc;">Pancakemaker</h1>
           <p>Click below to sign in:</p>
@@ -137,7 +142,7 @@ authRoutes.post('/magic-link', limitSignIn, async (c) => {
           <p style="color: #8888aa; font-size: 12px;">This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
         </div>
       `,
-    }),
+      }),
   )
   if (!created) {
     return c.json(
@@ -221,7 +226,7 @@ authRoutes.post('/device-code', requireAuth, async (c) => {
     return c.json({ error: 'User not found' }, 404)
   }
 
-  const created = await createAuthToken(db, user.email, TOKEN_EXPIRY_MINUTES)
+  const created = await createAuthToken(db, user.email, TOKEN_EXPIRY_MINUTES, MAX_UNUSED)
   if (!created) {
     return c.json({ error: 'Too many sign-in codes requested. Try again in 15 minutes.' }, 429)
   }

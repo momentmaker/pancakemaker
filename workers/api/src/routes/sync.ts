@@ -28,7 +28,7 @@ const VALID_ACTIONS = new Set(['create', 'update', 'delete'])
 
 const MAX_ENTRY_CHARS = 64 * 1024
 
-const RECOVERABLE_TABLES = new Set(['expense_reviews', 'receipts'])
+const RECOVERABLE_TABLES = new Set(['expenses', 'expense_reviews', 'receipts'])
 
 // The server's clock starts the 30 days, so a device with a wrong clock can't erase a file early.
 function receiptDeletion(

@@ -1,6 +1,8 @@
 import { generateAuthCode } from '@pancakemaker/shared'
 
-const MAX_UNUSED_TOKENS = 5
+// Emailed codes stop first, so they can't use up the ones a signed-in device asks for.
+export const MAX_UNUSED_EMAILED = 5
+export const MAX_UNUSED = 10
 
 export interface CreatedAuthToken {
   token: string
@@ -13,6 +15,7 @@ export async function createAuthToken(
   db: D1Database,
   email: string,
   expiryMinutes: number,
+  maxUnused: number,
   deliver: (created: CreatedAuthToken) => Promise<unknown> = async () => {},
 ): Promise<CreatedAuthToken | null> {
   const now = new Date()
@@ -39,7 +42,7 @@ export async function createAuthToken(
       now.toISOString(),
       email,
       now.toISOString(),
-      MAX_UNUSED_TOKENS,
+      maxUnused,
     )
     .first<{ id: string }>()
   if (!row) return null

@@ -401,10 +401,29 @@ describe('POST /auth/device-code', () => {
     expect(res.status).toBe(200)
   })
 
-  it('stops after five unused codes', async () => {
+  it('still works when every emailed code is unused', async () => {
     // #given
     const first = await signIn('you@example.com')
-    for (let i = 0; i < 5; i++) await requestDeviceCode(first.token)
+    for (let i = 0; i < 5; i++) {
+      d1.insertAuthToken({
+        id: `tok-${i}`,
+        email: 'you@example.com',
+        token: `link-${i}`,
+        code: `10000${i}`,
+      })
+    }
+
+    // #when
+    const res = await post('/auth/device-code', {}, { jwt: first.token })
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('stops after ten unused codes', async () => {
+    // #given
+    const first = await signIn('you@example.com')
+    for (let i = 0; i < 10; i++) await requestDeviceCode(first.token)
 
     // #when
     const res = await post('/auth/device-code', {}, { jwt: first.token })

@@ -69,25 +69,28 @@ describe('GET /sync/pull with a cursor', () => {
 })
 
 describe('GET /sync/pull with since', () => {
-  it('can fetch only expense review history for the signed-in account', async () => {
-    const server_timestamp = '2026-03-02T00:00:00.000Z'
-    d1.insertSyncEntry({ id: 'ledger', user_id: USER_ID, server_timestamp })
-    d1.insertSyncEntry({
-      id: 'review',
-      user_id: USER_ID,
-      server_timestamp,
-      table_name: 'expense_reviews',
-    })
-    d1.insertSyncEntry({
-      id: 'other-review',
-      user_id: 'user-2',
-      server_timestamp,
-      table_name: 'expense_reviews',
-    })
+  it.each(['expense_reviews', 'receipts', 'expenses'])(
+    'can fetch only the %s history of the signed-in account',
+    async (table_name) => {
+      const server_timestamp = '2026-03-02T00:00:00.000Z'
+      d1.insertSyncEntry({ id: 'other', user_id: USER_ID, server_timestamp, table_name: 'panels' })
+      d1.insertSyncEntry({
+        id: 'wanted',
+        user_id: USER_ID,
+        server_timestamp,
+        table_name,
+      })
+      d1.insertSyncEntry({
+        id: 'other-account',
+        user_id: 'user-2',
+        server_timestamp,
+        table_name,
+      })
 
-    const result = await pull('table=expense_reviews')
-    expect(result.entries.map((entry) => entry.id)).toEqual(['review'])
-  })
+      const result = await pull(`table=${table_name}`)
+      expect(result.entries.map((entry) => entry.id)).toEqual(['wanted'])
+    },
+  )
 
   it('excludes entries at the since timestamp', async () => {
     // #given
