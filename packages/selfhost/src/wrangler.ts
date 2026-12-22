@@ -33,6 +33,8 @@ export interface Wrangler {
   login(): Promise<void>
   listD1(): Promise<D1DatabaseInfo[]>
   createD1(name: string): Promise<void>
+  bucketExists(name: string): Promise<boolean>
+  createBucket(name: string): Promise<void>
   listPagesProjects(): Promise<PagesProject[]>
   createPagesProject(name: string): Promise<void>
   workerExists(workerName: string): Promise<boolean>
@@ -184,6 +186,22 @@ export function createWrangler(options: CreateWranglerOptions): Wrangler {
     },
     async createD1(name) {
       await wrangler(['d1', 'create', name], 'account')
+    },
+    async bucketExists(name) {
+      const result = await exec(['r2', 'bucket', 'info', name, '--json'], 'account')
+      if (result.code === 0) return true
+      const output = `${result.stderr}\n${result.stdout}`
+      if (/\[code: 10042\]|enable R2/i.test(output)) {
+        throw new CliError(
+          'R2 isn’t turned on for this Cloudflare account.',
+          'Open R2 in the Cloudflare dashboard (https://dash.cloudflare.com/?to=/:account/r2) and turn it on. It has a free allowance, but Cloudflare may ask for a payment method. Then run setup again.',
+        )
+      }
+      if (/\[code: 10006\]|bucket does not exist/i.test(output)) return false
+      throw new CliError(`Couldn’t check whether R2 bucket ${name} exists.`, tail(output))
+    },
+    async createBucket(name) {
+      await wrangler(['r2', 'bucket', 'create', name], 'account')
     },
     async listPagesProjects() {
       return parsePagesProjects(await wrangler(['pages', 'project', 'list', '--json'], 'account'))

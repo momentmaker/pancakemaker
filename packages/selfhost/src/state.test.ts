@@ -77,6 +77,25 @@ describe('state files', () => {
   })
 })
 
+describe('receipt settings', () => {
+  it('keeps receipt settings, and leaves them out of older files', () => {
+    // #given
+    const older = {
+      version: 1,
+      accountId: 'acc-1',
+      workerName: 'w',
+      databaseName: 'd',
+      pagesProject: 'p',
+      emailEnabled: false,
+    }
+    const receipts = { receiptsBucket: 'my-receipts', receiptScanning: true, scansPerMonth: 50 }
+
+    // #then
+    expect(parseState(JSON.stringify({ ...older, ...receipts }))).toMatchObject(receipts)
+    expect(parseState(JSON.stringify(older)).receiptsBucket).toBeUndefined()
+  })
+})
+
 describe('resolveNames', () => {
   it('uses the defaults on a first install', () => {
     expect(resolveNames(null, {})).toEqual(DEFAULT_NAMES)

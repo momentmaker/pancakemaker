@@ -32,6 +32,40 @@ function wranglerWith(result: Partial<RunResult> = {}) {
   }
 }
 
+describe('R2 buckets', () => {
+  it('knows a missing bucket from a failed check', async () => {
+    // #given
+    const missing = wranglerWith({
+      code: 1,
+      stderr: 'The specified bucket does not exist. [code: 10006]',
+    })
+    const broken = wranglerWith({ code: 1, stderr: 'Authentication error [code: 10000]' })
+
+    // #then
+    expect(await missing.wrangler.bucketExists('b')).toBe(false)
+    await expect(broken.wrangler.bucketExists('b')).rejects.toThrow('Couldn’t check')
+  })
+
+  it('doesn’t take an unrelated “not found” for a missing bucket', async () => {
+    // #given
+    const { wrangler } = wranglerWith({ code: 1, stderr: 'Account not found [code: 7003]' })
+
+    // #then
+    await expect(wrangler.bucketExists('b')).rejects.toThrow('Couldn’t check')
+  })
+
+  it('explains how to turn on R2', async () => {
+    // #given
+    const { wrangler } = wranglerWith({
+      code: 1,
+      stderr: 'Please enable R2 through the Cloudflare Dashboard. [code: 10042]',
+    })
+
+    // #then
+    await expect(wrangler.bucketExists('b')).rejects.toThrow('R2 isn’t turned on')
+  })
+})
+
 describe('wrangler output parsers', () => {
   it('reads the login and its accounts', () => {
     // #given

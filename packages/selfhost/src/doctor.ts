@@ -120,6 +120,31 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
       ),
     )
   }
+  const { receiptsBucket } = state
+  if (receiptsBucket) {
+    results.push(
+      await check('Receipt storage exists', RUN_SETUP, () =>
+        deps.wrangler.bucketExists(receiptsBucket),
+      ),
+    )
+    results.push(
+      await check('API can store receipts', RUN_SETUP, async () => {
+        const health = (await (await deps.fetch(`${apiUrl}/health`)).json()) as {
+          receipts?: boolean
+        }
+        return health.receipts === true
+      }),
+    )
+  }
+  if (state.receiptScanning) {
+    results.push(
+      await check(
+        'Receipt scanning has a key',
+        'In your own terminal, run npm run setup -- --with-scanning. It asks for the Anthropic key without showing it.',
+        async () => (await getSecrets()).includes('ANTHROPIC_API_KEY'),
+      ),
+    )
+  }
   results.push(await check('Frontend is up', RUN_SETUP, async () => (await deps.fetch(appUrl)).ok))
   results.push(
     await check('Frontend uses this API', 'Run npm run setup to rebuild the frontend', () =>

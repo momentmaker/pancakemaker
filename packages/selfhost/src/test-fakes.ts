@@ -1,3 +1,4 @@
+import { CliError } from './errors.js'
 import type {
   CloudflareAccount,
   D1DatabaseInfo,
@@ -19,6 +20,18 @@ export class FakeWrangler implements Wrangler {
   workersDevUrl: string | null = 'https://pancakemaker-api.me.workers.dev'
   executedSql: string[] = []
   calls: string[] = []
+  r2Enabled = true
+  buckets = new Set<string>()
+
+  async bucketExists(name: string): Promise<boolean> {
+    if (!this.r2Enabled) throw new CliError('R2 isn’t turned on for this Cloudflare account.')
+    return this.buckets.has(name)
+  }
+
+  async createBucket(name: string): Promise<void> {
+    this.calls.push(`createBucket ${name}`)
+    this.buckets.add(name)
+  }
 
   useAccount(accountId: string): void {
     this.calls.push(`useAccount ${accountId}`)

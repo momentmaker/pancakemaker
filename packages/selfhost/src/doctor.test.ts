@@ -214,4 +214,54 @@ describe('runDoctor', () => {
     // #then
     expect(check(results, 'Migrations applied')?.detail).toContain('Authentication error')
   })
+
+  it('checks receipts only when they are on', async () => {
+    // #given
+    const state = { ...STATE, receiptsBucket: 'pancakemaker-receipts', receiptScanning: true }
+
+    // #when
+    const off = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => STATE,
+    })
+    const on = await runDoctor({
+      wrangler: healthyWrangler(),
+      fetch: siteFetch(),
+      loadState: async () => state,
+    })
+
+    // #then
+    expect(check(off, 'Receipt storage exists')).toBeUndefined()
+    expect(check(on, 'Receipt storage exists')?.ok).toBe(false)
+    expect(check(on, 'API can store receipts')?.ok).toBe(false)
+    expect(check(on, 'Receipt scanning has a key')?.ok).toBe(false)
+  })
+
+  it('passes the receipt checks when storage and the key are in place', async () => {
+    // #given
+    const wrangler = healthyWrangler()
+    wrangler.buckets.add('pancakemaker-receipts')
+    wrangler.secrets.set('pancakemaker-api', new Set(['JWT_SECRET', 'ANTHROPIC_API_KEY']))
+    const site = siteFetch()
+    const fetch = createFakeFetch((url, init) =>
+      url === `${API}/health` && init?.method !== 'OPTIONS'
+        ? new Response('{"status":"ok","receipts":true}')
+        : site(url, init),
+    )
+
+    // #when
+    const results = await runDoctor({
+      wrangler,
+      fetch,
+      loadState: async () => ({
+        ...STATE,
+        receiptsBucket: 'pancakemaker-receipts',
+        receiptScanning: true,
+      }),
+    })
+
+    // #then
+    expect(results.every((result) => result.ok)).toBe(true)
+  })
 })
