@@ -5,6 +5,7 @@ import { useDatabase } from '../db/DatabaseContext'
 import { useSync } from '../sync/SyncContext'
 import { useCapture } from './useCapture'
 import { useKeyboardCursor } from './useKeyboardCursor'
+import { useReceiptCapture } from './useReceiptCapture'
 import { useCommandIndex, type CommandActions } from './useCommandIndex'
 import { exportData } from '../lib/export'
 import { searchExpenses } from '../db/queries'
@@ -41,11 +42,13 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   // (e.g. every cursor move), which would otherwise rebuild the entire index.
   const openQuickAdd = capture?.openQuickAdd
   const requestFocus = cursor?.requestFocus
+  const addReceipt = useReceiptCapture()?.addReceipt
 
   const actions = useMemo<CommandActions>(
     () => ({
       navigate: (to, options) => navigate(to, options),
       openQuickAdd: () => openQuickAdd?.(),
+      addReceipt,
       openCheatsheet,
       syncNow: () => {
         forceSync().catch((err) => console.error('Sync failed', err))
@@ -63,7 +66,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
         )
       },
     }),
-    [navigate, openQuickAdd, openCheatsheet, forceSync, requestFocus, db, userId],
+    [navigate, openQuickAdd, addReceipt, openCheatsheet, forceSync, requestFocus, db, userId],
   )
 
   const items = useCommandIndex(actions)

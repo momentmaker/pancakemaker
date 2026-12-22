@@ -16,8 +16,11 @@ export interface UndoEntry {
   undo: () => Promise<void>
 }
 
+// Without undo it is only a message.
+export type ToastEntry = Pick<UndoEntry, 'message'> & Partial<Pick<UndoEntry, 'undo'>>
+
 export interface UndoContextValue {
-  offerUndo: (entry: UndoEntry) => void
+  offerUndo: (entry: ToastEntry) => void
   undoLast: () => Promise<void>
 }
 
@@ -35,12 +38,12 @@ export function UndoProvider({
   children: ReactNode
   durationMs?: number
 }) {
-  const [entry, setEntry] = useState<UndoEntry | null>(null)
+  const [entry, setEntry] = useState<ToastEntry | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [host, setHost] = useState<HTMLElement | null>(null)
-  const entryRef = useRef<UndoEntry | null>(null)
+  const entryRef = useRef<ToastEntry | null>(null)
 
-  const show = useCallback((next: UndoEntry | null) => {
+  const show = useCallback((next: ToastEntry | null) => {
     setFailure(null)
     entryRef.current = next
     setEntry(next)
@@ -60,7 +63,7 @@ export function UndoProvider({
 
   const undoLast = useCallback(async () => {
     const pending = entryRef.current
-    if (!pending) return
+    if (!pending?.undo) return
     show(null)
     try {
       await pending.undo()
@@ -73,7 +76,7 @@ export function UndoProvider({
   const value = useMemo(() => ({ offerUndo: show, undoLast }), [show, undoLast])
 
   const toast = (
-    <UndoToast message={entry?.message ?? failure} onUndo={entry ? undoLast : undefined} />
+    <UndoToast message={entry?.message ?? failure} onUndo={entry?.undo ? undoLast : undefined} />
   )
 
   return (

@@ -12,6 +12,7 @@ import { Lenses } from './views/Lenses'
 import { Lens } from './views/Lens'
 import { YearView } from './views/YearView'
 import { MonthlyReview } from './views/MonthlyReview'
+import { Receipts } from './views/Receipts'
 import { Login } from './views/Login'
 import { AuthVerify } from './views/AuthVerify'
 import { DemoLayout } from './demo/demo-layout'
@@ -102,6 +103,7 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="/receipts" element={<Receipts />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
         <Route path="/auth/login" element={<Login />} />

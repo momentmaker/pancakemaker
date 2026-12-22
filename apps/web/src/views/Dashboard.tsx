@@ -29,6 +29,7 @@ import { QuickAdd } from '../components/QuickAdd'
 import { UnconvertedNote } from '../components/UnconvertedNote'
 import { Button } from '../components/Button'
 import { ComingUpCard } from '../components/ComingUpCard'
+import { ReceiptsToReviewCard } from '../components/ReceiptsToReviewCard'
 import { SpendingPaceCard } from '../components/SpendingPaceCard'
 import { ReportSummary } from '../components/ReportFrame'
 
@@ -377,6 +378,8 @@ export function Dashboard() {
       <div className="mt-5 sm:max-w-xs">
         <MonthPicker month={month} onChange={setMonth} wide />
       </div>
+
+      <ReceiptsToReviewCard />
 
       {loading && !stats && (
         <div className="mt-8 flex justify-center py-8">

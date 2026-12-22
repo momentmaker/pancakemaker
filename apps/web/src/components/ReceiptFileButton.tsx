@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { RECEIPT_ACCEPT } from '../lib/receipt-image'
+import { ReceiptIcon } from './ReceiptIcon'
 
 interface ReceiptFileButtonProps {
   label: string
@@ -23,19 +24,7 @@ export function ReceiptFileButton({
         iconOnly ? '' : 'border border-border-dim'
       } ${disabled ? 'pointer-events-none opacity-50' : ''}`}
     >
-      <svg
-        viewBox="0 0 24 24"
-        width="18"
-        height="18"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
-        <circle cx="12" cy="13" r="3.5" />
-      </svg>
+      <ReceiptIcon />
       {!iconOnly && label}
       <input
         type="file"

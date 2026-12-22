@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AddReceiptButton } from './AddReceiptButton'
 
 export interface UsualChip {
   key: string
@@ -92,14 +93,17 @@ export function CaptureBar({
           <p className="min-w-0 text-xs text-text-secondary" id="capture-destination">
             {describeDestination?.(value) ?? `${routeLabel} · Today`}
           </p>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close capture"
-            className="grid size-10 shrink-0 place-items-center rounded-md text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
-          >
-            ✕
-          </button>
+          <div className="flex">
+            <AddReceiptButton iconOnly onChosen={onClose} />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close capture"
+              className="grid size-10 shrink-0 place-items-center rounded-md text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+            >
+              ✕
+            </button>
+          </div>
         </div>
         <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-base font-semibold text-neon-cyan">:</span>

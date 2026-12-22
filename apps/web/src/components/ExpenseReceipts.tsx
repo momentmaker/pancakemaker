@@ -1,9 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext'
-import { getExpenseReceipts, type ReceiptRow } from '../db/receipts'
+import { getExpenseReceipts, getReceipt, type ReceiptRow } from '../db/receipts'
+import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
-import { formatCurrency } from '../lib/format'
+import { useUndo } from '../hooks/useUndo'
+import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
+import { formatAdded, formatCurrency } from '../lib/format'
+import { useScanChoice } from '../lib/receipt-consent'
+import { receiptDescription } from '../lib/receipt-draft'
+import { scanIfChosen } from '../sync/receipt-scan'
+import { linkReceipt } from '../sync/receipt-upload'
 import { useSync } from '../sync/SyncContext'
 import { Button } from './Button'
 import { ReceiptFileButton } from './ReceiptFileButton'
@@ -18,12 +25,20 @@ interface ExpenseReceiptsProps {
 export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceiptsProps): ReactNode {
   const db = useDatabase()
   const receipts = useReceipts()
-  const { tableVersions } = useSync()
+  const app = useAppState()
+  const undo = useUndo()
+  const tray = useUnlinkedReceipts()
+  const { tableVersions, notifyLocalChange, triggerSync, markPending } = useSync()
   const version = tableVersions['receipts'] ?? 0
   const [rows, setRows] = useState<ReceiptRow[]>([])
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [removing, setRemoving] = useState<string[]>([])
+  const [attaching, setAttaching] = useState(false)
+  const claimed = useRef(false)
+  const [scanning, setScanning] = useState<string[]>([])
+  const scansRunning = useRef(new Set<string>())
+  const scanChoice = useScanChoice(app.userId)
 
   useEffect(() => {
     let active = true
@@ -38,19 +53,91 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
   }, [db, expenseKey, version])
 
   if (!receipts) return null
-  // A file can outlast its new row if the app closed mid-upload.
-  const waiting = receipts.waiting.filter(
-    (file) => file.expenseKey === expenseKey && !rows.some((row) => row.id === file.id),
+  const waiting = withoutStored(receipts.waiting, rows).filter(
+    (file) => file.expenseKey === expenseKey,
   )
+
+  function changed(): void {
+    markPending()
+    notifyLocalChange(['receipts'])
+    void triggerSync()
+  }
+
+  const canScan = receipts.signedIn && receipts.config?.scanning && scanChoice === 'on'
+
+  async function scan(id: string): Promise<string | null> {
+    scansRunning.current.add(id)
+    setScanning((ids) => [...ids, id])
+    const unscanned = await scanIfChosen(db, app, id)
+    changed()
+    scansRunning.current.delete(id)
+    setScanning((ids) => ids.filter((other) => other !== id))
+    return unscanned
+  }
+
+  async function scanAndReport(id: string): Promise<void> {
+    if (scansRunning.current.has(id)) return
+    setProblem('')
+    const unscanned = await scan(id)
+    if (unscanned) setProblem(unscanned)
+  }
 
   async function add(files: File[]): Promise<void> {
     setBusy(true)
     setProblem('')
+    const problems = new Set<string>()
+    const added: string[] = []
+    // Every file is stored before any is read, so that none waits only in memory.
     for (const file of files) {
       const stored = await receipts!.storeFile(file, expenseKey)
-      if ('problem' in stored) setProblem(stored.problem)
+      if ('problem' in stored) problems.add(stored.problem)
+      else added.push(stored.id)
+      setProblem([...problems].join(' · '))
+    }
+    if (receipts!.config?.scanning) {
+      for (const id of added) {
+        const unscanned = await scan(id)
+        if (unscanned) problems.add(unscanned)
+        setProblem([...problems].join(' · '))
+      }
     }
     setBusy(false)
+  }
+
+  async function attachFromTray(id: string): Promise<void> {
+    if (claimed.current) return
+    claimed.current = true
+    setAttaching(true)
+    setProblem('')
+    try {
+      // The list can be behind: another device may have used or removed this receipt.
+      const row = await getReceipt(db, id)
+      if (!row || row.deleted_at) {
+        setProblem('This receipt was removed, so it wasn’t attached.')
+      } else if (row.expense_key) {
+        setProblem('This receipt is already attached to an expense.')
+      } else {
+        await linkReceipt(db, app.userId, id, expenseKey)
+        changed()
+        // Not awaited: the receipt is attached whether or not it can be read.
+        if (canScan && row.scan_status === 'none') void scanAndReport(id)
+        undo?.offerUndo({
+          message: 'Receipt attached',
+          undo: async () => {
+            await linkReceipt(db, app.userId, id, null)
+            changed()
+          },
+        })
+        return
+      }
+      notifyLocalChange(['receipts'])
+    } catch (error) {
+      console.error('Couldn’t attach the receipt', error)
+      setProblem('Couldn’t attach this receipt. Try again.')
+    } finally {
+      claimed.current = false
+      setAttaching(false)
+    }
   }
 
   async function remove(id: string): Promise<void> {
@@ -88,6 +175,22 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
               is.
             </p>
           )}
+          {row?.scan_status === 'none' && (
+            <div className="flex items-center gap-2">
+              <p className="text-xs text-text-muted">Not scanned</p>
+              {canScan && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-11"
+                  disabled={scanning.includes(id)}
+                  onClick={() => void scanAndReport(id)}
+                >
+                  {scanning.includes(id) ? 'Scanning…' : 'Scan'}
+                </Button>
+              )}
+            </div>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -110,6 +213,32 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
         <Link to="/auth/login" className="text-xs text-neon-cyan hover:underline">
           Sign in to add receipts
         </Link>
+      )}
+      {tray.length > 0 && (
+        <details>
+          <summary className="min-h-11 cursor-pointer py-3 text-xs text-text-secondary">
+            Use one from Receipts to review
+          </summary>
+          <ul className="space-y-1">
+            {tray.map((row) => (
+              <li key={row.id}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-11"
+                  disabled={attaching}
+                  onClick={() => void attachFromTray(row.id)}
+                >
+                  Attach {receiptDescription(row) || 'receipt'}
+                  {row.total !== null &&
+                    row.currency &&
+                    ` · ${formatCurrency(row.total, row.currency)}`}
+                  {` · added ${formatAdded(row.created_at)}`}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {problem && (
         <p role="alert" className="text-xs text-neon-amber">

@@ -35,6 +35,7 @@ interface FormSelectProps {
   options: FormSelectOption[]
   id?: string
   autoFocus?: boolean
+  placeholder?: string
 }
 
 export function FormSelect({
@@ -44,6 +45,7 @@ export function FormSelect({
   options,
   id,
   autoFocus = false,
+  placeholder,
 }: FormSelectProps) {
   const selectId = id ?? label.toLowerCase().replace(/\s+/g, '-')
   const [open, setOpen] = useState(false)
@@ -87,7 +89,11 @@ export function FormSelect({
         }`}
       >
         <span className="flex items-baseline gap-1.5">
-          <span>{selected?.label ?? ''}</span>
+          {selected ? (
+            <span>{selected.label}</span>
+          ) : (
+            <span className="text-text-muted">{placeholder}</span>
+          )}
           {selected?.meta && (
             <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-text-muted/70">
               {selected.meta}

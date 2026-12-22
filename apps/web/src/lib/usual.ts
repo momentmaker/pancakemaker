@@ -24,7 +24,10 @@ function normalize(text: string): string {
 
 // A description that has (almost) always landed in one category picks that
 // category on its own, so `4.50 coffee` can log without a #token.
-export function inferCategoryId(note: string, history: readonly HistoryEntry[]): string | null {
+export function inferCategoryId(
+  note: string,
+  history: readonly Pick<HistoryEntry, 'description' | 'category_id'>[],
+): string | null {
   const key = normalize(note)
   if (!key) return null
   const counts = new Map<string, number>()

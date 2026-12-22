@@ -1,10 +1,17 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { changeReceipt, createReceipt, getExpenseReceipts } from '../db/receipts.js'
+import {
+  changeReceipt,
+  createReceipt,
+  getExpenseReceipts,
+  getReceipt,
+  getUnlinkedReceipts,
+} from '../db/receipts.js'
 import { saveNewExpense } from '../db/save-expense.js'
 import { ReceiptsProvider, useReceipts } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
+import { setScanChoice } from '../lib/receipt-consent.js'
 import { clearToken, storeToken } from '../sync/api-client.js'
 import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
@@ -21,6 +28,7 @@ let expenseId: string
 let config: unknown
 let fileStatus: number
 let uploadStatus: number
+let scanAnswer: () => Response | Promise<Response>
 
 beforeEach(async () => {
   localStorage.clear()
@@ -29,12 +37,14 @@ beforeEach(async () => {
   config = CONFIG
   fileStatus = 200
   uploadStatus = 200
+  scanAnswer = () => new Response('{"status":"unreadable"}')
   URL.createObjectURL = vi.fn(() => 'blob:receipt')
   URL.revokeObjectURL = vi.fn()
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const { pathname } = new URL(String(input))
     if (pathname === '/receipts/config')
       return config ? new Response(JSON.stringify(config)) : new Response('{}', { status: 404 })
+    if (pathname.endsWith('/scan')) return scanAnswer()
     if (pathname.endsWith('/file')) return new Response('file', { status: fileStatus })
     if (init?.method === 'PUT') return new Response('{"ok":true}', { status: uploadStatus })
     if (pathname === '/sync/pull')
@@ -328,5 +338,355 @@ describe('receipts in the expense editor', () => {
 
     // #then
     await waitFor(async () => expect(await waitingReceipts.get(ID)).toBeDefined())
+  })
+
+  async function configLoaded(): Promise<void> {
+    const key = `pancakemaker_receipts_config:${getTestDb().state.userId}`
+    await waitFor(() => expect(localStorage.getItem(key)).not.toBeNull())
+  }
+
+  async function holdTrayReceipt(): Promise<void> {
+    const { db, state } = getTestDb()
+    await createReceipt(db, state.userId, {
+      id: ID,
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 4,
+    })
+  }
+
+  async function openTray(): Promise<HTMLElement> {
+    fireEvent.click(await screen.findByText('Use one from Receipts to review'))
+    return screen.findByRole('button', { name: /^Attach/ })
+  }
+
+  it('attaches a receipt from the tray', async () => {
+    // #given
+    await holdTrayReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await openTray())
+
+    // #then
+    await waitFor(async () =>
+      expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1),
+    )
+  })
+
+  it('takes a tray receipt back off the expense with Undo', async () => {
+    // #given
+    await holdTrayReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await openTray())
+    fireEvent.click(await screen.findByRole('button', { name: /undo/i }))
+
+    // #then
+    await waitFor(async () => expect(await getUnlinkedReceipts(getTestDb().db)).toHaveLength(1))
+  })
+
+  it('doesn’t take a tray receipt that was attached elsewhere meanwhile', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await holdTrayReceipt()
+    show()
+    const attach = await openTray()
+    await changeReceipt(db, state.userId, ID, { expense_key: 'another-expense' })
+
+    // #when
+    fireEvent.click(attach)
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toMatch(/already attached/)
+    expect((await getReceipt(db, ID))!.expense_key).toBe('another-expense')
+  })
+
+  it('doesn’t attach a tray receipt that was removed meanwhile', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await holdTrayReceipt()
+    show()
+    const attach = await openTray()
+    await changeReceipt(db, state.userId, ID, { deleted_at: '2026-01-06T00:00:00.000Z' })
+
+    // #when
+    fireEvent.click(attach)
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toMatch(/was removed/)
+    expect((await getReceipt(db, ID))!.expense_key).toBeNull()
+  })
+
+  it('attaches once when Attach is tapped twice', async () => {
+    // #given
+    await holdTrayReceipt()
+    show()
+    const attach = await openTray()
+
+    // #when
+    fireEvent.click(attach)
+    fireEvent.click(attach)
+    await screen.findByRole('button', { name: /undo/i })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+    // #then
+    const updates = await getTestDb().db.query(
+      "SELECT * FROM sync_log WHERE table_name = 'receipts' AND action = 'update'",
+    )
+    expect(updates).toHaveLength(1)
+  })
+
+  it('says why an attached receipt wasn’t scanned', async () => {
+    // #given
+    config = { ...CONFIG, scanning: true }
+    setScanChoice(getTestDb().state.userId, 'on')
+    scanAnswer = () =>
+      new Response(JSON.stringify({ error: 'No scans left this month', code: 'scan_limit' }), {
+        status: 429,
+      })
+    show()
+    await configLoaded()
+
+    // #when
+    choosePdf(await screen.findByLabelText('Add receipt'))
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toBe('No scans left this month')
+  })
+
+  it.each([null, 'off'] as const)(
+    'sends nothing to be scanned when the choice is %s',
+    async (choice) => {
+      // #given
+      config = { ...CONFIG, scanning: true }
+      if (choice) setScanChoice(getTestDb().state.userId, choice)
+      show()
+      await configLoaded()
+
+      // #when
+      choosePdf(await screen.findByLabelText('Add receipt'))
+      await screen.findByRole('button', { name: 'Remove receipt' })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+      // #then
+      const paths = vi.mocked(fetch).mock.calls.map(([input]) => String(input))
+      expect(paths.filter((path) => path.endsWith('/scan'))).toEqual([])
+    },
+  )
+
+  const scanned = (total: string): Response =>
+    new Response(
+      JSON.stringify({
+        status: 'done',
+        scan: {
+          vendor: 'Corner Cafe',
+          date: '2026-01-05',
+          total,
+          currency: 'USD',
+          sales_tax: null,
+          description: null,
+          category: null,
+          unclear: [],
+        },
+      }),
+    )
+  const noScans = (): Response =>
+    new Response(JSON.stringify({ error: 'No scans left this month', code: 'scan_limit' }), {
+      status: 429,
+    })
+  const scanRequests = (): number =>
+    vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/scan')).length
+  const settle = (): Promise<void> => act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+
+  function allowScans(choice: 'on' | 'off' = 'on'): void {
+    config = { ...CONFIG, scanning: true }
+    setScanChoice(getTestDb().state.userId, choice)
+  }
+
+  it('reports a different total after attaching an unscanned tray receipt', async () => {
+    // #given
+    allowScans()
+    scanAnswer = () => scanned('13.50')
+    await holdTrayReceipt()
+    show()
+    await configLoaded()
+
+    // #when
+    fireEvent.click(await openTray())
+
+    // #then
+    expect(await screen.findByText(/This receipt’s total is \$13\.50/)).toBeTruthy()
+  })
+
+  it('attaches and offers Undo while the scan is still running', async () => {
+    // #given
+    allowScans()
+    let release = (): void => {}
+    const held = new Promise<Response>((resolve) => (release = () => resolve(noScans())))
+    scanAnswer = () => held
+    await holdTrayReceipt()
+    show()
+    await configLoaded()
+
+    // #when
+    fireEvent.click(await openTray())
+    fireEvent.click(await screen.findByRole('button', { name: /undo/i }))
+
+    // #then
+    await waitFor(() => expect(scanRequests()).toBe(1))
+    await waitFor(async () => expect(await getUnlinkedReceipts(getTestDb().db)).toHaveLength(1))
+    // A scan left running would be joined by later tests with the same id.
+    release()
+    await settle()
+  })
+
+  it('keeps a tray receipt attached when its scan fails', async () => {
+    // #given
+    allowScans()
+    scanAnswer = noScans
+    await holdTrayReceipt()
+    show()
+    await configLoaded()
+
+    // #when
+    fireEvent.click(await openTray())
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toBe('No scans left this month')
+    expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /undo/i })).toBeTruthy()
+  })
+
+  it('scans an unscanned receipt only when asked', async () => {
+    // #given
+    allowScans()
+    scanAnswer = () => scanned('13.50')
+    await attachReceipt()
+    show()
+    await configLoaded()
+    const button = await screen.findByRole('button', { name: 'Scan' })
+    expect(screen.getByText('Not scanned')).toBeTruthy()
+    await settle()
+    const before = scanRequests()
+
+    // #when
+    fireEvent.click(button)
+
+    // #then
+    expect(await screen.findByText(/This receipt’s total is \$13\.50/)).toBeTruthy()
+    expect([before, scanRequests()]).toEqual([0, 1])
+    await waitFor(() => expect(screen.queryByText('Not scanned')).toBeNull())
+  })
+
+  it('offers no Scan button with scanning turned off', async () => {
+    // #given
+    allowScans('off')
+    await attachReceipt()
+
+    // #when
+    show()
+    await configLoaded()
+
+    // #then
+    expect(await screen.findByText('Not scanned')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Scan' })).toBeNull()
+  })
+
+  it('scans once when Scan is tapped twice, and says why it failed', async () => {
+    // #given
+    allowScans()
+    scanAnswer = noScans
+    await attachReceipt()
+    show()
+    await configLoaded()
+    const button = await screen.findByRole('button', { name: 'Scan' })
+
+    // #when
+    fireEvent.click(button)
+    fireEvent.click(button)
+    const busy = screen.getByRole<HTMLButtonElement>('button', { name: 'Scanning…' }).disabled
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toBe('No scans left this month')
+    await settle()
+    expect([busy, scanRequests()]).toEqual([true, 1])
+  })
+
+  it('says when each tray receipt was added', async () => {
+    // #given
+    await holdTrayReceipt()
+    await getTestDb().db.execute('UPDATE receipts SET created_at = ?', ['2026-01-05T12:04:00.000Z'])
+
+    // #when
+    show()
+
+    // #then
+    expect((await openTray()).textContent).toMatch(/added Jan \d, \d{1,2}:\d{2}\s[AP]M/)
+  })
+
+  const file = (name: string, type: string): File => new File(['%PDF-1.7'], name, { type })
+
+  async function storedAtFirstScan(...files: File[]): Promise<number> {
+    allowScans()
+    let stored: number | undefined
+    scanAnswer = async () => {
+      stored ??= (await getExpenseReceipts(getTestDb().db, expenseId)).length
+      return scanned('12.50')
+    }
+    show()
+    await configLoaded()
+    fireEvent.change(await screen.findByLabelText('Add receipt'), { target: { files } })
+    await waitFor(() => expect(stored).toBeDefined())
+    await settle()
+    return stored!
+  }
+
+  it('stores every file before reading the first', async () => {
+    // #when
+    const stored = await storedAtFirstScan(
+      file('one.pdf', 'application/pdf'),
+      file('two.pdf', 'application/pdf'),
+      file('three.pdf', 'application/pdf'),
+    )
+
+    // #then
+    expect([stored, scanRequests()]).toEqual([3, 3])
+  })
+
+  it('stores and reads the other files when one can’t be stored', async () => {
+    // #when
+    const stored = await storedAtFirstScan(
+      file('one.pdf', 'application/pdf'),
+      file('IMG_1.HEIC', 'image/heic'),
+      file('three.pdf', 'application/pdf'),
+    )
+
+    // #then
+    expect([stored, scanRequests()]).toEqual([2, 2])
+    expect(screen.getByRole('alert').textContent).toMatch(/Save this photo as a JPEG/)
+  })
+
+  it('doesn’t try to scan a tray receipt attached while signed out', async () => {
+    // #given
+    allowScans()
+    localStorage.setItem(
+      `pancakemaker_receipts_config:${getTestDb().state.userId}`,
+      JSON.stringify(config),
+    )
+    clearToken()
+    const logged = vi.spyOn(console, 'error')
+    await holdTrayReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await openTray())
+    await screen.findByRole('button', { name: /undo/i })
+    await settle()
+
+    // #then
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect([scanRequests(), logged.mock.calls.length]).toEqual([0, 0])
   })
 })

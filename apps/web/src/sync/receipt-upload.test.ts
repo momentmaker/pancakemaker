@@ -76,6 +76,21 @@ describe('uploading waiting receipts', () => {
     expect(await waiting()).toEqual([])
   })
 
+  it('keeps the time the file was added, in the row and in the synced entry', async () => {
+    // #when
+    await upload()
+
+    // #then
+    const { db } = getTestDb()
+    const row = (await getReceipt(db, ID))!
+    const [entry] = await db.query<{ payload: string }>(
+      "SELECT payload FROM sync_log WHERE table_name = 'receipts' AND action = 'create'",
+    )
+    const added = '2026-01-05T00:00:00.000Z'
+    expect([row.created_at, JSON.parse(entry.payload).created_at]).toEqual([added, added])
+    expect(row.updated_at > added).toBe(true)
+  })
+
   it('keeps the file and creates no row while offline', async () => {
     // #given
     respond = async () => {
