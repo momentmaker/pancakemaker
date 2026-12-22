@@ -1,4 +1,12 @@
-import { useState, useCallback, useEffect, useMemo, useRef, useId } from 'react'
+import {
+  useState,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useId,
+  type ReactNode,
+} from 'react'
 import { Modal } from './Modal'
 import { Button } from './Button'
 import { FormInput, FormSelect } from './FormInput'
@@ -12,6 +20,16 @@ export interface QuickAddPrefill {
   amount?: string
   description?: string
   categoryHint?: string
+}
+
+export interface QuickAddReceipt {
+  view: ReactNode
+  busy: boolean
+  currency: string | null
+  categoryId: string
+  date: string
+  amountIn: ((currency: string) => string) | null
+  unclear: ReadonlySet<'amount' | 'date'>
 }
 
 interface QuickAddProps {
@@ -29,6 +47,7 @@ interface QuickAddProps {
   autoFocusField?: 'amount' | 'category'
   prefill?: QuickAddPrefill
   routeLabel?: string
+  receipt?: QuickAddReceipt
 }
 
 export function QuickAdd({
@@ -46,12 +65,15 @@ export function QuickAdd({
   autoFocusField = 'amount',
   prefill,
   routeLabel,
+  receipt,
 }: QuickAddProps) {
   const formId = useId()
   const rememberedCategoryId = categories.some((c) => c.id === defaultCategoryId)
     ? defaultCategoryId
     : undefined
-  const initialCategoryId = lockedCategoryId ?? rememberedCategoryId ?? categories[0]?.id ?? ''
+  const initialCategoryId = receipt
+    ? receipt.categoryId
+    : (lockedCategoryId ?? rememberedCategoryId ?? categories[0]?.id ?? '')
   const prefillAmount = prefill?.amount
   const prefillDescription = prefill?.description
   const categoryHint = prefill?.categoryHint
@@ -65,33 +87,45 @@ export function QuickAdd({
   const [showMore, setShowMore] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
+  const panelFor = useCallback(
+    (id: string) => {
+      if (fixedPanelId) return panels?.find((p) => p.id === fixedPanelId)
+      const category = categories.find((c) => c.id === id)
+      return category && pickDefaultPanel(panels, category.route_id, receipt?.currency)
+    },
+    [fixedPanelId, panels, categories, receipt?.currency],
+  )
+  const currencyFor = useCallback(
+    (id: string) => fixedCurrency ?? panelFor(id)?.currency ?? receipt?.currency ?? 'USD',
+    [fixedCurrency, panelFor, receipt?.currency],
+  )
+  const derivedPanel = useMemo(() => panelFor(categoryId), [panelFor, categoryId])
+  const resolvedPanelId = fixedPanelId ?? derivedPanel?.id ?? ''
+  const resolvedCurrency = currencyFor(categoryId)
+
+  // A layout effect, so a scanned receipt is never drawn with empty fields.
   const prevOpen = useRef(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open && !prevOpen.current) {
-      setAmount(prefillAmount ?? '')
+      setAmount(receipt?.amountIn?.(currencyFor(initialCategoryId)) ?? prefillAmount ?? '')
       setCategoryId(initialCategoryId)
-      setDate(new Date().toISOString().slice(0, 10))
+      setDate(receipt?.date ?? new Date().toISOString().slice(0, 10))
       setDescription(prefillDescription ?? '')
       setBuyAgain(null)
       setPlanned('')
       setShowMore(!!prefillDescription)
     }
     prevOpen.current = open
-  }, [open, initialCategoryId, prefillAmount, prefillDescription])
+  }, [open, initialCategoryId, prefillAmount, prefillDescription, receipt, currencyFor])
 
-  const selectedCategory = useMemo(
-    () => categories.find((c) => c.id === categoryId),
-    [categories, categoryId],
-  )
+  // A number estimated for one currency is wrong in another, so it is worked out again.
+  function changeCategory(next: string): void {
+    setCategoryId(next)
+    if (receipt?.amountIn && currencyFor(next) !== resolvedCurrency) {
+      setAmount(receipt.amountIn(currencyFor(next)))
+    }
+  }
 
-  const derivedPanel = useMemo(() => {
-    if (fixedPanelId) return panels?.find((p) => p.id === fixedPanelId)
-    if (!selectedCategory) return undefined
-    return pickDefaultPanel(panels, selectedCategory.route_id)
-  }, [fixedPanelId, panels, selectedCategory])
-
-  const resolvedPanelId = fixedPanelId ?? derivedPanel?.id ?? ''
-  const resolvedCurrency = fixedCurrency ?? derivedPanel?.currency ?? 'USD'
   const plannedUses = parseUseCount(planned, 1)
   const invalidPlan = planned !== '' && plannedUses === null
   const amountInCents = Math.round(parseFloat(amount) * 100)
@@ -170,111 +204,139 @@ export function QuickAdd({
       open={open}
       onClose={onClose}
       title={routeLabel ? `Add Expense · ${routeLabel}` : 'Add Expense'}
+      wide={Boolean(receipt)}
     >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <FormInput
-          id={`${formId}-amount`}
-          label="Amount"
-          type="text"
-          inputMode="decimal"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          placeholder="0.00"
-          mono
-          autoFocus={autoFocusField !== 'category'}
-        />
-
-        {categoryHint && (
-          <p className="text-xs text-neon-amber">
-            Couldn't pick a category from #{categoryHint} — choose one below.
-          </p>
-        )}
-        {lockedCategoryId ? (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Category</label>
-            <div className="rounded-md border border-border-dim bg-bg-elevated px-3 py-2 text-sm text-text-secondary">
-              {categories.find((c) => c.id === lockedCategoryId)?.name ?? 'Unknown'}
-            </div>
-          </div>
-        ) : (
-          <FormSelect
-            id={`${formId}-category`}
-            label="Category"
-            value={categoryId}
-            onChange={setCategoryId}
-            options={categoryOptions}
-            autoFocus={autoFocusField === 'category'}
+      <div className={receipt ? 'grid gap-4 sm:grid-cols-2' : ''}>
+        {receipt && <aside className="space-y-3">{receipt.view}</aside>}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <FormInput
+            id={`${formId}-amount`}
+            label={receipt ? `Amount (${resolvedCurrency})` : 'Amount'}
+            type="text"
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="0.00"
+            mono
+            autoFocus={autoFocusField !== 'category'}
+            aria-invalid={receipt?.unclear.has('amount')}
+            className={receipt?.unclear.has('amount') ? 'border-neon-amber' : ''}
           />
-        )}
+          {receipt?.unclear.has('amount') && <Hint>Check the amount. It was hard to read.</Hint>}
+          {receipt?.amountIn && receipt.currency !== resolvedCurrency && (
+            <Hint>
+              {receipt.amountIn(resolvedCurrency)
+                ? 'Estimated. Change it to what your card was charged.'
+                : 'Enter what your card was charged.'}
+            </Hint>
+          )}
 
-        <FormInput
-          id={`${formId}-date`}
-          label="Date"
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-        />
-
-        {!showMore && (
-          <button
-            type="button"
-            onClick={() => setShowMore(true)}
-            className="self-start text-xs text-text-muted transition-colors hover:text-neon-cyan"
-          >
-            + More details
-          </button>
-        )}
-
-        {showMore && (
-          <>
-            <FormInput
-              id={`${formId}-description`}
-              label="Description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Optional note"
-            />
-            <div className="space-y-3 rounded-md border border-border-dim bg-bg-card/60 p-3">
-              <BuyAgainPicker value={buyAgain} onChange={setBuyAgain} />
-              <FormInput
-                id={`${formId}-planned-uses`}
-                label={
-                  (recurring ?? Boolean(derivedPanel?.recurrence_type))
-                    ? 'How many times do you expect to use it during this billing period?'
-                    : 'How many times do you expect to use it?'
-                }
-                inputMode="numeric"
-                placeholder="Optional"
-                value={planned}
-                aria-invalid={invalidPlan}
-                mono
-                onChange={(event) => setPlanned(event.target.value)}
-              />
-              {invalidPlan && (
-                <p className="text-xs text-neon-amber">Enter a whole number above zero.</p>
-              )}
-              {plannedUses !== null && amountInCents > 0 && Number.isFinite(amountInCents) && (
-                <p className="font-mono text-xs text-neon-cyan">
-                  {formatCostPerUse(amountInCents, resolvedCurrency, plannedUses)} if you use it{' '}
-                  {plannedUses} {plannedUses === 1 ? 'time' : 'times'}
-                </p>
-              )}
+          {categoryHint && (
+            <p className="text-xs text-neon-amber">
+              Couldn't pick a category from #{categoryHint} — choose one below.
+            </p>
+          )}
+          {lockedCategoryId ? (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">Category</label>
+              <div className="rounded-md border border-border-dim bg-bg-elevated px-3 py-2 text-sm text-text-secondary">
+                {categories.find((c) => c.id === lockedCategoryId)?.name ?? 'Unknown'}
+              </div>
             </div>
-          </>
-        )}
+          ) : (
+            <FormSelect
+              id={`${formId}-category`}
+              label="Category"
+              value={categoryId}
+              onChange={changeCategory}
+              options={categoryOptions}
+              autoFocus={autoFocusField === 'category'}
+            />
+          )}
 
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" type="button" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            disabled={submitting || !amount || !categoryId || !resolvedPanelId || invalidPlan}
-          >
-            {submitting ? 'Adding...' : 'Add'}
-          </Button>
-        </div>
-      </form>
+          <FormInput
+            id={`${formId}-date`}
+            label="Date"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            aria-invalid={receipt?.unclear.has('date')}
+            className={receipt?.unclear.has('date') ? 'border-neon-amber' : ''}
+          />
+          {receipt?.unclear.has('date') && <Hint>Check the date. It was hard to read.</Hint>}
+
+          {!showMore && (
+            <button
+              type="button"
+              onClick={() => setShowMore(true)}
+              className="self-start text-xs text-text-muted transition-colors hover:text-neon-cyan"
+            >
+              + More details
+            </button>
+          )}
+
+          {showMore && (
+            <>
+              <FormInput
+                id={`${formId}-description`}
+                label="Description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Optional note"
+              />
+              <div className="space-y-3 rounded-md border border-border-dim bg-bg-card/60 p-3">
+                <BuyAgainPicker value={buyAgain} onChange={setBuyAgain} />
+                <FormInput
+                  id={`${formId}-planned-uses`}
+                  label={
+                    (recurring ?? Boolean(derivedPanel?.recurrence_type))
+                      ? 'How many times do you expect to use it during this billing period?'
+                      : 'How many times do you expect to use it?'
+                  }
+                  inputMode="numeric"
+                  placeholder="Optional"
+                  value={planned}
+                  aria-invalid={invalidPlan}
+                  mono
+                  onChange={(event) => setPlanned(event.target.value)}
+                />
+                {invalidPlan && (
+                  <p className="text-xs text-neon-amber">Enter a whole number above zero.</p>
+                )}
+                {plannedUses !== null && amountInCents > 0 && Number.isFinite(amountInCents) && (
+                  <p className="font-mono text-xs text-neon-cyan">
+                    {formatCostPerUse(amountInCents, resolvedCurrency, plannedUses)} if you use it{' '}
+                    {plannedUses} {plannedUses === 1 ? 'time' : 'times'}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" type="button" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={
+                submitting ||
+                receipt?.busy ||
+                !amount ||
+                !categoryId ||
+                !resolvedPanelId ||
+                invalidPlan
+              }
+            >
+              {submitting ? 'Adding...' : 'Add'}
+            </Button>
+          </div>
+        </form>
+      </div>
     </Modal>
   )
+}
+
+function Hint({ children }: { children: ReactNode }) {
+  return <p className="text-xs text-neon-amber">{children}</p>
 }

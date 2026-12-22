@@ -1,0 +1,40 @@
+import type { Database } from '../db/interface'
+import { getCategoriesByRoute } from '../db/queries'
+import { changeReceipt } from '../db/receipts'
+import type { AppState } from '../hooks/useAppState'
+import { localDateString } from '../lib/month'
+import { categoryLabel, readScan } from '../lib/receipt-draft'
+import { scanReceiptFile } from './receipt-api'
+
+const FAILED = 'Couldn’t scan this receipt'
+const running = new Map<string, Promise<string | null>>()
+
+async function scan(db: Database, app: AppState, id: string): Promise<string | null> {
+  const categories = [
+    ...(await getCategoriesByRoute(db, app.personalRouteId)),
+    ...(await getCategoriesByRoute(db, app.businessRouteId)),
+  ]
+  const result = await scanReceiptFile(
+    id,
+    categories.map((category) => categoryLabel(category, app.businessRouteId)),
+  )
+  if (!result.success) {
+    if (result.code === 'too_long') {
+      await changeReceipt(db, app.userId, id, { scan_status: 'failed' })
+    }
+    return result.code ? result.error : FAILED
+  }
+  if (result.data.status === 'unreadable') {
+    await changeReceipt(db, app.userId, id, { scan_status: 'failed' })
+    return 'Couldn’t read this one'
+  }
+  await changeReceipt(db, app.userId, id, readScan(result.data.scan, localDateString()))
+  return null
+}
+
+// Opening a receipt from the tray while a batch is still scanning must not use two scans.
+export function scanReceipt(db: Database, app: AppState, id: string): Promise<string | null> {
+  const current = running.get(id) ?? scan(db, app, id).finally(() => running.delete(id))
+  running.set(id, current)
+  return current
+}
