@@ -95,7 +95,7 @@ Setup asks for the key without showing it. If `ANTHROPIC_API_KEY` is already set
 
 Each scan is billed to your Anthropic account, usually a fraction of a cent. In our test it averaged about $0.0007. Set a spending limit in the Anthropic Console. Each person also has to turn on reading in the app, on each device, before anything is sent from it.
 
-Each person gets 100 scans a month and 1 GB of storage. Change that with `--scans-per-month` and `--receipt-storage-mb`. The whole server also stops at 500 scans a day.
+Each person gets 100 scans a month and 1 GB of storage. Change that with `--scans-per-month` and `--receipt-storage-mb`. Removed files count until they’re erased after 30 days: live and removed files together can total twice the storage limit. The whole server also stops at 500 scans a day.
 
 **To replace the key**, set `ANTHROPIC_API_KEY` while running setup with `--with-scanning`. A plain update keeps the stored key. In bash or zsh, run these one at a time in your own terminal. The first waits for you to paste the new key and press Enter, without showing it or saving it to your shell history:
 

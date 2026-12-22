@@ -171,6 +171,8 @@ Defaults on pancakemaker.com, set through Worker variables:
 | Storage per person    | 1 GB        |
 | PDF size              | 5 MB        |
 
+Removed files also count at upload until they’re erased: all of a person’s files, removed ones included, can total at most twice the storage limit, so that removing and undoing can’t pass it.
+
 Counts increase in one conditional SQL statement before the API call, so parallel requests can't pass the limit. A scan that fails on our side is given back.
 
 **Measured cost.** The accuracy test scanned 41 receipts, photos and PDFs of up to several pages. At `high` effort a scan averaged 4,088 input and 618 output tokens, or about $0.0007 at $0.10 per million input tokens and $0.50 per million output. The longest answer was 1,014 tokens. That is about 7 cents a month for someone who uses all 100, and about $11 a month if the site hits its daily limit every day. A spending limit in the Anthropic Console is the final backstop.

@@ -95,12 +95,15 @@ receiptRoutes.put('/:id', async (c) => {
   let file = await findFile(db, id)
   if (!file) {
     const { storageBytes } = receiptLimits(c.env)
+    // Undo is never refused, so removed files are capped here too, at twice the limit.
     await db
       .prepare(
         `INSERT INTO receipt_files (id, user_id, content_type, byte_size, created_at)
          SELECT ?, ?, ?, ?, ?
          WHERE (SELECT COALESCE(SUM(byte_size), 0) FROM receipt_files
                 WHERE user_id = ? AND deleted_at IS NULL) + ? <= ?
+           AND (SELECT COALESCE(SUM(byte_size), 0) FROM receipt_files
+                WHERE user_id = ?) + ? <= ?
          ON CONFLICT(id) DO NOTHING`,
       )
       .bind(
@@ -112,14 +115,21 @@ receiptRoutes.put('/:id', async (c) => {
         userId,
         bytes.byteLength,
         storageBytes,
+        userId,
+        bytes.byteLength,
+        2 * storageBytes,
       )
       .run()
     file = await findFile(db, id)
     if (!file) {
       const used = await storageUsed(db, userId)
+      const error =
+        used + bytes.byteLength > storageBytes
+          ? `Receipt storage is full. ${megabytes(used)} of ${megabytes(storageBytes)} is used`
+          : 'Receipt storage is full for now. Removed files count until they’re erased after 30 days'
       return c.json(
         {
-          error: `Receipt storage is full. ${megabytes(used)} of ${megabytes(storageBytes)} is used`,
+          error,
           code: 'storage_full',
           used,
           limit: storageBytes,
