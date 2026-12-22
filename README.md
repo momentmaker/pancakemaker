@@ -16,6 +16,7 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 - **Quick capture and search.** Use the **+** button on mobile or press `:` on desktop. Quick capture remembers categories for things you buy often. Search expenses from the header, or use the command palette with `⌘K` or `Ctrl+K`. Press `?` on desktop for the shortcut guide.
 - **Expense details and Undo.** Open an expense from a ledger, the dashboard, a Lens, or Monthly Review. Edit or move it, duplicate it for today, or remove it with Undo.
 - **Recurring expenses and renewals.** Set up monthly or annual charges. **Upcoming** shows renewal dates and price changes. Remove a single charge or stop the series from that charge forward.
+- **Receipts.** Add a photo, image or PDF of a receipt, then save it as an expense or attach it to one you already have. No expense is added until you confirm it. Receipts need cloud sync. Automatic reading, which fills in the form for you to check, is off until you turn it on, because it sends receipt files to Anthropic.
 
 ### Understand what you spent
 
@@ -28,7 +29,7 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 
 - **Import with your own AI.** Preview transactions, check possible duplicates, and choose which expenses to import. Save CSV mappings for later and undo an import as a batch.
 - **Export records.** Download CSV or JSON for a date range, or export a Tax Envelope containing business expenses and personal expenses tagged `+deductible`.
-- **Back up and restore.** Download a full `.pancake` backup, including recurring history and purchase reviews. Restore it on another device or merge it into an existing ledger.
+- **Back up and restore.** Download a full `.pancake` backup, including recurring history and purchase reviews. Backups include receipt details, not the receipt files. Restore it on another device or merge it into an existing ledger.
 
 ## Run your own Pancakemaker
 
@@ -51,7 +52,7 @@ cd pancakemaker && npm install
 npm run setup
 ```
 
-Setup logs you in to Cloudflare in your browser, creates everything and prints a sign-in link. Run `npm run doctor` to check on it, and `git pull && npm install && npm run setup` to update. [SELF_HOSTING.md](SELF_HOSTING.md) covers adding devices and family members, email sign-in, custom domains, costs and troubleshooting.
+Setup logs you in to Cloudflare in your browser, creates everything and prints a sign-in link. Run `npm run doctor` to check on it, and `git pull && npm install && npm run setup` to update. [SELF_HOSTING.md](SELF_HOSTING.md) covers adding devices and family members, email sign-in, receipts, custom domains, costs and troubleshooting.
 
 ## Tech Stack
 

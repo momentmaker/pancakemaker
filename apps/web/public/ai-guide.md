@@ -3,12 +3,16 @@
 ## Help someone use Pancakemaker
 
 - **Log an expense.** Open the relevant Personal or Business panel and use **Add Expense** to enter the amount, date, category, and an optional description. The panel sets the currency. For quick capture, use the dashboard **+** on a phone or press `:` on desktop. For example, `18.50 train +japan-trip #travel` adds a trip tag and uses Travel if that category resolves.
+- **Add a receipt.** Choose **Add receipt** in the Add Expense form or the command palette, or the camera button in quick capture. The Add Expense form inside a panel or category doesn't have it. Receipts can be JPEG, PNG, WebP or PDF files, or HEIC where the browser can open it. PDFs can be up to 5 MB. Check the form, then add the expense, or choose **Attach to this expense** if a match is listed. An amount marked as estimated was converted from another currency, so change it to what the card was charged. Several files at once go to **Receipts to review**, which holds receipts that aren't with an expense yet. Open it from the dashboard or the command palette.
+- **Attach a receipt to an expense.** Open the expense and, under **Receipts**, choose **Add receipt** or **Use one from Receipts to review**. Attaching doesn't change the expense.
+- **Read receipts automatically.** This is optional, sends receipt files to Anthropic, and fills in the form for the user to check. The first receipt added with **Add receipt** from anywhere but an existing expense brings up the question: **Read my receipts** or **Just attach them**. Change it in **Settings** under **Receipts** with **Read receipts automatically**. The choice is per device. A receipt on an expense that hasn't been read has a **Scan** button while reading is on.
+- **Receipts and sync.** Receipts need cloud sync. Receipts added offline upload when the device is back online. A server without receipts set up hides these controls, and one without an Anthropic key offers no reading.
 - **Review spending.** Use **Upcoming** for scheduled recurring charges and **Lenses** for totals across expenses with the same tag. Open **Yearly review** on the dashboard to explore spending by month and day.
 - **See what changed.** Open **Monthly review** on the dashboard and expand a category to see the expenses for each period. The current month is compared through the same day of the previous month.
 - **Share a trip.** Open its Lens and choose **Share recap**. The preview includes totals by original currency and lets you add daily totals and the largest expense amount. Copy the recap text or download a PNG card to share.
 - **Export records.** Go to **Settings → Export Data** for CSV, JSON, or the Tax Envelope. A date range is optional. The Tax Envelope groups Business expenses and Personal expenses tagged `+deductible`, with totals per category and currency.
 - **Move or restore an existing Pancakemaker ledger.** Go to **Settings → Backup & Restore**. Download the backup from the original device and restore the `.pancake` file on the other device. Restore merges the backup into the existing ledger. Reserve restore for backups created by Pancakemaker.
-- **Self-host.** Follow the [project README](https://github.com/momentmaker/pancakemaker#self-hosting) for the static web app and the optional sync backend.
+- **Self-host.** Follow the [project README](https://github.com/momentmaker/pancakemaker#run-your-own-pancakemaker) for the static web app and the optional sync backend.
 
 ## Import using your own AI
 
