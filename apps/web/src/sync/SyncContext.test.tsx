@@ -1,9 +1,14 @@
-import { renderHook, act } from '@testing-library/react'
-import { describe, it, expect } from 'vitest'
+import { renderHook, act, waitFor } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
+import { runMigrations } from '../db/migrations.js'
+import { saveNewExpense } from '../db/save-expense.js'
+import { seedDefaultData } from '../db/seed.js'
 import { createTestDatabase } from '../db/test-db.js'
+import { storeToken } from './api-client.js'
 import { SyncProvider, useSync } from './SyncContext.js'
+import { installFakeSyncServer } from './test-sync-server.js'
 
 const db = createTestDatabase()
 
@@ -14,6 +19,11 @@ function wrapper({ children }: { children: ReactNode }) {
     </DatabaseProvider>
   )
 }
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  localStorage.clear()
+})
 
 describe('SyncProvider', () => {
   it('lets a local write refresh views that watch the changed tables', () => {
@@ -32,5 +42,49 @@ describe('SyncProvider', () => {
       data: result.current.dataVersion - before.data,
       expenses: (result.current.tableVersions['expenses'] ?? 0) - before.expenses,
     }).toEqual({ data: 1, expenses: 1 })
+  })
+
+  it.each([
+    { name: 'after the first sync', failPullNumber: undefined },
+    { name: 'when the first sync fails', failPullNumber: 1 },
+  ])('adds recurring charges $name', async ({ failPullNumber }) => {
+    // #given
+    const signedIn = createTestDatabase()
+    await runMigrations(signedIn)
+    const { userId, personalRouteId } = await seedDefaultData(signedIn, 'user@example.com')
+    const [place] = await signedIn.query<{ panel: string; category: string }>(
+      `SELECT p.id AS panel, c.id AS category FROM panels p JOIN categories c ON c.route_id = p.route_id
+       WHERE p.route_id = ? AND p.recurrence_type = 'annual' LIMIT 1`,
+      [personalRouteId],
+    )
+    await saveNewExpense(signedIn, userId, {
+      panelId: place.panel,
+      categoryId: place.category,
+      amount: 5000,
+      currency: 'USD',
+      date: `${new Date().getFullYear() - 1}-01-01`,
+    })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    installFakeSyncServer({ failPullNumber })
+    storeToken('test-token')
+
+    // #when
+    const { result, unmount } = renderHook(() => useSync(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DatabaseProvider database={signedIn}>
+          <SyncProvider>{children}</SyncProvider>
+        </DatabaseProvider>
+      ),
+    })
+
+    // #then
+    await waitFor(async () => {
+      const generated = await signedIn.query(
+        'SELECT id FROM expenses WHERE source_expense_id IS NOT NULL',
+      )
+      expect(generated).toHaveLength(1)
+      expect(result.current.tableVersions['expenses']).toBeGreaterThan(0)
+    })
+    unmount()
   })
 })

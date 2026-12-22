@@ -3,6 +3,12 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { CaptureProvider, useCapture } from './useCapture.js'
 import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
 import { useSync } from '../sync/SyncContext.js'
+import {
+  createExpense,
+  createPanel,
+  getCategoriesByRoute,
+  getPanelsByRoute,
+} from '../db/queries.js'
 
 afterEach(cleanup)
 
@@ -190,5 +196,74 @@ describe('CaptureProvider', () => {
 
     // #then
     await waitFor(() => expect(expenseVersion).toBe(1))
+  })
+
+  async function rememberRamen(panelId: string) {
+    const { db, state } = getTestDb()
+    const [category] = await getCategoriesByRoute(db, state.personalRouteId)
+    for (const date of ['2026-12-01', '2026-12-02']) {
+      await createExpense(db, {
+        panelId,
+        categoryId: category.id,
+        amount: 50000,
+        currency: 'JPY',
+        date,
+        description: 'ramen',
+      })
+    }
+  }
+
+  async function pickRamen() {
+    renderCapture('/personal')
+    await waitFor(() => expect(screen.getByTestId('cat-count').textContent).not.toBe('0'))
+    fireEvent.click(screen.getByText('open-bar'))
+    fireEvent.click(await screen.findByRole('button', { name: /ramen/ }))
+  }
+
+  it('saves a usual to a panel in its currency', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const trip = await createPanel(db, state.personalRouteId, 'Trip', 'JPY', 5)
+    await rememberRamen(trip.id)
+
+    // #when
+    await pickRamen()
+
+    // #then
+    await waitFor(async () => expect(await countExpenses()).toBe(3))
+    expect(await db.query('SELECT DISTINCT panel_id, amount, currency FROM expenses')).toEqual([
+      { panel_id: trip.id, amount: 50000, currency: 'JPY' },
+    ])
+  })
+
+  it('asks for the amount when no panel has the currency of the usual', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [daily] = await getPanelsByRoute(db, state.personalRouteId)
+    await rememberRamen(daily.id)
+
+    // #when
+    await pickRamen()
+
+    // #then
+    expect(await screen.findByText(/Usually ¥500\./)).toBeTruthy()
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Description') as HTMLInputElement).value).toBe('ramen')
+    expect(await countExpenses()).toBe(2)
+  })
+
+  it('opens the form on the typed amount when it can’t be read', async () => {
+    // #given
+    renderCapture('/personal')
+    await waitFor(() => expect(screen.getByTestId('cat-count').textContent).not.toBe('0'))
+
+    // #when
+    await captureLine('4,50 coffee #meals')
+
+    // #then
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('4,50')
+    expect(screen.getByRole('alert', { hidden: true }).textContent).toContain('1,234.56')
+    expect(screen.getByLabelText('Category').textContent).toContain('Meals')
+    expect(await countExpenses()).toBe(0)
   })
 })

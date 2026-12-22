@@ -5,6 +5,7 @@ import {
   duplicateExpense,
   removeExpense,
   removeRecurringSeries,
+  startsSeries,
   getEditableExpense,
   belongsToSeries,
   type EditableExpense,
@@ -22,6 +23,7 @@ import { useAppState } from '../hooks/useAppState'
 import { useUndo, type UndoEntry } from '../hooks/useUndo'
 import { useSync } from '../sync/SyncContext'
 import { saveExpenseReview, type ExpenseReviewPatch } from '../db/expense-reviews'
+import { AMOUNT_HELP, parseAmount } from '../lib/amount'
 import { formatMonth } from '../lib/month'
 import { Button } from './Button'
 import { ExpenseReceipts } from './ExpenseReceipts'
@@ -55,6 +57,8 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
   const [review, setReview] = useState(expense)
   const busyRef = useRef(false)
   const recurring = belongsToSeries(expense)
+  const isFirstOfSeries = startsSeries(expense, expense.panel_recurrence_type)
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false)
   const route = expense.route_id === personalRouteId ? 'personal' : 'business'
   const destinations = panels.filter(
     (panel) => !panel.is_archived && !panel.recurrence_type && panel.currency === expense.currency,
@@ -69,9 +73,9 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
     duplicates[0]
   const ownerRoute = panelChoices.find((panel) => panel.id === panelId)?.route_id
   const matchingCategories = categories.filter((category) => category.route_id === ownerRoute)
-  const cents = /^-?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount.trim())
-    ? Math.round(Number(amount) * 100)
-    : NaN
+  const [amountChecked, setAmountChecked] = useState(false)
+  const cents = parseAmount(amount)
+  const amountError = amountChecked && amount.trim() !== '' && cents === null
   const changed =
     cents !== expense.amount ||
     note.trim() !== (expense.description ?? '') ||
@@ -109,6 +113,10 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
     }
   }
 
+  function remove(): void {
+    void run(() => removeExpense(db, userId, expense))
+  }
+
   async function updateReview(change: ExpenseReviewPatch | 'increment') {
     if (busyRef.current) return false
     busyRef.current = true
@@ -141,7 +149,7 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
         className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault()
-          if (changed && Number.isSafeInteger(cents) && categoryId && date) {
+          if (changed && cents !== null && categoryId && date) {
             void run(() =>
               editExpense(db, userId, expense, {
                 amount: cents,
@@ -161,7 +169,12 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
               label={`Amount (${expense.currency})`}
               value={amount}
               inputMode="decimal"
-              onChange={(event) => setAmount(event.target.value)}
+              aria-invalid={amountError}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setAmountChecked(false)
+              }}
+              onBlur={() => setAmountChecked(true)}
             />
             <FormInput
               id="expense-editor-date"
@@ -173,11 +186,15 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
               onChange={(event) => setDate(event.target.value)}
             />
           </div>
+          {amountError && (
+            <p role="alert" className="text-xs text-neon-amber">
+              {AMOUNT_HELP}
+            </p>
+          )}
           <FormInput
             id="expense-editor-note"
             label="Note"
             value={note}
-            maxLength={500}
             onChange={(event) => setNote(event.target.value)}
           />
           <ExpenseReviewControls
@@ -244,42 +261,69 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
           <Button
             className="min-h-11 w-full"
             type="submit"
-            disabled={!changed || !Number.isSafeInteger(cents) || !categoryId || !date}
+            disabled={!changed || cents === null || !categoryId || !date}
           >
             Save changes
           </Button>
-          <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border-dim pt-2">
-            {duplicatePanel && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="min-h-10 px-2"
-                onClick={() =>
-                  void run(() => duplicateExpense(db, userId, expense, duplicatePanel.id))
-                }
-              >
-                Duplicate for today
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-h-10 px-2 text-red-400"
-              onClick={() => void run(() => removeExpense(db, userId, expense))}
-            >
-              {expense.source_expense_id ? 'Remove this occurrence' : 'Remove expense'}
-            </Button>
-            {expense.source_expense_id && (
+          {confirmingRemoval ? (
+            <div className="space-y-2 border-t border-border-dim pt-3">
+              <p role="alert" className="text-xs text-text-secondary">
+                This is the first charge of its series. If you remove it, no new charges will be
+                added. The later ones already added stay.
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2"
+                  onClick={() => setConfirmingRemoval(false)}
+                >
+                  Keep it
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2 text-red-400"
+                  onClick={remove}
+                >
+                  Remove and stop repeating
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border-dim pt-2">
+              {duplicatePanel && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2"
+                  onClick={() =>
+                    void run(() => duplicateExpense(db, userId, expense, duplicatePanel.id))
+                  }
+                >
+                  Duplicate for today
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"
                 className="min-h-10 px-2 text-red-400"
-                onClick={() => void run(() => removeRecurringSeries(db, userId, expense))}
+                onClick={() => (isFirstOfSeries ? setConfirmingRemoval(true) : remove())}
               >
-                Remove this &amp; future
+                {expense.source_expense_id ? 'Remove this occurrence' : 'Remove expense'}
               </Button>
-            )}
-          </div>
+              {expense.source_expense_id && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2 text-red-400"
+                  onClick={() => void run(() => removeRecurringSeries(db, userId, expense))}
+                >
+                  Remove this &amp; future
+                </Button>
+              )}
+            </div>
+          )}
           <Link
             to={`${prefix}/${route}/panel/${expense.panel_id}?month=${expense.date.slice(0, 7)}#expense-${expense.id}`}
             onClick={onClose}

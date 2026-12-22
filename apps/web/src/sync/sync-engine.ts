@@ -2,6 +2,7 @@ import { MAX_PUSH_ENTRIES } from '@pancakemaker/shared'
 import type { Database } from '../db/interface.js'
 import { getUnsyncedEntries, markEntriesSynced, pruneOldSyncEntries } from '../db/queries.js'
 import {
+  canSync,
   pushEntries,
   pullEntries,
   pullAllEntries,
@@ -33,6 +34,7 @@ export interface SyncEngine {
   onStatusChange(listener: (status: SyncStatus) => void): () => void
   onDataReceived(listener: (tables: Set<string>) => void): () => void
   onSynced(listener: () => void): () => void
+  onAttempted(listener: () => void): () => void
 }
 
 const MAX_CONSECUTIVE_FAILURES = 3
@@ -60,6 +62,15 @@ function throwIfSignedOut(result: { success: false; status?: number }): void {
   if (result.status === 401) throw new SignedOutError()
 }
 
+// Of the expenses, older clients could only miss generated occurrences and their later changes.
+function missedEntries(table: RecoveredTable, history: SyncPullEntry[]): SyncPullEntry[] {
+  if (table !== 'expenses') return history
+  const isGenerated = (entry: SyncPullEntry): boolean =>
+    Boolean((JSON.parse(entry.payload) as { generated?: unknown }).generated)
+  const occurrences = new Set(history.filter(isGenerated).map((entry) => entry.record_id))
+  return history.filter((entry) => occurrences.has(entry.record_id))
+}
+
 export function createSyncEngine(db: Database): SyncEngine {
   let status: SyncStatus = !navigator.onLine
     ? 'offline'
@@ -72,6 +83,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   const listeners = new Set<(status: SyncStatus) => void>()
   const dataListeners = new Set<(tables: Set<string>) => void>()
   const syncedListeners = new Set<() => void>()
+  const attemptedListeners = new Set<() => void>()
 
   function setStatus(next: SyncStatus): void {
     if (next === status) return
@@ -141,11 +153,14 @@ export function createSyncEngine(db: Database): SyncEngine {
       return false
     }
     const appliedTables = new Set<string>()
-    if (history.data.length > 0) {
+    const missed = missedEntries(table, history.data)
+    if (missed.length > 0) {
+      const records = new Set(missed.map((entry) => entry.record_id))
       await db.transaction(async (tx) => {
-        await applyEntries(tx, history.data, appliedTables)
+        await applyEntries(tx, missed, appliedTables)
         for (const entry of await getUnsyncedEntries(tx)) {
-          if (entry.table_name === table) await applyRemoteEntry(tx, entry)
+          const isAnotherExpense = table === 'expenses' && !records.has(entry.record_id)
+          if (entry.table_name === table && !isAnotherExpense) await applyRemoteEntry(tx, entry)
         }
       })
     }
@@ -299,6 +314,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       }
     } finally {
       syncing = false
+      for (const fn of attemptedListeners) fn()
     }
     if (completed) for (const fn of syncedListeners) fn()
   }
@@ -346,7 +362,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     window.addEventListener('storage', handleStorageChange)
-    if (getStoredToken() && navigator.onLine) void sync()
+    if (canSync()) void sync()
   }
 
   function stop(): void {
@@ -371,6 +387,11 @@ export function createSyncEngine(db: Database): SyncEngine {
     return () => syncedListeners.delete(listener)
   }
 
+  function onAttempted(listener: () => void): () => void {
+    attemptedListeners.add(listener)
+    return () => attemptedListeners.delete(listener)
+  }
+
   return {
     getStatus: () => status,
     sync,
@@ -379,5 +400,6 @@ export function createSyncEngine(db: Database): SyncEngine {
     onStatusChange,
     onDataReceived,
     onSynced,
+    onAttempted,
   }
 }

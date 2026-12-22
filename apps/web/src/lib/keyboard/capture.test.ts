@@ -71,6 +71,28 @@ describe('parseCaptureLine', () => {
     expect(parseCaptureLine('abc coffee').amount).toBeNull()
   })
 
+  it('keeps a first word that only starts with a number in the note', () => {
+    expect(parseCaptureLine('7-eleven 4.50 #meals')).toEqual({
+      amount: null,
+      note: '7-eleven 4.50',
+      categoryToken: 'meals',
+      tags: [],
+    })
+  })
+
+  it.each(['4,50', '1.234,56', '12.25.2026'])(
+    'hands back %s instead of guessing the amount',
+    (token) => {
+      expect(parseCaptureLine(`${token} coffee`)).toEqual({
+        amount: null,
+        invalidAmount: token,
+        note: 'coffee',
+        categoryToken: null,
+        tags: [],
+      })
+    },
+  )
+
   it('only treats a # token as the category when it is the trailing token', () => {
     expect(parseCaptureLine('12 lunch #2 with bob')).toEqual({
       amount: 12,
@@ -215,6 +237,11 @@ describe('decideCapture', () => {
       categoryToken: null,
       tags: [],
     })
+  })
+
+  it('keeps the category when only the amount is unclear', () => {
+    const d = decideCapture('4,50 coffee #meals', categories, defaultPanel)
+    expect([d.kind, d.category?.name]).toEqual(['prefill', 'Meals'])
   })
 
   it('prefills even on a full match when the route has no default panel', () => {

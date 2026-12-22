@@ -2,6 +2,7 @@ import type { Database } from '../db/interface.js'
 import type { UserRow, RouteRow, CategoryRow, ExpenseRow, PanelRow, TagRow } from '../db/queries.js'
 import { logSyncEntry } from '../db/queries.js'
 import { logExpenseReview, type ExpenseReviewRecord } from '../db/expense-reviews.js'
+import { logTagLink } from '../db/lenses.js'
 import type { ReceiptRow } from '../db/receipts.js'
 import { applyEntries, applyRemoteEntry } from './apply-entries.js'
 import { cursorAfter, storeSyncCursor, type SyncPullEntry } from './api-client.js'
@@ -52,15 +53,32 @@ async function snapshotDeviceRows(db: Database): Promise<DeviceRows> {
 
 // Only a backup restored before signing in gives a device expenses the account already had,
 // so one that was deleted with its category or panel is wanted back.
-async function returnRestoredExpenses(db: Database, restored: ExpenseRow[]): Promise<void> {
-  const existing = await idsOf(db, 'expenses')
+async function returnRestoredExpenses(
+  db: Database,
+  restored: ExpenseRow[],
+  history: SyncPullEntry[],
+): Promise<void> {
+  const deletedWithGroup = new Map<string, boolean>()
+  for (const entry of history) {
+    if (entry.table_name !== 'expenses' || entry.action !== 'delete') continue
+    const { deletedWith } = JSON.parse(entry.payload) as { deletedWith?: string }
+    deletedWithGroup.set(entry.record_id, deletedWith !== undefined)
+  }
+  const existing = new Map(
+    (
+      await db.query<{ id: string; deleted_at: string | null }>(
+        'SELECT id, deleted_at FROM expenses',
+      )
+    ).map((row) => [row.id, row]),
+  )
   for (const expense of restored) {
-    if (existing.has(expense.id)) continue
+    const row = existing.get(expense.id)
+    if (row && !(row.deleted_at && deletedWithGroup.get(expense.id))) continue
     await applyRemoteEntry(db, {
       table_name: 'expenses',
       record_id: expense.id,
       action: 'create',
-      payload: JSON.stringify(expense),
+      payload: JSON.stringify(row ? { ...expense, updated_at: new Date().toISOString() } : expense),
     })
   }
 }
@@ -229,6 +247,13 @@ async function queueDeviceRows(db: Database, userId: string, device: DeviceRows)
     const id = expense.id as string
     if (device.expenses.has(id)) await logSyncEntry(db, userId, 'expenses', id, 'create', expense)
   }
+  for (const link of await db.query<{ expense_id: string; tag_id: string }>(
+    'SELECT expense_id, tag_id FROM expense_tags',
+  )) {
+    if (device.expenses.has(link.expense_id)) {
+      await logTagLink(db, userId, link.expense_id, link.tag_id)
+    }
+  }
   for (const review of await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews')) {
     if (device.expenseReviews.has(review.id)) await logExpenseReview(db, userId, review)
   }
@@ -253,7 +278,7 @@ export async function mergeIntoAccount(
        ORDER BY source_expense_id IS NOT NULL, created_at, id`,
     )
     await applyEntries(db, history, new Set())
-    await returnRestoredExpenses(db, restorable)
+    await returnRestoredExpenses(db, restorable, history)
     const routeMap = await mapRoutes(db, device)
     await mergeCategories(db, device, routeMap)
     await mergePanels(db, device, routeMap)

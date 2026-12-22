@@ -14,7 +14,7 @@ import { useSync } from '../sync/SyncContext.js'
 export function useCategories(routeId: string) {
   const db = useDatabase()
   const { userId } = useAppState()
-  const { triggerSync, markPending, tableVersions } = useSync()
+  const { triggerSync, markPending, notifyLocalChange, tableVersions } = useSync()
   const categoryVersion = tableVersions['categories'] ?? 0
   const [categories, setCategories] = useState<CategoryRow[]>([])
   const [loading, setLoading] = useState(false)
@@ -46,9 +46,10 @@ export function useCategories(routeId: string) {
       )
       markPending()
       triggerSync()
+      notifyLocalChange(['categories'])
       return category
     },
-    [db, routeId, userId, markPending, triggerSync],
+    [db, routeId, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   const update = useCallback(
@@ -68,10 +69,11 @@ export function useCategories(routeId: string) {
         )
         markPending()
         triggerSync()
+        notifyLocalChange(['categories'])
       }
       return updated
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   const remove = useCallback(
@@ -80,8 +82,9 @@ export function useCategories(routeId: string) {
       setCategories((prev) => prev.filter((c) => c.id !== id))
       markPending()
       triggerSync()
+      notifyLocalChange(['categories', 'expenses'])
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   return { categories, loading, load, add, update, remove }

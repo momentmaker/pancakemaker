@@ -52,6 +52,14 @@ export async function getEditableExpense(db: Database, userId: string, id: strin
   return row ?? null
 }
 
+// Charges are added only while the first one of a series is there.
+export function startsSeries(
+  expense: Pick<ExpenseRow, 'source_expense_id' | 'recurrence_end_date'>,
+  panelRecurrence: string | null | undefined,
+): boolean {
+  return Boolean(panelRecurrence) && !expense.source_expense_id && !expense.recurrence_end_date
+}
+
 export function belongsToSeries(expense: EditableExpense) {
   return Boolean(
     expense.source_expense_id ||

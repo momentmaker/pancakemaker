@@ -69,7 +69,8 @@ export async function reconcileAfterAuth(db: Database, serverUser: ServerUser): 
 
 async function hasPendingChanges(db: Database): Promise<boolean> {
   const rows = await db.query<{ count: number }>(
-    'SELECT COUNT(*) as count FROM sync_log WHERE synced_at IS NULL',
+    `SELECT COUNT(*) as count FROM sync_log
+     WHERE synced_at IS NULL AND json_extract(payload, '$.generated') IS NULL`,
   )
   return rows[0].count > 0
 }

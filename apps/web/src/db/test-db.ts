@@ -6,6 +6,8 @@ export function createTestDatabase(): Database {
   sqlite.pragma('journal_mode = WAL')
   sqlite.pragma('foreign_keys = ON')
 
+  let transactions: Promise<void> = Promise.resolve()
+
   const database: Database = {
     async execute(sql: string, params: unknown[] = []): Promise<void> {
       if (params.length === 0) {
@@ -19,15 +21,20 @@ export function createTestDatabase(): Database {
       return sqlite.prepare(sql).all(...params) as T[]
     },
 
-    async transaction(fn): Promise<void> {
-      sqlite.exec('BEGIN TRANSACTION')
-      try {
-        await fn(transactionDb)
-        sqlite.exec('COMMIT')
-      } catch (err) {
-        sqlite.exec('ROLLBACK')
-        throw err
-      }
+    // Queued like the browser database, so two at once don't collide.
+    transaction(fn): Promise<void> {
+      const result = transactions.then(async () => {
+        sqlite.exec('BEGIN TRANSACTION')
+        try {
+          await fn(transactionDb)
+          sqlite.exec('COMMIT')
+        } catch (err) {
+          sqlite.exec('ROLLBACK')
+          throw err
+        }
+      })
+      transactions = result.catch(() => {})
+      return result
     },
   }
   const transactionDb: Database = {

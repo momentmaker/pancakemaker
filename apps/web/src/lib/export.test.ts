@@ -201,6 +201,8 @@ describe('exportData', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    vi.useRealTimers()
     globalThis.Blob = OrigBlob
     URL.createObjectURL = origCreate
     URL.revokeObjectURL = origRevoke
@@ -210,6 +212,18 @@ describe('exportData', () => {
     await exportData(db, userId, 'csv')
     expect(lastDownload).toMatch(/^pancakemaker-.*\.csv$/)
     expect(blobContents[0]).toBe(formatCSV(await getExportRows(db, userId)))
+  })
+
+  it('names the file with the local date', async () => {
+    // #given
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T04:00:00Z') })
+
+    // #when
+    await exportData(db, userId, 'csv')
+
+    // #then
+    expect(lastDownload).toBe('pancakemaker-2026-12-31.csv')
   })
 
   it('downloads JSON content matching formatJSON(getExportRows) with a .json name', async () => {

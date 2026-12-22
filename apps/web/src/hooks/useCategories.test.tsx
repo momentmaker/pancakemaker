@@ -1,6 +1,6 @@
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, waitFor } from '@testing-library/react'
 import { describe, it, expect, beforeEach } from 'vitest'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
 import { AppStateContext, type AppState } from './useAppState.js'
 import { SyncProvider } from '../sync/SyncContext.js'
@@ -63,6 +63,37 @@ describe('useCategories', () => {
     })
 
     expect(result.current.categories).toHaveLength(11)
+  })
+
+  it('reaches other views as soon as it changes', async () => {
+    // #given
+    const { result } = renderHook(
+      () => {
+        const elsewhere = useCategories(routeId)
+        const { load } = elsewhere
+        useEffect(() => void load(), [load])
+        return { edited: useCategories(routeId), elsewhere }
+      },
+      { wrapper },
+    )
+    const names = () => result.current.elsewhere.categories.map((c) => c.name)
+
+    // #when
+    await act(async () => {
+      await result.current.edited.add('Pets', '#abcdef', 10)
+    })
+
+    // #then
+    await waitFor(() => expect(names()).toContain('Pets'))
+    const pets = result.current.elsewhere.categories.find((c) => c.name === 'Pets')!
+    await act(async () => {
+      await result.current.edited.update(pets.id, { name: 'Dogs' })
+    })
+    await waitFor(() => expect(names()).toContain('Dogs'))
+    await act(async () => {
+      await result.current.edited.remove(pets.id)
+    })
+    await waitFor(() => expect(names()).not.toContain('Dogs'))
   })
 
   it('updates a category', async () => {

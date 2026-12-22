@@ -1,5 +1,6 @@
 import type { Database } from './interface.js'
-import type { ExpenseRow, PanelRow } from './queries.js'
+import { logSyncEntry, type ExpenseRow, type PanelRow } from './queries.js'
+import { localDateString } from '../lib/month.js'
 import { unlinkReceiptsFromExpenses } from './receipts.js'
 
 const MAX_STORED_RECURRENCE_DAY = 28
@@ -54,10 +55,6 @@ export function calculateMissingDates(
   return dates
 }
 
-function todayString(): string {
-  return new Date().toISOString().split('T')[0]
-}
-
 function dayBefore(date: string): string {
   const d = new Date(date + 'T00:00:00Z')
   d.setUTCDate(d.getUTCDate() - 1)
@@ -91,9 +88,14 @@ function latestLiveOccurrence(original: ExpenseRow, copies: ExpenseRow[]): Expen
     .reduce((latest, c) => (c.date > latest.date ? c : latest), original)
 }
 
+async function logGeneratedExpense(db: Database, userId: string, id: string): Promise<void> {
+  const [row] = await db.query<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', [id])
+  await logSyncEntry(db, userId, 'expenses', id, 'create', { ...row, generated: true })
+}
+
 export async function generateRecurringExpenses(
   db: Database,
-  today: string = todayString(),
+  today: string = localDateString(),
 ): Promise<number> {
   const recurringPanels = await db.query<PanelRow>(
     'SELECT * FROM panels WHERE recurrence_type IS NOT NULL',
@@ -105,6 +107,10 @@ export async function generateRecurringExpenses(
   await db.transaction(async (db) => {
     for (const panel of recurringPanels) {
       const recurrenceType = panel.recurrence_type as 'monthly' | 'annual'
+      const [route] = await db.query<{ user_id: string }>(
+        'SELECT user_id FROM routes WHERE id = ?',
+        [panel.route_id],
+      )
 
       const originals = await db.query<ExpenseRow>(
         'SELECT * FROM expenses WHERE panel_id = ? AND source_expense_id IS NULL AND deleted_at IS NULL',
@@ -128,10 +134,6 @@ export async function generateRecurringExpenses(
             await db.execute(
               'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE source_expense_id = ? AND date > ? AND deleted_at IS NULL',
               [timestamp, timestamp, original.id, endDate],
-            )
-            const [route] = await db.query<{ user_id: string }>(
-              'SELECT user_id FROM routes WHERE id = ?',
-              [panel.route_id],
             )
             await unlinkReceiptsFromExpenses(db, route.user_id, pastEnd)
           }
@@ -180,6 +182,7 @@ export async function generateRecurringExpenses(
               timestamp,
             ],
           )
+          await logGeneratedExpense(db, route.user_id, id)
           generated++
         }
       }

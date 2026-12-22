@@ -34,6 +34,12 @@ function isBlockingOverlayOpen(): boolean {
   return document.querySelector('dialog[open], [data-kbd-popover-open]') !== null
 }
 
+// Keyboards without a [ key type it with Option or AltGr (Ctrl+Alt on Windows).
+function isBrowserShortcut(e: KeyboardEvent): boolean {
+  if (e.metaKey) return true
+  return e.altKey ? /^[a-z]$/i.test(e.key) : e.ctrlKey
+}
+
 export function useKeyboardShortcuts({ onCheatsheet }: KeyboardShortcutsOptions): void {
   const isDesktop = useIsDesktop()
   const navigate = useNavigate()
@@ -174,6 +180,8 @@ export function useKeyboardShortcuts({ onCheatsheet }: KeyboardShortcutsOptions)
         e.preventDefault()
         return
       }
+
+      if (isBrowserShortcut(e)) return
 
       const fieldFocused = isEditableTarget(e.target)
       const { action, pending, mutating } = resolveIntent(e.key, {

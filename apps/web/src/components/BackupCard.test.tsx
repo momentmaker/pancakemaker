@@ -7,6 +7,7 @@ import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '../db/que
 import { createTestDatabase } from '../db/test-db.js'
 import { runMigrations } from '../db/migrations.js'
 import { seedDefaultData } from '../db/seed.js'
+import { useSync } from '../sync/SyncContext.js'
 
 afterEach(cleanup)
 
@@ -74,5 +75,27 @@ describe('BackupCard', () => {
     const { db } = getTestDb()
     const rows = await db.query<{ n: number }>('SELECT COUNT(*) AS n FROM expenses')
     expect(rows[0].n).toBe(0)
+  })
+
+  it('tells other views what changed after a restore', async () => {
+    // #given
+    let versions: Readonly<Record<string, number>> = {}
+    function VersionProbe() {
+      versions = useSync().tableVersions
+      return null
+    }
+    renderWithProviders(
+      <>
+        <BackupCard />
+        <VersionProbe />
+      </>,
+    )
+
+    // #when
+    pickFile(await otherDeviceBackup())
+    await screen.findByText(/^Restored/)
+
+    // #then
+    expect(versions).toMatchObject({ categories: 1, panels: 1, expenses: 1 })
   })
 })

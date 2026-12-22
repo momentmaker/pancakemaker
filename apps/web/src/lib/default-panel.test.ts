@@ -34,4 +34,16 @@ describe('pickDefaultPanel', () => {
   ])('skips %s panels', (_name, change) => {
     expect(pickDefaultPanel([main, { ...yen, ...change }], 'business', 'JPY')?.id).toBe('main')
   })
+
+  it.each([
+    ['archived', { is_archived: 1 }],
+    ['recurring', { recurrence_type: 'monthly' }],
+  ])('uses the first one-time panel when the default is %s', (_name, change) => {
+    const panels = [{ ...main, ...change }, yen]
+    expect(pickDefaultPanel(panels, 'business')?.id).toBe('yen')
+  })
+
+  it('picks nothing when every panel is recurring', () => {
+    expect(pickDefaultPanel([{ ...main, recurrence_type: 'annual' }], 'business')).toBeUndefined()
+  })
 })
