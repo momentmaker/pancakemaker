@@ -162,31 +162,6 @@ export async function updateCategory(
   return rows[0] ?? null
 }
 
-export async function deleteCategory(
-  db: Database,
-  id: string,
-  reassignToCategoryId?: string,
-): Promise<void> {
-  if (reassignToCategoryId) {
-    await db.execute('UPDATE expenses SET category_id = ? WHERE category_id = ?', [
-      reassignToCategoryId,
-      id,
-    ])
-    await db.execute('UPDATE recurring_templates SET category_id = ? WHERE category_id = ?', [
-      reassignToCategoryId,
-      id,
-    ])
-  } else {
-    await db.execute(
-      'DELETE FROM expense_tags WHERE expense_id IN (SELECT id FROM expenses WHERE category_id = ?)',
-      [id],
-    )
-    await db.execute('DELETE FROM expenses WHERE category_id = ?', [id])
-    await db.execute('DELETE FROM recurring_templates WHERE category_id = ?', [id])
-  }
-  await db.execute('DELETE FROM categories WHERE id = ?', [id])
-}
-
 // --- Panels ---
 
 export interface PanelRow {
@@ -282,23 +257,6 @@ export async function updatePanel(
   await db.execute(`UPDATE panels SET ${fields.join(', ')} WHERE id = ?`, values)
   const rows = await db.query<PanelRow>('SELECT * FROM panels WHERE id = ?', [id])
   return rows[0] ?? null
-}
-
-export async function deletePanel(
-  db: Database,
-  id: string,
-  reassignToPanelId?: string,
-): Promise<void> {
-  if (reassignToPanelId) {
-    await db.execute('UPDATE expenses SET panel_id = ? WHERE panel_id = ?', [reassignToPanelId, id])
-  } else {
-    await db.execute(
-      'DELETE FROM expense_tags WHERE expense_id IN (SELECT id FROM expenses WHERE panel_id = ?)',
-      [id],
-    )
-    await db.execute('DELETE FROM expenses WHERE panel_id = ?', [id])
-  }
-  await db.execute('DELETE FROM panels WHERE id = ?', [id])
 }
 
 // --- Expenses ---

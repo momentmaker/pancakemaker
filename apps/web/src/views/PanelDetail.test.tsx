@@ -77,5 +77,13 @@ describe('deleting a panel from its page', () => {
     })
     expect((await getReceipt(db, ID))?.deleted_at !== null).toBe(removed)
     expect(queuedInTransaction).toEqual([true])
+    const [expenseAfter] = await db.query<{ panel_id: string }>('SELECT panel_id FROM expenses')
+    const [logged] = await db.query<{ payload: string }>(
+      "SELECT payload FROM sync_log WHERE table_name = 'panels' AND action = 'delete'",
+    )
+    expect(JSON.parse(logged.payload)).toMatchObject({
+      id: panel.id,
+      reassignToPanelId: removed ? null : expenseAfter.panel_id,
+    })
   })
 })
