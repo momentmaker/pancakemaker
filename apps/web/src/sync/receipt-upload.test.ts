@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getEditableExpense, removeExpense } from '../db/expense-actions.js'
-import { getReceipt, getUnlinkedReceipts } from '../db/receipts.js'
+import { getExpenseReceipts, getReceipt, getUnlinkedReceipts } from '../db/receipts.js'
 import { saveNewExpense } from '../db/save-expense.js'
 import { getTestDb, setupTestDb } from '../test-utils.js'
 import { storeToken } from './api-client.js'
-import { linkReceipt, uploadWaitingReceipts } from './receipt-upload.js'
+import {
+  discardReceipt,
+  linkReceipt,
+  restoreReceipt,
+  uploadWaitingReceipts,
+} from './receipt-upload.js'
 import { waitingReceipts } from './waiting-receipts.js'
 
 const ID = '11111111-1111-4111-8111-111111111111'
@@ -360,5 +365,139 @@ describe('overlapping upload passes', () => {
 
     // #then
     expect(sent).toEqual([ID, ID])
+  })
+})
+
+describe('discarding a receipt', () => {
+  const discard = () => discardReceipt(getTestDb().db, getTestDb().state.userId, ID)
+  const restore = (file: Awaited<ReturnType<typeof discard>>): Promise<void> =>
+    restoreReceipt(getTestDb().db, getTestDb().state.userId, ID, file)
+  const loggedEntries = async (): Promise<{ action: string; deleted: boolean }[]> => {
+    const rows = await getTestDb().db.query<{ action: string; payload: string }>(
+      "SELECT action, payload FROM sync_log WHERE table_name = 'receipts' ORDER BY id",
+    )
+    return rows.map((row) => ({
+      action: row.action,
+      deleted: Boolean((JSON.parse(row.payload) as { deleted_at?: string }).deleted_at),
+    }))
+  }
+  const startUpload = async (): Promise<{
+    uploading: Promise<string[]>
+    finish: (response: Response) => void
+  }> => {
+    let finish: ((response: Response) => void) | undefined
+    respond = () => new Promise((resolve) => (finish = resolve))
+    const uploading = upload()
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    return { uploading, finish: finish! }
+  }
+
+  beforeEach(async () => {
+    const [file] = await waiting()
+    await waitingReceipts.put({ ...file, expenseKey: expenseId })
+  })
+
+  it('removes a waiting file and creates no row', async () => {
+    // #when
+    await discard()
+    await upload()
+
+    // #then
+    expect(await waiting()).toEqual([])
+    expect(await getReceipt(getTestDb().db, ID)).toBeNull()
+  })
+
+  it('puts a waiting file back', async () => {
+    // #given
+    const file = await discard()
+
+    // #when
+    await restore(file)
+
+    // #then
+    expect(await waiting()).toEqual([file])
+  })
+
+  it('marks an uploaded receipt deleted and brings it back', async () => {
+    // #given
+    await upload()
+
+    // #when
+    const file = await discard()
+    const removed = await getReceipt(getTestDb().db, ID)
+    await restore(file)
+
+    // #then
+    expect(removed?.deleted_at).not.toBeNull()
+    expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1)
+  })
+
+  it('creates the row already deleted when the upload succeeds afterwards', async () => {
+    // #given
+    const { uploading, finish } = await startUpload()
+
+    // #when
+    await discard()
+    finish(ok())
+    const uploaded = await uploading
+
+    // #then
+    const receipt = await getReceipt(getTestDb().db, ID)
+    expect(receipt?.expense_key).toBe(expenseId)
+    expect(receipt?.deleted_at).not.toBeNull()
+    expect(uploaded).toEqual([])
+    expect(await loggedEntries()).toEqual([
+      { action: 'create', deleted: false },
+      { action: 'update', deleted: true },
+    ])
+  })
+
+  it('brings the receipt back when Undo comes after that upload finished', async () => {
+    // #given
+    const { uploading, finish } = await startUpload()
+    const file = await discard()
+    finish(ok())
+    await uploading
+
+    // #when
+    await restore(file)
+
+    // #then
+    expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1)
+    expect(await waiting()).toEqual([])
+  })
+
+  it('ends with one live row when Undo comes before the upload finishes', async () => {
+    // #given
+    const { uploading, finish } = await startUpload()
+    const file = await discard()
+
+    // #when
+    await restore(file)
+    finish(ok())
+    const uploaded = await uploading
+
+    // #then
+    expect(uploaded).toEqual([ID])
+    expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1)
+    expect(await waiting()).toEqual([])
+  })
+
+  it('removes both when a row and a file were left', async () => {
+    // #given
+    const [left] = await waiting()
+    await upload()
+    await waitingReceipts.put(left)
+
+    // #when
+    const file = await discard()
+    await upload()
+    const removed = await getExpenseReceipts(getTestDb().db, expenseId)
+    await restore(file)
+
+    // #then
+    expect(removed).toEqual([])
+    expect(await waiting()).toEqual([])
+    expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1)
   })
 })

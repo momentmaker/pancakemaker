@@ -1,5 +1,6 @@
 import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { Modal } from '../components/Modal.js'
 import { UndoProvider, useUndo } from './useUndo.js'
 
 afterEach(() => {
@@ -100,5 +101,44 @@ describe('UndoProvider', () => {
       toast: null,
       calls: 0,
     })
+  })
+
+  it('shows the toast inside an open dialog, where it can be clicked', () => {
+    // #given
+    render(
+      <UndoProvider>
+        <Modal open title="Expense details" onClose={() => {}}>
+          <OfferButton undo={vi.fn()} />
+        </Modal>
+      </UndoProvider>,
+    )
+
+    // #when
+    fireEvent.click(screen.getByText('offer'))
+
+    // #then
+    expect(screen.getByRole('status', { hidden: true }).closest('dialog')).not.toBeNull()
+  })
+
+  it('keeps offering the undo after that dialog closes', () => {
+    // #given
+    const view = (open: boolean) => (
+      <UndoProvider>
+        <OfferButton undo={vi.fn()} />
+        {open && (
+          <Modal open title="Expense details" onClose={() => {}}>
+            <p>details</p>
+          </Modal>
+        )}
+      </UndoProvider>
+    )
+    const { rerender } = render(view(true))
+    fireEvent.click(screen.getByText('offer'))
+
+    // #when
+    rerender(view(false))
+
+    // #then
+    expect(screen.getByRole('status').textContent).toContain('Deleted Coffee')
   })
 })

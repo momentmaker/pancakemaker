@@ -1,9 +1,15 @@
 import type { Database } from '../db/interface.js'
 import { changeReceipt, createReceipt, getReceipt, type ReceiptChange } from '../db/receipts.js'
 import { uploadReceiptFile } from './receipt-api.js'
-import { waitingReceipts } from './waiting-receipts.js'
+import { waitingReceipts, type WaitingReceipt } from './waiting-receipts.js'
+
+type Outcome = 'uploaded' | 'skipped' | 'stop'
 
 let queue: Promise<unknown> = Promise.resolve()
+const inFlight = new Map<string, Promise<Outcome>>()
+// Files removed while their upload was on its way, so that it can still record the row
+// as deleted. Without a row the server would never erase the file.
+const discarded = new Map<string, WaitingReceipt>()
 
 // Finishing or refusing an upload and linking a receipt all read then write the
 // same file record. Running them one at a time keeps each from losing another's change.
@@ -13,17 +19,62 @@ function oneAtATime<T>(action: () => Promise<T>): Promise<T> {
   return next
 }
 
-function finishUpload(db: Database, userId: string, id: string): Promise<void> {
+function finishUpload(db: Database, userId: string, id: string): Promise<Outcome> {
   return oneAtATime(async () => {
     const waiting = await waitingReceipts.get(id)
-    if (!waiting) return
-    await createReceipt(db, userId, {
-      id,
-      expenseKey: waiting.expenseKey,
-      contentType: waiting.contentType,
-      byteSize: waiting.bytes.byteLength,
+    const file = waiting ?? discarded.get(id)
+    if (!file) return 'skipped'
+    await db.transaction(async (tx) => {
+      const created = await createReceipt(tx, userId, {
+        id,
+        expenseKey: file.expenseKey,
+        contentType: file.contentType,
+        byteSize: file.bytes.byteLength,
+      })
+      if (created && !waiting) {
+        await changeReceipt(tx, userId, id, {
+          expense_key: file.expenseKey,
+          deleted_at: new Date().toISOString(),
+        })
+      }
     })
+    if (!waiting) return 'skipped'
     await waitingReceipts.remove(id)
+    return 'uploaded'
+  })
+}
+
+export function discardReceipt(
+  db: Database,
+  userId: string,
+  id: string,
+): Promise<WaitingReceipt | null> {
+  return oneAtATime(async () => {
+    const row = await getReceipt(db, id)
+    if (row && !row.deleted_at) {
+      await changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() })
+    }
+    const file = await waitingReceipts.get(id)
+    if (!file) return null
+    await waitingReceipts.remove(id)
+    if (inFlight.has(id)) discarded.set(id, file)
+    return file
+  })
+}
+
+export function restoreReceipt(
+  db: Database,
+  userId: string,
+  id: string,
+  file: WaitingReceipt | null,
+): Promise<void> {
+  return oneAtATime(async () => {
+    discarded.delete(id)
+    if (await getReceipt(db, id)) {
+      await changeReceipt(db, userId, id, { deleted_at: null })
+    } else if (file) {
+      await waitingReceipts.put(file)
+    }
   })
 }
 
@@ -55,27 +106,23 @@ function needsUser(status: number | undefined, code: string | undefined): boolea
   return status !== undefined && [409, 413, 415].includes(status) && code !== undefined
 }
 
-type Outcome = 'uploaded' | 'skipped' | 'stop'
-
 async function sendWaiting(db: Database, userId: string, id: string): Promise<Outcome> {
   const receipt = await waitingReceipts.get(id)
   if (!receipt) return 'skipped'
   const result = await uploadReceiptFile(id, receipt.contentType, receipt.bytes)
-  if (result.success) {
-    await finishUpload(db, userId, id)
-    return 'uploaded'
-  }
+  if (result.success) return finishUpload(db, userId, id)
   if (!needsUser(result.status, result.code)) return 'stop'
   await recordProblem(id, result.error)
   return result.code === 'storage_full' ? 'stop' : 'skipped'
 }
 
-const inFlight = new Map<string, Promise<Outcome>>()
-
 function sendOnce(db: Database, userId: string, id: string): Promise<Outcome> {
   const current = inFlight.get(id)
   if (current) return current
-  const sending = sendWaiting(db, userId, id).finally(() => inFlight.delete(id))
+  const sending = sendWaiting(db, userId, id).finally(() => {
+    inFlight.delete(id)
+    discarded.delete(id)
+  })
   inFlight.set(id, sending)
   return sending
 }

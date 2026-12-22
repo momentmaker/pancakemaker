@@ -1,0 +1,255 @@
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { changeReceipt, createReceipt, getExpenseReceipts } from '../db/receipts.js'
+import { saveNewExpense } from '../db/save-expense.js'
+import { ReceiptsProvider } from '../hooks/useReceipts.js'
+import { UndoProvider } from '../hooks/useUndo.js'
+import { clearToken, storeToken } from '../sync/api-client.js'
+import { waitingReceipts } from '../sync/waiting-receipts.js'
+import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
+import { ExpenseReceipts } from './ExpenseReceipts.js'
+
+const ID = '11111111-1111-4111-8111-111111111111'
+const CONFIG = {
+  receipts: true,
+  scanning: false,
+  limits: { scansPerMonth: 100, storageBytes: 1024 ** 3, fileBytes: 5 * 1024 ** 2 },
+  usage: { scansThisMonth: 0, storageBytes: 0 },
+}
+let expenseId: string
+let config: unknown
+let fileStatus: number
+let uploadStatus: number
+
+beforeEach(async () => {
+  localStorage.clear()
+  await setupTestDb()
+  storeToken('test-token')
+  config = CONFIG
+  fileStatus = 200
+  uploadStatus = 200
+  URL.createObjectURL = vi.fn(() => 'blob:receipt')
+  URL.revokeObjectURL = vi.fn()
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const { pathname } = new URL(String(input))
+    if (pathname === '/receipts/config')
+      return config ? new Response(JSON.stringify(config)) : new Response('{}', { status: 404 })
+    if (pathname.endsWith('/file')) return new Response('file', { status: fileStatus })
+    if (init?.method === 'PUT') return new Response('{"ok":true}', { status: uploadStatus })
+    if (pathname === '/sync/pull')
+      return new Response('{"entries":[],"has_more":false,"server_timestamp":"x"}')
+    return new Response('{"ok":true}')
+  })
+  const { db, state } = getTestDb()
+  const [panel] = await db.query<{ id: string }>(
+    'SELECT id FROM panels WHERE route_id = ? AND is_default = 1',
+    [state.businessRouteId],
+  )
+  const [category] = await db.query<{ id: string }>(
+    'SELECT id FROM categories WHERE route_id = ?',
+    [state.businessRouteId],
+  )
+  const expense = await saveNewExpense(db, state.userId, {
+    panelId: panel.id,
+    categoryId: category.id,
+    amount: 1250,
+    currency: 'USD',
+    date: '2026-01-05',
+  })
+  expenseId = expense.id
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function show(): void {
+  renderWithProviders(
+    <UndoProvider>
+      <ReceiptsProvider>
+        <ExpenseReceipts expenseKey={expenseId} amount={1250} currency="USD" />
+      </ReceiptsProvider>
+    </UndoProvider>,
+  )
+}
+
+async function attachReceipt(): Promise<void> {
+  const { db, state } = getTestDb()
+  await createReceipt(db, state.userId, {
+    id: ID,
+    expenseKey: expenseId,
+    contentType: 'image/jpeg',
+    byteSize: 4,
+  })
+}
+
+async function holdWaitingReceipt(): Promise<void> {
+  await waitingReceipts.put({
+    id: ID,
+    userId: getTestDb().state.userId,
+    expenseKey: expenseId,
+    contentType: 'image/jpeg',
+    bytes: new Uint8Array([0xff, 0xd8, 0xff]).buffer,
+    createdAt: '2026-01-05T00:00:00.000Z',
+  })
+}
+
+function choosePdf(input: HTMLElement): void {
+  const pdf = new File(['%PDF-1.7'], 'bill.pdf', { type: 'application/pdf' })
+  fireEvent.change(input, { target: { files: [pdf] } })
+}
+
+describe('receipts in the expense editor', () => {
+  it('attaches a file', async () => {
+    // #given
+    show()
+    const input = await screen.findByLabelText('Add receipt')
+
+    // #when
+    choosePdf(input)
+
+    // #then
+    await waitFor(async () =>
+      expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1),
+    )
+  })
+
+  it('shows a file that is waiting to upload', async () => {
+    // #given
+    uploadStatus = 500
+    show()
+
+    // #when
+    choosePdf(await screen.findByLabelText('Add receipt'))
+
+    // #then
+    expect(await screen.findByText('Waiting to upload')).toBeTruthy()
+  })
+
+  it('says and logs when a file can’t be saved', async () => {
+    // #given
+    const failure = new Error('This browser can’t resize photos')
+    vi.spyOn(waitingReceipts, 'put').mockRejectedValue(failure)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    show()
+
+    // #when
+    choosePdf(await screen.findByLabelText('Add receipt'))
+
+    // #then
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Couldn’t save this file on your device. Try again.')
+    expect(logged).toHaveBeenCalledWith('Couldn’t store the receipt', failure)
+  })
+
+  it('says when the receipt’s total differs from the expense', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await attachReceipt()
+    await changeReceipt(db, state.userId, ID, { total: 1350, currency: 'USD' })
+
+    // #when
+    show()
+
+    // #then
+    expect(await screen.findByText(/This receipt’s total is \$13\.50/)).toBeTruthy()
+  })
+
+  it('removes a receipt and brings it back with Undo', async () => {
+    // #given
+    await attachReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove receipt' }))
+    const undo = await screen.findByRole('button', { name: /undo/i })
+    const afterRemoving = await getExpenseReceipts(getTestDb().db, expenseId)
+    fireEvent.click(undo)
+
+    // #then
+    expect(afterRemoving).toEqual([])
+    await waitFor(async () =>
+      expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1),
+    )
+  })
+
+  it('removes a waiting file and brings it back with Undo', async () => {
+    // #given
+    uploadStatus = 500
+    await holdWaitingReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove receipt' }))
+    const undo = await screen.findByRole('button', { name: /undo/i })
+    await waitFor(() => expect(screen.queryByText('Waiting to upload')).toBeNull())
+    fireEvent.click(undo)
+
+    // #then
+    expect(await screen.findByText('Waiting to upload')).toBeTruthy()
+  })
+
+  it('shows a receipt once while its uploaded file is still on the device', async () => {
+    // #given
+    uploadStatus = 500
+    await attachReceipt()
+    await holdWaitingReceipt()
+
+    // #when
+    show()
+    await screen.findByRole('button', { name: 'Remove receipt' })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+    // #then
+    expect(screen.getAllByRole('button', { name: 'Remove receipt' })).toHaveLength(1)
+  })
+
+  it('explains a file that is not on this account', async () => {
+    // #given
+    fileStatus = 404
+    await attachReceipt()
+
+    // #when
+    show()
+
+    // #then
+    expect(await screen.findByText('File not on this account')).toBeTruthy()
+  })
+
+  it('points to sign-in when the device is not signed in', async () => {
+    // #given
+    clearToken()
+
+    // #when
+    show()
+
+    // #then
+    const link = await screen.findByRole('link', { name: 'Sign in to add receipts' })
+    expect(link.getAttribute('href')).toBe('/auth/login')
+  })
+
+  it('asks a signed-out device to sign in to see a receipt', async () => {
+    // #given
+    clearToken()
+    await attachReceipt()
+
+    // #when
+    show()
+
+    // #then
+    expect(await screen.findByText('Sign in to see this receipt')).toBeTruthy()
+  })
+
+  it('shows nothing when the server has no receipts', async () => {
+    // #given
+    config = null
+
+    // #when
+    show()
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+
+    // #then
+    expect(screen.queryByText('Receipts')).toBeNull()
+  })
+})
