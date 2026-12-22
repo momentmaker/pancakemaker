@@ -3,7 +3,14 @@ import { changeReceipt, createReceipt, getReceipt, type ReceiptChange } from '..
 import { uploadReceiptFile } from './receipt-api.js'
 import { waitingReceipts, type WaitingReceipt } from './waiting-receipts.js'
 
-type Outcome = 'uploaded' | 'skipped' | 'stop'
+// 'full' is a newly recorded problem that also ends the pass.
+type Outcome = 'uploaded' | 'discarded' | 'refused' | 'full' | 'skipped' | 'stop'
+
+export interface UploadPass {
+  uploaded: string[]
+  refused: boolean
+  createdDeleted: boolean
+}
 
 let queue: Promise<unknown> = Promise.resolve()
 const inFlight = new Map<string, Promise<Outcome>>()
@@ -24,6 +31,7 @@ function finishUpload(db: Database, userId: string, id: string): Promise<Outcome
     const waiting = await waitingReceipts.get(id)
     const file = waiting ?? discarded.get(id)
     if (!file) return 'skipped'
+    let createdDeleted = false
     await db.transaction(async (tx) => {
       const created = await createReceipt(tx, userId, {
         id,
@@ -36,29 +44,36 @@ function finishUpload(db: Database, userId: string, id: string): Promise<Outcome
           expense_key: file.expenseKey,
           deleted_at: new Date().toISOString(),
         })
+        createdDeleted = true
       }
     })
-    if (!waiting) return 'skipped'
+    if (!waiting) return createdDeleted ? 'discarded' : 'skipped'
     await waitingReceipts.remove(id)
     return 'uploaded'
   })
 }
 
+export interface DiscardedReceipt {
+  file: WaitingReceipt | null
+}
+
+// Null when there was nothing to remove, so there is nothing to undo.
 export function discardReceipt(
   db: Database,
   userId: string,
   id: string,
-): Promise<WaitingReceipt | null> {
+): Promise<DiscardedReceipt | null> {
   return oneAtATime(async () => {
     const row = await getReceipt(db, id)
-    if (row && !row.deleted_at) {
+    const live = row !== null && !row.deleted_at
+    if (live) {
       await changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() })
     }
     const file = await waitingReceipts.get(id)
-    if (!file) return null
+    if (!file) return live ? { file: null } : null
     await waitingReceipts.remove(id)
     if (inFlight.has(id)) discarded.set(id, file)
-    return file
+    return { file }
   })
 }
 
@@ -78,10 +93,12 @@ export function restoreReceipt(
   })
 }
 
-function recordProblem(id: string, problem: string): Promise<void> {
+function recordProblem(id: string, problem: string): Promise<boolean> {
   return oneAtATime(async () => {
     const waiting = await waitingReceipts.get(id)
-    if (waiting) await waitingReceipts.put({ ...waiting, problem })
+    if (!waiting || waiting.problem === problem) return false
+    await waitingReceipts.put({ ...waiting, problem })
+    return true
   })
 }
 
@@ -112,8 +129,9 @@ async function sendWaiting(db: Database, userId: string, id: string): Promise<Ou
   const result = await uploadReceiptFile(id, receipt.contentType, receipt.bytes)
   if (result.success) return finishUpload(db, userId, id)
   if (!needsUser(result.status, result.code)) return 'stop'
-  await recordProblem(id, result.error)
-  return result.code === 'storage_full' ? 'stop' : 'skipped'
+  const recorded = await recordProblem(id, result.error)
+  if (result.code === 'storage_full') return recorded ? 'full' : 'stop'
+  return recorded ? 'refused' : 'skipped'
 }
 
 function sendOnce(db: Database, userId: string, id: string): Promise<Outcome> {
@@ -131,20 +149,24 @@ export async function uploadWaitingReceipts(
   db: Database,
   userId: string,
   options: { only?: string; retry?: boolean } = {},
-): Promise<string[]> {
-  const uploaded: string[] = []
+): Promise<UploadPass> {
+  const pass: UploadPass = { uploaded: [], refused: false, createdDeleted: false }
+  const send = async (id: string): Promise<Outcome> => {
+    const outcome = await sendOnce(db, userId, id)
+    if (outcome === 'refused' || outcome === 'full') pass.refused = true
+    if (outcome === 'discarded') pass.createdDeleted = true
+    return outcome
+  }
   for (const { id } of await waitingReceipts.list(userId)) {
     if (options.only && id !== options.only) continue
     // Read again: another pass may have recorded a problem since the list was made.
     if (!options.retry && (await waitingReceipts.get(id))?.problem) continue
     const joined = inFlight.has(id)
-    let outcome = await sendOnce(db, userId, id)
+    let outcome = await send(id)
     // A retry must not inherit the failure of an upload that started before it.
-    if (options.retry && joined && outcome !== 'uploaded') {
-      outcome = await sendOnce(db, userId, id)
-    }
-    if (outcome === 'uploaded') uploaded.push(id)
-    if (outcome === 'stop') break
+    if (options.retry && joined && outcome !== 'uploaded') outcome = await send(id)
+    if (outcome === 'uploaded') pass.uploaded.push(id)
+    if (outcome === 'stop' || outcome === 'full') break
   }
-  return uploaded
+  return pass
 }

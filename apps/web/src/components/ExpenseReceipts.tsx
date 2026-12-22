@@ -23,6 +23,7 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
   const [rows, setRows] = useState<ReceiptRow[]>([])
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
+  const [removing, setRemoving] = useState<string[]>([])
 
   useEffect(() => {
     let active = true
@@ -54,11 +55,14 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
 
   async function remove(id: string): Promise<void> {
     setProblem('')
+    setRemoving((ids) => [...ids, id])
     try {
       await receipts!.removeReceipt(id)
     } catch (error) {
       console.error('Couldn’t remove the receipt', error)
       setProblem('Couldn’t remove the receipt. Try again.')
+    } finally {
+      setRemoving((ids) => ids.filter((other) => other !== id))
     }
   }
 
@@ -88,6 +92,7 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
             type="button"
             variant="ghost"
             className="min-h-11 text-red-400"
+            disabled={removing.includes(id)}
             onClick={() => void remove(id)}
           >
             Remove receipt

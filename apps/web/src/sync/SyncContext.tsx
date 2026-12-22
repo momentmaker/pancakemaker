@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { useDatabase } from '../db/DatabaseContext.js'
 import type { Database } from '../db/interface.js'
-import { uploadWaitingReceipts } from './receipt-upload.js'
+import { uploadWaitingReceipts, type UploadPass } from './receipt-upload.js'
 import { createSyncEngine, type SyncStatus, type SyncEngine } from './sync-engine.js'
 
 interface SyncState {
@@ -24,9 +24,9 @@ interface SyncState {
 
 export const SyncContext = createContext<SyncState | null>(null)
 
-async function uploadAfterSync(db: Database): Promise<string[]> {
+async function uploadAfterSync(db: Database): Promise<UploadPass | null> {
   const [user] = await db.query<{ id: string }>('SELECT id FROM users LIMIT 1')
-  return user ? uploadWaitingReceipts(db, user.id) : []
+  return user ? uploadWaitingReceipts(db, user.id) : null
 }
 
 export function SyncProvider({ children }: { children: ReactNode }) {
@@ -56,10 +56,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const unsubData = engine.onDataReceived(bumpVersions)
     const unsubSynced = engine.onSynced(() => {
       uploadAfterSync(db)
-        .then((uploaded) => {
-          if (uploaded.length === 0) return
+        .then((pass) => {
+          if (!pass) return
+          const rowsAdded = pass.uploaded.length > 0 || pass.createdDeleted
+          if (!rowsAdded && !pass.refused) return
           bumpVersions(['receipts'])
-          return engine.sync()
+          if (rowsAdded) return engine.sync()
         })
         .catch((error: unknown) => console.error('[sync] receipt upload failed', error))
     })

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -49,6 +50,7 @@ export function ReceiptsProvider({ children }: { children: ReactNode }): ReactNo
   const receiptVersion = tableVersions['receipts'] ?? 0
   const [config, setConfig] = useState<ReceiptsConfig | null>(() => savedConfig(userId))
   const [waiting, setWaiting] = useState<WaitingReceipt[]>([])
+  const removing = useRef(new Set<string>())
   const signedIn = getStoredToken() !== null
   const offline = status === 'offline'
 
@@ -107,15 +109,22 @@ export function ReceiptsProvider({ children }: { children: ReactNode }): ReactNo
 
   const removeReceipt = useCallback(
     async (id: string) => {
-      const file = await discardReceipt(db, userId, id)
-      await refresh()
-      offerUndo?.({
-        message: 'Receipt removed',
-        undo: async () => {
-          await restoreReceipt(db, userId, id, file)
-          await refresh()
-        },
-      })
+      if (removing.current.has(id)) return
+      removing.current.add(id)
+      try {
+        const removed = await discardReceipt(db, userId, id)
+        await refresh()
+        if (!removed) return
+        offerUndo?.({
+          message: 'Receipt removed',
+          undo: async () => {
+            await restoreReceipt(db, userId, id, removed.file)
+            await refresh()
+          },
+        })
+      } finally {
+        removing.current.delete(id)
+      }
     },
     [db, userId, refresh, offerUndo],
   )

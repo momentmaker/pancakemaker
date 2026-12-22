@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { changeReceipt, createReceipt, getExpenseReceipts } from '../db/receipts.js'
 import { saveNewExpense } from '../db/save-expense.js'
-import { ReceiptsProvider } from '../hooks/useReceipts.js'
+import { ReceiptsProvider, useReceipts } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
 import { clearToken, storeToken } from '../sync/api-client.js'
 import { waitingReceipts } from '../sync/waiting-receipts.js'
@@ -251,5 +252,81 @@ describe('receipts in the expense editor', () => {
 
     // #then
     expect(screen.queryByText('Receipts')).toBeNull()
+  })
+
+  it('shows why a background upload was refused, without a reload', async () => {
+    // #given
+    let answer: ((response: Response) => void) | undefined
+    const answerOthers = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.mocked(globalThis.fetch).mockImplementation((input, init) =>
+      init?.method === 'PUT'
+        ? new Promise((resolve) => (answer = resolve))
+        : answerOthers(input, init),
+    )
+    await holdWaitingReceipt()
+    show()
+    await screen.findByText('Waiting to upload')
+    await waitFor(() => expect(answer).toBeDefined())
+
+    // #when
+    answer!(
+      new Response(JSON.stringify({ error: 'Receipt storage is full', code: 'storage_full' }), {
+        status: 413,
+      }),
+    )
+
+    // #then
+    expect(await screen.findByText('Receipt storage is full')).toBeTruthy()
+  })
+
+  it('keeps Undo working when Remove is activated twice', async () => {
+    // #given
+    uploadStatus = 500
+    await holdWaitingReceipt()
+    show()
+    const remove = await screen.findByRole('button', { name: 'Remove receipt' })
+
+    // #when
+    fireEvent.click(remove)
+    fireEvent.click(remove)
+    await waitFor(() => expect(screen.queryByText('Waiting to upload')).toBeNull())
+    fireEvent.click(await screen.findByRole('button', { name: /undo/i }))
+
+    // #then
+    expect(await screen.findByText('Waiting to upload')).toBeTruthy()
+  })
+
+  it.each([
+    ['while the first removal runs', false],
+    ['after the first removal finished', true],
+  ])('keeps the Undo entry when a removal repeats %s', async (_, sequential) => {
+    // #given
+    uploadStatus = 500
+    await holdWaitingReceipt()
+    function RemoveTwice(): ReactNode {
+      const receipts = useReceipts()
+      async function removeTwice(): Promise<void> {
+        const first = receipts!.removeReceipt(ID)
+        if (sequential) await first
+        await Promise.all([first, receipts!.removeReceipt(ID)])
+      }
+      return receipts && <button onClick={() => void removeTwice()}>remove twice</button>
+    }
+    renderWithProviders(
+      <UndoProvider>
+        <ReceiptsProvider>
+          <RemoveTwice />
+        </ReceiptsProvider>
+      </UndoProvider>,
+    )
+
+    // #when
+    fireEvent.click(await screen.findByRole('button', { name: 'remove twice' }))
+    const undo = await screen.findByRole('button', { name: /undo/i })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    fireEvent.click(undo.isConnected ? undo : screen.getByRole('button', { name: /undo/i }))
+
+    // #then
+    await waitFor(async () => expect(await waitingReceipts.get(ID)).toBeDefined())
   })
 })

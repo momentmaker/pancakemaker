@@ -57,6 +57,10 @@ afterEach(() => {
 
 const upload = (options?: { retry?: boolean }): Promise<string[]> => {
   const { db, state } = getTestDb()
+  return uploadWaitingReceipts(db, state.userId, options).then((pass) => pass.uploaded)
+}
+const pass = (options?: { retry?: boolean }): ReturnType<typeof uploadWaitingReceipts> => {
+  const { db, state } = getTestDb()
   return uploadWaitingReceipts(db, state.userId, options)
 }
 const waiting = () => waitingReceipts.list(getTestDb().state.userId)
@@ -370,8 +374,8 @@ describe('overlapping upload passes', () => {
 
 describe('discarding a receipt', () => {
   const discard = () => discardReceipt(getTestDb().db, getTestDb().state.userId, ID)
-  const restore = (file: Awaited<ReturnType<typeof discard>>): Promise<void> =>
-    restoreReceipt(getTestDb().db, getTestDb().state.userId, ID, file)
+  const restore = (removed: Awaited<ReturnType<typeof discard>>): Promise<void> =>
+    restoreReceipt(getTestDb().db, getTestDb().state.userId, ID, removed!.file)
   const loggedEntries = async (): Promise<{ action: string; deleted: boolean }[]> => {
     const rows = await getTestDb().db.query<{ action: string; payload: string }>(
       "SELECT action, payload FROM sync_log WHERE table_name = 'receipts' ORDER BY id",
@@ -409,13 +413,14 @@ describe('discarding a receipt', () => {
 
   it('puts a waiting file back', async () => {
     // #given
-    const file = await discard()
+    const [original] = await waiting()
+    const removed = await discard()
 
     // #when
-    await restore(file)
+    await restore(removed)
 
     // #then
-    expect(await waiting()).toEqual([file])
+    expect(await waiting()).toEqual([original])
   })
 
   it('marks an uploaded receipt deleted and brings it back', async () => {
@@ -500,4 +505,75 @@ describe('discarding a receipt', () => {
     expect(await waiting()).toEqual([])
     expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1)
   })
+})
+
+describe('what an upload pass reports', () => {
+  const refuse = async (): Promise<Response> =>
+    new Response(JSON.stringify({ error: 'Receipt storage is full', code: 'storage_full' }), {
+      status: 413,
+    })
+
+  it('reports a newly recorded problem', async () => {
+    // #given
+    respond = refuse
+
+    // #when
+    const result = await pass()
+
+    // #then
+    expect(result).toEqual({ uploaded: [], refused: true, createdDeleted: false })
+  })
+
+  it('reports nothing when the same problem comes back on a retry', async () => {
+    // #given
+    respond = refuse
+    await pass()
+
+    // #when
+    const result = await pass({ retry: true })
+
+    // #then
+    expect(result).toEqual({ uploaded: [], refused: false, createdDeleted: false })
+  })
+
+  it('reports nothing while offline', async () => {
+    // #given
+    respond = async () => {
+      throw new TypeError('offline')
+    }
+
+    // #when
+    const result = await pass()
+
+    // #then
+    expect(result).toEqual({ uploaded: [], refused: false, createdDeleted: false })
+  })
+
+  it('reports a row created already deleted', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    let finish: ((response: Response) => void) | undefined
+    respond = () => new Promise((resolve) => (finish = resolve))
+    const uploading = pass()
+    await vi.waitFor(() => expect(finish).toBeDefined())
+
+    // #when
+    await discardReceipt(db, state.userId, ID)
+    finish!(ok())
+
+    // #then
+    expect(await uploading).toEqual({ uploaded: [], refused: false, createdDeleted: true })
+  })
+})
+
+it('reports no removal when there is nothing to remove', async () => {
+  // #given
+  const { db, state } = getTestDb()
+  await discardReceipt(db, state.userId, ID)
+
+  // #when
+  const again = await discardReceipt(db, state.userId, ID)
+
+  // #then
+  expect(again).toBeNull()
 })
