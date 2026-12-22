@@ -216,6 +216,17 @@ export const migrations: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_receipts_expense_key ON receipts(expense_key);
     `,
   },
+  {
+    version: 7,
+    name: 'deleted-groups',
+    sql: `
+      CREATE TABLE IF NOT EXISTS deleted_groups (
+        id TEXT PRIMARY KEY,
+        table_name TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+    `,
+  },
 ]
 
 const MIGRATION_TABLE_SQL = `

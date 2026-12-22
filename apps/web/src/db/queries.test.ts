@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createTestDatabase } from './test-db.js'
+import { deleteGroup } from './group-deletes.js'
 import { runMigrations } from './migrations.js'
 import {
   createUser,
@@ -9,11 +10,9 @@ import {
   createCategory,
   getCategoriesByRoute,
   updateCategory,
-  deleteCategory,
   createPanel,
   getPanelsByRoute,
   updatePanel,
-  deletePanel,
   createExpense,
   getExpensesByPanel,
   updateExpense,
@@ -98,7 +97,7 @@ describe('categories', () => {
 
   it('deletes a category', async () => {
     const cat = await createCategory(db, routeId, 'Temp', '#000000', 0)
-    await deleteCategory(db, cat.id)
+    await deleteGroup(db, userId, 'categories', cat.id)
     const categories = await getCategoriesByRoute(db, routeId)
     expect(categories).toHaveLength(0)
   })
@@ -117,7 +116,7 @@ describe('categories', () => {
     })
 
     // #when
-    await deleteCategory(db, catA.id, catB.id)
+    await deleteGroup(db, userId, 'categories', catA.id, catB.id)
 
     // #then
     const categories = await getCategoriesByRoute(db, routeId)
@@ -141,7 +140,7 @@ describe('categories', () => {
     })
 
     // #when
-    await deleteCategory(db, cat.id)
+    await deleteGroup(db, userId, 'categories', cat.id)
 
     // #then
     const categories = await getCategoriesByRoute(db, routeId)
@@ -170,7 +169,7 @@ describe('panels', () => {
 
   it('deletes a panel', async () => {
     const panel = await createPanel(db, routeId, 'Temp', 'USD', 0)
-    await deletePanel(db, panel.id)
+    await deleteGroup(db, userId, 'panels', panel.id)
     const panels = await getPanelsByRoute(db, routeId)
     expect(panels).toHaveLength(0)
   })

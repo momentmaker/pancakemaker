@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createTestDatabase } from './test-db.js'
+import { deleteGroup } from './group-deletes.js'
 import { runMigrations } from './migrations.js'
 import { seedDefaultData } from './seed.js'
 import {
@@ -10,21 +11,13 @@ import {
   getPanelsByRoute,
   getCategoriesByRoute,
   softDeleteExpense,
-  deleteCategory,
-  deletePanel,
   updateExpense,
   type ExpenseRow,
 } from './queries.js'
 import { generateRecurringExpenses } from './recurring-generator.js'
 import { createBackup, parseBackup, restoreBackup, type PancakeBackup } from './backup.js'
 import type { Database } from './interface.js'
-import {
-  changeReceipt,
-  createReceipt,
-  getExpenseReceipts,
-  getReceipt,
-  removeReceiptsIn,
-} from './receipts.js'
+import { changeReceipt, createReceipt, getExpenseReceipts, getReceipt } from './receipts.js'
 
 interface Device {
   db: Database
@@ -259,13 +252,8 @@ describe('receipts in backups', () => {
       // #given
       const { db, userId, category, panel, expense } = await expenseWithReceipt()
       const backup = await createBackup(db)
-      if (kind === 'category') {
-        await removeReceiptsIn(db, userId, 'category_id', category.id)
-        await deleteCategory(db, category.id)
-      } else {
-        await removeReceiptsIn(db, userId, 'panel_id', panel.id)
-        await deletePanel(db, panel.id)
-      }
+      if (kind === 'category') await deleteGroup(db, userId, 'categories', category.id)
+      else await deleteGroup(db, userId, 'panels', panel.id)
 
       // #when
       const summary = await restoreBackup(db, userId, backup)

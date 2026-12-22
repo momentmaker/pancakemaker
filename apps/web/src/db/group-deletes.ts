@@ -1,0 +1,150 @@
+import type { Database } from './interface.js'
+import { getPanelsByRoute, logSyncEntry, softDeleteExpense, type PanelRow } from './queries.js'
+import { removeReceiptsIn } from './receipts.js'
+
+// Categories and panels are the two groups every expense belongs to.
+export const GROUPS = {
+  categories: { column: 'category_id', targetKey: 'reassignToCategoryId' },
+  panels: { column: 'panel_id', targetKey: 'reassignToPanelId' },
+} as const
+
+export type GroupTable = keyof typeof GROUPS
+type Row = Record<string, unknown>
+
+export async function getPanelForKeptExpenses(
+  db: Database,
+  panel: Pick<PanelRow, 'id' | 'route_id'>,
+): Promise<PanelRow | undefined> {
+  const others = (await getPanelsByRoute(db, panel.route_id, true)).filter((p) => p.id !== panel.id)
+  return others.find((p) => p.is_default === 1) ?? others[0]
+}
+
+async function getGroup(db: Database, table: GroupTable, id: string): Promise<Row | undefined> {
+  const [group] = await db.query<Row>(`SELECT * FROM ${table} WHERE id = ?`, [id])
+  return group
+}
+
+export async function rememberDeletedGroup(
+  db: Database,
+  table: GroupTable,
+  group: Row,
+): Promise<void> {
+  await db.execute(
+    'INSERT OR REPLACE INTO deleted_groups (id, table_name, data) VALUES (?, ?, ?)',
+    [group.id, table, JSON.stringify(group)],
+  )
+}
+
+export async function ensureGroupExists(
+  db: Database,
+  table: GroupTable,
+  id: string,
+): Promise<void> {
+  if (await getGroup(db, table, id)) return
+  const [deleted] = await db.query<{ data: string }>(
+    'SELECT data FROM deleted_groups WHERE id = ? AND table_name = ?',
+    [id, table],
+  )
+  if (!deleted) return
+  const group = JSON.parse(deleted.data) as Row
+  const columns = Object.keys(group)
+  await db.execute(
+    `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+    Object.values(group),
+  )
+}
+
+// Deleting a group can't be undone, so its expenses are removed for good, and a change
+// made elsewhere before the delete arrived can't bring one back. Each device generates its
+// own occurrences of a series, so those in the group go with the first expense.
+export async function removeExpenseWithGroup(
+  db: Database,
+  id: string,
+  groupId: string,
+): Promise<void> {
+  const removed = `SELECT id FROM expenses
+    WHERE source_expense_id = ? AND (category_id = ? OR panel_id = ?)`
+  const params = [id, groupId, groupId]
+  await db.execute(`DELETE FROM expense_tags WHERE expense_id IN (${removed})`, params)
+  await db.execute(`DELETE FROM expenses WHERE id IN (${removed})`, params)
+
+  const [occurrence] = await db.query<{ category_id: string; panel_id: string }>(
+    'SELECT category_id, panel_id FROM expenses WHERE source_expense_id = ? ORDER BY id LIMIT 1',
+    [id],
+  )
+  if (occurrence) {
+    // Occurrences kept in another group still need the first expense of their series.
+    await softDeleteExpense(db, id)
+    await db.execute('UPDATE expenses SET category_id = ?, panel_id = ? WHERE id = ?', [
+      occurrence.category_id,
+      occurrence.panel_id,
+      id,
+    ])
+    return
+  }
+  await db.execute('DELETE FROM expense_tags WHERE expense_id = ?', [id])
+  await db.execute('DELETE FROM expenses WHERE id = ?', [id])
+}
+
+// Every device runs this for the same delete, after the entries for each expense. One the
+// deleting device never had moves with the others, or else keeps the group in place.
+export async function applyGroupDelete(
+  db: Database,
+  table: GroupTable,
+  id: string,
+  targetId: string | null,
+): Promise<void> {
+  const group = await getGroup(db, table, id)
+  if (!group) return
+  const { column } = GROUPS[table]
+  const isInUse = async (): Promise<boolean> =>
+    (await db.query(`SELECT id FROM expenses WHERE ${column} = ? LIMIT 1`, [id])).length > 0
+
+  if (targetId && (await isInUse())) {
+    await ensureGroupExists(db, table, targetId)
+    await db.execute(`UPDATE expenses SET ${column} = ? WHERE ${column} = ?`, [targetId, id])
+    await db.execute(`UPDATE recurring_templates SET ${column} = ? WHERE ${column} = ?`, [
+      targetId,
+      id,
+    ])
+  }
+  if (await isInUse()) return
+  await db.execute(`DELETE FROM recurring_templates WHERE ${column} = ?`, [id])
+  await rememberDeletedGroup(db, table, group)
+  await db.execute(`DELETE FROM ${table} WHERE id = ?`, [id])
+}
+
+export async function deleteGroup(
+  db: Database,
+  userId: string,
+  table: GroupTable,
+  id: string,
+  targetId: string | null = null,
+): Promise<void> {
+  const { column, targetKey } = GROUPS[table]
+  await db.transaction(async (tx) => {
+    const group = await getGroup(tx, table, id)
+    if (!group) return
+    if (!targetId) await removeReceiptsIn(tx, userId, column, id)
+    const expenses = await tx.query<{ id: string }>(
+      `SELECT id FROM expenses WHERE ${column} = ? ORDER BY source_expense_id IS NULL, id`,
+      [id],
+    )
+    for (const expense of expenses) {
+      if (targetId) {
+        await logSyncEntry(tx, userId, 'expenses', expense.id, 'update', {
+          id: expense.id,
+          [column]: targetId,
+        })
+      } else {
+        await removeExpenseWithGroup(tx, expense.id, id)
+        await logSyncEntry(tx, userId, 'expenses', expense.id, 'delete', {
+          id: expense.id,
+          deletedWith: id,
+        })
+      }
+    }
+    await applyGroupDelete(tx, table, id, targetId)
+    await logSyncEntry(tx, userId, table, id, 'delete', { id, [targetKey]: targetId, group })
+  })
+}

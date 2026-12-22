@@ -12,7 +12,7 @@ describe('migrations', () => {
 
   it('creates all tables on first run', async () => {
     const count = await runMigrations(db)
-    expect(count).toBe(6)
+    expect(count).toBe(7)
 
     const tables = await db.query<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
@@ -45,7 +45,7 @@ describe('migrations', () => {
     const records = await db.query<{ version: number; name: string }>(
       'SELECT version, name FROM schema_migrations',
     )
-    expect(records).toHaveLength(6)
+    expect(records).toHaveLength(7)
     expect(records[0].version).toBe(1)
     expect(records[0].name).toBe('initial-schema')
     expect(records[1].version).toBe(2)

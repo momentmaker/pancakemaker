@@ -4,11 +4,10 @@ import {
   getPanelsByRoute,
   createPanel,
   updatePanel,
-  deletePanel,
   logSyncEntry,
   type PanelRow,
 } from '../db/queries.js'
-import { removeReceiptsIn } from '../db/receipts.js'
+import { deleteGroup } from '../db/group-deletes.js'
 import { useAppState } from './useAppState.js'
 import { useSync } from '../sync/SyncContext.js'
 
@@ -135,11 +134,7 @@ export function usePanels(routeId: string, includeArchived = false) {
 
   const remove = useCallback(
     async (id: string, reassignToPanelId?: string) => {
-      await db.transaction(async (tx) => {
-        if (!reassignToPanelId) await removeReceiptsIn(tx, userId, 'panel_id', id)
-        await deletePanel(tx, id, reassignToPanelId)
-        await logSyncEntry(tx, userId, 'panels', id, 'delete', { id, reassignToPanelId })
-      })
+      await deleteGroup(db, userId, 'panels', id, reassignToPanelId)
       setPanels((prev) => prev.filter((p) => p.id !== id))
       markPending()
       triggerSync()

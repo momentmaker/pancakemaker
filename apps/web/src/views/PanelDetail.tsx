@@ -13,7 +13,6 @@ import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths } from '../lib/month'
 import {
   updatePanel,
-  deletePanel,
   getPanelsByRoute,
   getPanelMonthlyTrend,
   logSyncEntry,
@@ -22,7 +21,7 @@ import {
   type MonthlyTotal,
   type ExpenseRow as Expense,
 } from '../db/queries'
-import { removeReceiptsIn } from '../db/receipts'
+import { deleteGroup, getPanelForKeptExpenses } from '../db/group-deletes'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Badge } from '../components/Badge'
 import { Button } from '../components/Button'
@@ -278,26 +277,13 @@ export function PanelDetail() {
   const handleDelete = useCallback(
     async (keepExpenses: boolean) => {
       if (!panel) return
-      let target: PanelRow | undefined
-      if (keepExpenses) {
-        const allPanels = await getPanelsByRoute(db, routeId, true)
-        target =
-          allPanels.find((p) => p.is_default === 1 && p.id !== panel.id) ??
-          allPanels.find((p) => p.id !== panel.id)
-      }
-      await db.transaction(async (tx) => {
-        if (!keepExpenses) {
-          await removeReceiptsIn(tx, userId, 'panel_id', panel.id)
-          await deletePanel(tx, panel.id)
-        } else if (target) {
-          await deletePanel(tx, panel.id, target.id)
-        }
-        await logSyncEntry(tx, userId, 'panels', panel.id, 'delete', { id: panel.id })
-      })
+      const target = keepExpenses ? await getPanelForKeptExpenses(db, panel) : null
+      if (target === undefined) return
+      await deleteGroup(db, userId, 'panels', panel.id, target?.id)
       setShowDeleteModal(false)
       navigate(`${prefix}/${routeType}`)
     },
-    [db, userId, panel, routeId, routeType, navigate, prefix],
+    [db, userId, panel, routeType, navigate, prefix],
   )
 
   if (!panel) {
