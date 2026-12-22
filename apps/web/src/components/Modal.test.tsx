@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FormInput, FormSelect } from './FormInput.js'
 import { Modal } from './Modal.js'
 
 const prototype = HTMLDialogElement.prototype
@@ -71,5 +72,35 @@ describe('Modal', () => {
 
     // #then
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  describe('as the browser focuses its first button on opening', () => {
+    beforeEach(() => {
+      prototype.showModal = function (this: HTMLDialogElement) {
+        this.open = true
+        this.querySelector('button')?.focus()
+      }
+    })
+
+    it('starts in the field that asks for it', () => {
+      const form = (open: boolean) => (
+        <Modal open={open} title="Add" onClose={vi.fn()}>
+          <FormInput label="Name" autoFocus />
+        </Modal>
+      )
+      const view = render(form(false))
+      view.rerender(form(true))
+      expect(document.activeElement).toBe(screen.getByLabelText('Name'))
+    })
+
+    it('starts in the list that asks for it', () => {
+      render(
+        <Modal open title="Add" onClose={vi.fn()}>
+          <FormInput label="Name" />
+          <FormSelect label="Category" value="" onChange={vi.fn()} options={[]} autoFocus />
+        </Modal>,
+      )
+      expect(document.activeElement).toBe(screen.getByLabelText('Category'))
+    })
   })
 })

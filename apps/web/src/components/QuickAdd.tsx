@@ -260,7 +260,7 @@ export function QuickAdd({
             onBlur={() => setAmountChecked(true)}
             placeholder="0.00"
             mono
-            autoFocus={autoFocusField !== 'category'}
+            autoFocus={!receipt && autoFocusField === 'amount'}
             aria-invalid={amountError || receipt?.unclear.has('amount')}
             className={amountError || receipt?.unclear.has('amount') ? 'border-neon-amber' : ''}
           />
