@@ -52,11 +52,11 @@ export async function applyRemoteEntry(
     }
   } else if (entry.action === 'delete') {
     if (table === 'expenses') {
-      await db.execute('UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ?', [
-        new Date().toISOString(),
-        new Date().toISOString(),
-        entry.record_id,
-      ])
+      // Undo matches on these timestamps, and a device gets its own delete back.
+      await db.execute(
+        'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+        [new Date().toISOString(), new Date().toISOString(), entry.record_id],
+      )
     } else if (table === 'expense_tags') {
       // Tag links have a composite key and no id column.
       await db.execute('DELETE FROM expense_tags WHERE expense_id = ? AND tag_id = ?', [

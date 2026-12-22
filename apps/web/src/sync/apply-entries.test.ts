@@ -123,3 +123,62 @@ describe('applyRemoteEntry for tag links', () => {
     expect(links).toHaveLength(0)
   })
 })
+
+describe('applyRemoteEntry for expense deletes', () => {
+  async function addExpense(): Promise<string> {
+    const category = await createCategory(db, routeId, 'Food', '#ffffff', 0)
+    const expense = await createExpense(db, {
+      panelId,
+      categoryId: category.id,
+      amount: 500,
+      currency: 'USD',
+      date: '2026-01-02',
+    })
+    return expense.id
+  }
+
+  async function applyDelete(id: string): Promise<void> {
+    await applyRemoteEntry(db, {
+      table_name: 'expenses',
+      record_id: id,
+      action: 'delete',
+      payload: JSON.stringify({ id }),
+    })
+  }
+
+  async function stamps(id: string): Promise<Record<string, unknown>> {
+    const [row] = await db.query('SELECT deleted_at, updated_at FROM expenses WHERE id = ?', [id])
+    return row
+  }
+
+  it('deletes a live expense', async () => {
+    // #given
+    const id = await addExpense()
+
+    // #when
+    await applyDelete(id)
+
+    // #then
+    expect((await stamps(id)).deleted_at).not.toBeNull()
+  })
+
+  it('leaves an already deleted expense as it was', async () => {
+    // #given
+    const id = await addExpense()
+    const before = {
+      deleted_at: '2026-01-03T00:00:00.000Z',
+      updated_at: '2026-01-03T00:00:00.000Z',
+    }
+    await db.execute('UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ?', [
+      before.deleted_at,
+      before.updated_at,
+      id,
+    ])
+
+    // #when
+    await applyDelete(id)
+
+    // #then
+    expect(await stamps(id)).toEqual(before)
+  })
+})

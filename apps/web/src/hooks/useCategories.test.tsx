@@ -126,4 +126,21 @@ describe('useCategories', () => {
     // #then
     expect((await getReceipt(db, id))?.deleted_at !== null).toBe(removed)
   })
+
+  it('keeps the category and its expenses when the delete cannot be queued for sync', async () => {
+    // #given
+    const [category] = await getCategoriesByRoute(db, routeId)
+    await db.execute(
+      "CREATE TRIGGER no_log BEFORE INSERT ON sync_log WHEN NEW.table_name = 'categories' BEGIN SELECT RAISE(ABORT, 'log failed'); END",
+    )
+    const { result } = renderHook(() => useCategories(routeId), { wrapper })
+
+    // #when
+    await act(async () => {
+      await expect(result.current.remove(category.id)).rejects.toThrow('log failed')
+    })
+
+    // #then
+    expect(await db.query('SELECT id FROM categories WHERE id = ?', [category.id])).toHaveLength(1)
+  })
 })

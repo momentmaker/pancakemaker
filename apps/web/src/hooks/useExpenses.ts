@@ -169,6 +169,11 @@ export function useExpenses(params: UseExpensesParams | string) {
   const remove = useCallback(
     async (id: string) => {
       await db.transaction(async (tx) => {
+        const [expense] = await tx.query<Pick<ExpenseRow, 'deleted_at'>>(
+          'SELECT deleted_at FROM expenses WHERE id = ?',
+          [id],
+        )
+        if (expense?.deleted_at) return
         await softDeleteExpense(tx, id)
         await removeReceiptsWithExpenses(tx, userId, [id])
         await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })

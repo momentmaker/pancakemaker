@@ -58,4 +58,22 @@ describe('usePanels', () => {
     // #then
     expect((await getReceipt(db, ID))?.deleted_at !== null).toBe(removed)
   })
+
+  it('keeps the panel when its delete cannot be queued for sync', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [panel] = await getPanelsByRoute(db, state.personalRouteId)
+    await db.execute(
+      "CREATE TRIGGER no_log BEFORE INSERT ON sync_log WHEN NEW.table_name = 'panels' BEGIN SELECT RAISE(ABORT, 'log failed'); END",
+    )
+    const { result } = renderHook(() => usePanels(state.personalRouteId), { wrapper })
+
+    // #when
+    await act(async () => {
+      await expect(result.current.remove(panel.id)).rejects.toThrow('log failed')
+    })
+
+    // #then
+    expect(await db.query('SELECT id FROM panels WHERE id = ?', [panel.id])).toHaveLength(1)
+  })
 })

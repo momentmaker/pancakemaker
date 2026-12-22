@@ -138,9 +138,9 @@ export function usePanels(routeId: string, includeArchived = false) {
       await db.transaction(async (tx) => {
         if (!reassignToPanelId) await removeReceiptsIn(tx, userId, 'panel_id', id)
         await deletePanel(tx, id, reassignToPanelId)
+        await logSyncEntry(tx, userId, 'panels', id, 'delete', { id, reassignToPanelId })
       })
       setPanels((prev) => prev.filter((p) => p.id !== id))
-      await logSyncEntry(db, userId, 'panels', id, 'delete', { id, reassignToPanelId })
       markPending()
       triggerSync()
     },

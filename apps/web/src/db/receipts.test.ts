@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { applyRemoteEntry } from '../sync/apply-entries.js'
 import { getTestDb, setupTestDb } from '../test-utils.js'
 import {
   duplicateExpense,
@@ -183,15 +184,52 @@ describe('receipts', () => {
     expect(await getExpenseReceipts(db, expense.id)).toHaveLength(1)
   })
 
-  it('ignores expenses that have no receipts', async () => {
+  it('leaves other receipts alone when an expense without any is removed', async () => {
     // #given
-    const { db } = getTestDb()
+    const { db, state } = getTestDb()
+    const other = await addExpense()
+    await attach(ID, other.id)
 
     // #when
-    await softDeleteExpense(db, expense.id)
+    await removeExpense(db, state.userId, (await getEditableExpense(db, state.userId, expense.id))!)
 
     // #then
-    expect(await getUnlinkedReceipts(db)).toEqual([])
+    expect(await getExpenseReceipts(db, other.id)).toHaveLength(1)
+    expect((await getUnsyncedEntries(db)).at(-1)).toMatchObject({
+      table_name: 'expenses',
+      record_id: expense.id,
+      action: 'delete',
+    })
+  })
+
+  describe('after sync returns the device its own delete', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('restores the expense and its receipt with Undo', async () => {
+      // #given
+      const { db, state } = getTestDb()
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime('2026-01-06T00:00:00.000Z')
+      await attach(ID, expense.id)
+      const undo = await removeExpense(
+        db,
+        state.userId,
+        (await getEditableExpense(db, state.userId, expense.id))!,
+      )
+      vi.setSystemTime('2026-01-06T00:00:05.000Z')
+      const sent = (await getUnsyncedEntries(db)).filter((e) => e.action === 'delete')
+      for (const entry of sent)
+        await applyRemoteEntry(db, entry as Parameters<typeof applyRemoteEntry>[1])
+
+      // #when
+      await undo.undo()
+
+      // #then
+      expect((await getEditableExpense(db, state.userId, expense.id))?.deleted_at).toBeNull()
+      expect(await getExpenseReceipts(db, expense.id)).toHaveLength(1)
+    })
   })
 
   it('removes a duplicate’s receipts when the duplication is undone', async () => {

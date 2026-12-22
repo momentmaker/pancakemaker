@@ -1,5 +1,5 @@
 import { renderHook, act } from '@testing-library/react'
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
 import { AppStateContext, type AppState } from './useAppState.js'
@@ -12,6 +12,7 @@ import { generateRecurringExpenses } from '../db/recurring-generator.js'
 import { getTagsForExpenses } from '../db/lenses.js'
 import { createReceipt, getExpenseReceipts, getReceipt } from '../db/receipts.js'
 import { expenseOccurrenceKey } from '../db/expense-key.js'
+import { applyRemoteEntry } from '../sync/apply-entries.js'
 import { useExpenses } from './useExpenses.js'
 import type { Database } from '../db/interface.js'
 
@@ -305,6 +306,79 @@ describe('useExpenses', () => {
     // #then
     expect(whileStopped?.deleted_at).not.toBeNull()
     expect(await getExpenseReceipts(db, key)).toHaveLength(1)
+  })
+
+  describe('restoring a removed expense that has a receipt', () => {
+    let expenseId: string
+
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime('2026-01-06T00:00:00.000Z')
+      const expense = await createExpense(db, {
+        panelId,
+        categoryId,
+        amount: 1500,
+        currency: 'USD',
+        date: '2026-01-15',
+      })
+      expenseId = expense.id
+      await attachReceipt(expenseId)
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    async function expectRestored(): Promise<void> {
+      const [row] = await db.query('SELECT deleted_at FROM expenses WHERE id = ?', [expenseId])
+      expect(row.deleted_at).toBeNull()
+      expect(await getExpenseReceipts(db, expenseId)).toHaveLength(1)
+    }
+
+    it('brings both back after sync returns the device its own delete', async () => {
+      // #given
+      const { result } = renderHook(() => useExpenses(panelId), { wrapper })
+      await act(async () => {
+        await result.current.remove(expenseId)
+      })
+      vi.setSystemTime('2026-01-06T00:00:05.000Z')
+      const sent = await db.query<Parameters<typeof applyRemoteEntry>[1]>(
+        "SELECT * FROM sync_log WHERE action = 'delete' OR table_name = 'receipts' ORDER BY id",
+      )
+      for (const entry of sent) await applyRemoteEntry(db, entry)
+
+      // #when
+      await act(async () => {
+        await result.current.restore(expenseId)
+      })
+
+      // #then
+      await expectRestored()
+    })
+
+    it('brings both back after the expense was removed twice', async () => {
+      // #given
+      const { result } = renderHook(() => useExpenses(panelId), { wrapper })
+      await act(async () => {
+        await result.current.remove(expenseId)
+      })
+      vi.setSystemTime('2026-01-06T00:00:05.000Z')
+      await act(async () => {
+        await result.current.remove(expenseId)
+      })
+      const deletes = await db.query(
+        "SELECT id FROM sync_log WHERE table_name = 'expenses' AND action = 'delete'",
+      )
+
+      // #when
+      await act(async () => {
+        await result.current.restore(expenseId)
+      })
+
+      // #then
+      expect(deletes).toHaveLength(1)
+      await expectRestored()
+    })
   })
 
   it('turns +tags in a new note into tags and keeps the note clean', async () => {

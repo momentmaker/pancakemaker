@@ -80,9 +80,9 @@ export function useCategories(routeId: string) {
       await db.transaction(async (tx) => {
         if (!reassignToCategoryId) await removeReceiptsIn(tx, userId, 'category_id', id)
         await deleteCategory(tx, id, reassignToCategoryId)
+        await logSyncEntry(tx, userId, 'categories', id, 'delete', { id, reassignToCategoryId })
       })
       setCategories((prev) => prev.filter((c) => c.id !== id))
-      await logSyncEntry(db, userId, 'categories', id, 'delete', { id, reassignToCategoryId })
       markPending()
       triggerSync()
     },
