@@ -49,7 +49,12 @@ export function BackupCard() {
       try {
         const backup = parseBackup(await readFileText(file))
         const result = await restoreBackup(db, userId, backup)
-        if (result.added + result.updated + (result.reviewsRestored ?? 0) > 0) {
+        const changed =
+          result.added +
+          result.updated +
+          (result.reviewsRestored ?? 0) +
+          (result.receiptsRestored ?? 0)
+        if (changed > 0) {
           markPending()
           triggerSync()
         }
@@ -84,6 +89,9 @@ export function BackupCard() {
         A .pancake file holds everything — categories, panels, recurring series and their history.
         Restoring merges it in: nothing already here is lost, and the newer copy of each expense
         wins.
+      </p>
+      <p className="mt-1 text-xs text-text-muted">
+        Receipt details are included. The receipt files stay in your sync account.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button variant="secondary" data-fhint onClick={handleDownload} disabled={busy}>

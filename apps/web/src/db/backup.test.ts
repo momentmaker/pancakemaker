@@ -10,12 +10,21 @@ import {
   getPanelsByRoute,
   getCategoriesByRoute,
   softDeleteExpense,
+  deleteCategory,
+  deletePanel,
   updateExpense,
   type ExpenseRow,
 } from './queries.js'
 import { generateRecurringExpenses } from './recurring-generator.js'
 import { createBackup, parseBackup, restoreBackup, type PancakeBackup } from './backup.js'
 import type { Database } from './interface.js'
+import {
+  changeReceipt,
+  createReceipt,
+  getExpenseReceipts,
+  getReceipt,
+  removeReceiptsIn,
+} from './receipts.js'
 
 interface Device {
   db: Database
@@ -222,7 +231,112 @@ describe('backup round trip', () => {
   })
 })
 
+describe('receipts in backups', () => {
+  async function expenseWithReceipt() {
+    const device = await newDevice()
+    const category = await firstCategory(device, 'Meals')
+    const panel = await panelNamed(device, 'Daily')
+    const expense = await createExpense(device.db, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 450,
+      currency: 'USD',
+      date: '2026-11-20',
+      description: 'Corner Cafe',
+    })
+    await createReceipt(device.db, device.userId, {
+      id: 'receipt-1',
+      expenseKey: expense.id,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+    return { ...device, category, panel, expense }
+  }
+
+  it.each(['category', 'panel'] as const)(
+    'brings back the receipts of expenses removed with their %s',
+    async (kind) => {
+      // #given
+      const { db, userId, category, panel, expense } = await expenseWithReceipt()
+      const backup = await createBackup(db)
+      if (kind === 'category') {
+        await removeReceiptsIn(db, userId, 'category_id', category.id)
+        await deleteCategory(db, category.id)
+      } else {
+        await removeReceiptsIn(db, userId, 'panel_id', panel.id)
+        await deletePanel(db, panel.id)
+      }
+
+      // #when
+      const summary = await restoreBackup(db, userId, backup)
+
+      // #then
+      expect(await getExpenseReceipts(db, expense.id)).toHaveLength(1)
+      expect(summary.receiptsRestored).toBe(1)
+      const logged = await db.query<{ action: string; payload: string }>(
+        "SELECT action, payload FROM sync_log WHERE table_name = 'receipts' ORDER BY rowid DESC LIMIT 1",
+      )
+      expect(logged[0].action).toBe('update')
+      expect(JSON.parse(logged[0].payload)).toMatchObject({ deleted_at: null })
+    },
+  )
+
+  it('keeps a receipt removed from an expense that still exists', async () => {
+    // #given
+    const { db, userId, expense } = await expenseWithReceipt()
+    const backup = await createBackup(db)
+    await changeReceipt(db, userId, 'receipt-1', { deleted_at: new Date().toISOString() })
+
+    // #when
+    await restoreBackup(db, userId, backup)
+
+    // #then
+    expect(await getExpenseReceipts(db, expense.id)).toHaveLength(0)
+  })
+
+  it('restores receipt details and keeps the newer copy', async () => {
+    // #given
+    const { db, userId } = await newDevice()
+    const other = await newDevice()
+    await createReceipt(db, userId, {
+      id: 'receipt-1',
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+    const older = await createBackup(db)
+    await db.execute("UPDATE receipts SET updated_at = '2099-01-01', vendor = 'Corner Cafe'")
+    const newer = await createBackup(db)
+
+    // #when
+    await restoreBackup(db, userId, older)
+    await restoreBackup(other.db, other.userId, newer)
+
+    // #then
+    expect((await getReceipt(db, 'receipt-1'))?.vendor).toBe('Corner Cafe')
+    expect((await getReceipt(other.db, 'receipt-1'))?.vendor).toBe('Corner Cafe')
+  })
+
+  it('accepts a backup made before receipts existed', async () => {
+    // #given
+    const { db, userId } = await newDevice()
+    const { receipts: _receipts, ...older } = await createBackup(db)
+
+    // #then
+    await expect(restoreBackup(db, userId, older)).resolves.toBeDefined()
+  })
+})
+
 describe('parseBackup', () => {
+  it('rejects a backup whose receipts are not a list', async () => {
+    // #given
+    const device = await newDevice()
+    const broken = JSON.stringify({ ...(await createBackup(device.db)), receipts: {} })
+
+    // #then
+    expect(() => parseBackup(broken)).toThrow(/invalid receipts/i)
+  })
+
   it('rejects a file that is not a pancakemaker backup', () => {
     expect(() => parseBackup('{"hello": "world"}')).toThrow(/not a pancakemaker backup/i)
   })

@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, type ReactNode } from 'react'
+import { ToastHostContext } from '../hooks/useUndo'
 
 interface ModalProps {
   open: boolean
@@ -10,6 +11,7 @@ interface ModalProps {
 
 export function Modal({ open, onClose, title, children, busy }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const setToastHost = useContext(ToastHostContext)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -52,6 +54,7 @@ export function Modal({ open, onClose, title, children, busy }: ModalProps) {
         </button>
       </div>
       <div className="px-5 py-4">{children}</div>
+      {open && setToastHost && <div ref={setToastHost} />}
     </dialog>
   )
 }

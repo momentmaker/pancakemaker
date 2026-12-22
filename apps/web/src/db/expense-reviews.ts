@@ -1,4 +1,5 @@
 import { buyAgainChoices, type ExpenseReview } from '../lib/expense-review.js'
+import { expenseOccurrenceKey, type ExpenseOccurrence } from './expense-key.js'
 import type { Database } from './interface.js'
 import { logSyncEntry } from './queries.js'
 
@@ -9,14 +10,6 @@ export interface ExpenseReviewRecord extends ExpenseReview {
 
 export type ExpenseReviewPatch = Partial<ExpenseReview>
 
-type ExpenseOccurrence = { id: string; source_expense_id: string | null; date: string }
-
-export function expenseReviewId(expense: ExpenseOccurrence): string {
-  return expense.source_expense_id ? `${expense.source_expense_id}:${expense.date}` : expense.id
-}
-
-// A recurring charge may arrive before the device generates its expense row.
-// Key it by series and date so older, locally generated expense IDs still work.
 export async function applyExpenseReview(
   db: Database,
   data: { id: string; updated_at: string } & ExpenseReviewPatch,
@@ -58,7 +51,7 @@ export async function saveExpenseReview(
   expense: ExpenseOccurrence,
   change: ExpenseReviewPatch | 'increment',
 ): Promise<ExpenseReviewRecord> {
-  const id = expenseReviewId(expense)
+  const id = expenseOccurrenceKey(expense)
   let saved!: ExpenseReviewRecord
   await db.transaction(async (tx) => {
     const [live] = await tx.query<ExpenseOccurrence>(
@@ -67,7 +60,7 @@ export async function saveExpenseReview(
        WHERE e.id = ? AND r.user_id = ? AND e.deleted_at IS NULL`,
       [expense.id, userId],
     )
-    if (!live || expenseReviewId(live) !== id) {
+    if (!live || expenseOccurrenceKey(live) !== id) {
       throw new Error('This expense changed. Open it again to see the latest version.')
     }
     const [previous] = await tx.query<ExpenseReviewRecord>(

@@ -9,6 +9,7 @@ import {
   belongsToSeries,
   type EditableExpense,
 } from '../db/expense-actions'
+import { expenseOccurrenceKey } from '../db/expense-key'
 import {
   getCategoriesByRoute,
   getPanelsByRoute,
@@ -23,6 +24,7 @@ import { useSync } from '../sync/SyncContext'
 import { saveExpenseReview, type ExpenseReviewPatch } from '../db/expense-reviews'
 import { formatMonth } from '../lib/month'
 import { Button } from './Button'
+import { ExpenseReceipts } from './ExpenseReceipts'
 import { ExpenseReviewControls } from './ExpenseReviewControls'
 import { FormInput } from './FormInput'
 import { Modal } from './Modal'
@@ -184,6 +186,11 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
             currency={expense.currency}
             period={recurring ? formatMonth(expense.date.slice(0, 7)) : undefined}
             onChange={updateReview}
+          />
+          <ExpenseReceipts
+            expenseKey={expenseOccurrenceKey(expense)}
+            amount={expense.amount}
+            currency={expense.currency}
           />
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0 space-y-1 text-xs text-text-secondary">

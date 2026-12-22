@@ -2,7 +2,6 @@ const TOKEN_KEY = 'pancakemaker_jwt'
 const TOKEN_STORED_AT_KEY = 'pancakemaker_jwt_stored_at'
 const TOKEN_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000
 const SYNC_CURSOR_KEY = 'pancakemaker_last_sync'
-const REVIEW_HISTORY_KEY = 'pancakemaker_review_history'
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
@@ -64,6 +63,14 @@ export function restoreSignIn(snapshot: SignInSnapshot): void {
   restoreItem(USER_EMAIL_KEY, snapshot.email)
 }
 
+export const RECOVERED_TABLES = ['expense_reviews', 'receipts'] as const
+export type RecoveredTable = (typeof RECOVERED_TABLES)[number]
+
+const HISTORY_KEYS: Record<RecoveredTable, string> = {
+  expense_reviews: 'pancakemaker_review_history',
+  receipts: 'pancakemaker_receipt_history',
+}
+
 export function getStoredSyncCursor(): string | null {
   return localStorage.getItem(SYNC_CURSOR_KEY)
 }
@@ -74,15 +81,15 @@ export function storeSyncCursor(timestamp: string): void {
 
 export function clearSyncCursor(): void {
   localStorage.removeItem(SYNC_CURSOR_KEY)
-  localStorage.removeItem(REVIEW_HISTORY_KEY)
+  for (const key of Object.values(HISTORY_KEYS)) localStorage.removeItem(key)
 }
 
-export function hasSyncedReviewHistory(userId: string): boolean {
-  return localStorage.getItem(REVIEW_HISTORY_KEY) === userId
+export function hasSyncedHistory(table: RecoveredTable, userId: string): boolean {
+  return localStorage.getItem(HISTORY_KEYS[table]) === userId
 }
 
-export function markReviewHistorySynced(userId: string): void {
-  localStorage.setItem(REVIEW_HISTORY_KEY, userId)
+export function markHistorySynced(table: RecoveredTable, userId: string): void {
+  localStorage.setItem(HISTORY_KEYS[table], userId)
 }
 
 export interface SyncPushEntry {
@@ -116,7 +123,7 @@ interface PullResult {
   has_more: boolean
 }
 
-type ApiResult<T> =
+export type ApiResult<T> =
   | { success: true; data: T }
   | { success: false; error: string; code?: string; status?: number }
 
@@ -128,12 +135,9 @@ function getApiUrl(): string {
   return API_URL
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<ApiResult<T>> {
+async function authorizedFetch(path: string, options: RequestInit): Promise<ApiResult<Response>> {
   const token = getStoredToken()
-  if (!token) {
-    return { success: false, error: 'Not authenticated' }
-  }
-
+  if (!token) return { success: false, error: 'Not authenticated' }
   try {
     const res = await fetch(`${getApiUrl()}${path}`, {
       ...options,
@@ -143,21 +147,39 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<A
         ...options.headers,
       },
     })
-
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      return {
-        success: false,
-        error: (body as { error?: string }).error ?? `HTTP ${res.status}`,
-        status: res.status,
-      }
+    if (res.ok) return { success: true, data: res }
+    const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string }
+    return {
+      success: false,
+      error: body.error ?? `HTTP ${res.status}`,
+      code: body.code,
+      status: res.status,
     }
-
-    const data = (await res.json()) as T
-    return { success: true, data }
   } catch {
     return { success: false, error: 'Network error' }
   }
+}
+
+async function readBody<T>(
+  path: string,
+  options: RequestInit,
+  read: (res: Response) => Promise<T>,
+): Promise<ApiResult<T>> {
+  const result = await authorizedFetch(path, options)
+  if (!result.success) return result
+  try {
+    return { success: true, data: await read(result.data) }
+  } catch {
+    return { success: false, error: 'Network error' }
+  }
+}
+
+export function apiRequest<T>(path: string, options: RequestInit = {}): Promise<ApiResult<T>> {
+  return readBody(path, options, (res) => res.json() as Promise<T>)
+}
+
+export function apiDownload(path: string): Promise<ApiResult<Blob>> {
+  return readBody(path, {}, (res) => res.blob())
 }
 
 export async function pushEntries(entries: SyncPushEntry[]): Promise<ApiResult<PushResult>> {
@@ -186,23 +208,23 @@ export function isAfterCursor(
 
 export async function pullEntries(
   cursor?: string | null,
-  reviewsOnly = false,
+  table?: RecoveredTable,
 ): Promise<ApiResult<PullResult>> {
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
-  if (reviewsOnly) params.set('table', 'expense_reviews')
+  if (table) params.set('table', table)
   const query = params.toString()
   return apiRequest<PullResult>(`/sync/pull${query ? `?${query}` : ''}`)
 }
 
-export async function pullAllEntries(options?: {
-  reviewHistoryThrough: string
+export async function pullAllEntries(history?: {
+  table: RecoveredTable
+  through: string
 }): Promise<ApiResult<SyncPullEntry[]>> {
   const entries: SyncPullEntry[] = []
-  const through = options?.reviewHistoryThrough
   let cursor: string | null = null
   for (;;) {
-    const result = await pullEntries(cursor, Boolean(through))
+    const result = await pullEntries(cursor, history?.table)
     if (!result.success) return result
 
     const page = result.data.entries
@@ -210,8 +232,8 @@ export async function pullAllEntries(options?: {
       return { success: false, error: 'Server returned entries at or before the cursor' }
     }
     for (const entry of page) {
-      if (through && isAfterCursor(entry, through)) return { success: true, data: entries }
-      if (!through || entry.table_name === 'expense_reviews') entries.push(entry)
+      if (history && isAfterCursor(entry, history.through)) return { success: true, data: entries }
+      if (!history || entry.table_name === history.table) entries.push(entry)
     }
 
     const lastEntry = page[page.length - 1]

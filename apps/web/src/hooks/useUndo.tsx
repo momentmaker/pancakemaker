@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { UndoToast } from '../components/UndoToast'
 
 export interface UndoEntry {
@@ -24,6 +25,9 @@ const UNDO_WINDOW_MS = 6000
 
 export const UndoContext = createContext<UndoContextValue | null>(null)
 
+// A modal dialog makes everything outside it unclickable, so an open one hosts the toast.
+export const ToastHostContext = createContext<((host: HTMLElement | null) => void) | null>(null)
+
 export function UndoProvider({
   children,
   durationMs = UNDO_WINDOW_MS,
@@ -33,6 +37,7 @@ export function UndoProvider({
 }) {
   const [entry, setEntry] = useState<UndoEntry | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const [host, setHost] = useState<HTMLElement | null>(null)
   const entryRef = useRef<UndoEntry | null>(null)
 
   const show = useCallback((next: UndoEntry | null) => {
@@ -67,10 +72,14 @@ export function UndoProvider({
 
   const value = useMemo(() => ({ offerUndo: show, undoLast }), [show, undoLast])
 
+  const toast = (
+    <UndoToast message={entry?.message ?? failure} onUndo={entry ? undoLast : undefined} />
+  )
+
   return (
     <UndoContext.Provider value={value}>
-      {children}
-      <UndoToast message={entry?.message ?? failure} onUndo={entry ? undoLast : undefined} />
+      <ToastHostContext.Provider value={setHost}>{children}</ToastHostContext.Provider>
+      {host ? createPortal(toast, host) : toast}
     </UndoContext.Provider>
   )
 }

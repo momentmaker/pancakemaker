@@ -6,6 +6,8 @@ import { createCategory, createExpense } from '../db/queries.js'
 import { saveNewExpense } from '../db/save-expense.js'
 import { getEditableExpense } from '../db/expense-actions.js'
 import { saveExpenseReview } from '../db/expense-reviews.js'
+import { createReceipt, getExpenseReceipts } from '../db/receipts.js'
+import { expenseOccurrenceKey } from '../db/expense-key.js'
 import type { Database } from '../db/interface.js'
 import { reconcileAfterAuth } from './reconcile.js'
 import { createSyncEngine } from './sync-engine.js'
@@ -16,6 +18,7 @@ import {
   clearSyncCursor,
   cursorAfter,
   storeToken,
+  markHistorySynced,
 } from './api-client.js'
 
 const SERVER_USER = { id: 'server-user-id', email: 'real@email.com', baseCurrency: 'USD' }
@@ -154,9 +157,86 @@ describe('two devices on one account', () => {
       planned_uses: 8,
       actual_uses: 3,
     })
-    expect(server.reviewPullCursors).toEqual([null])
+    expect(server.historyPulls.filter((t) => t === 'expense_reviews')).toHaveLength(1)
     expect(server.pullCursors.at(-1)).toBe(skippedReviewCursor)
     await syncOnce(deviceB)
-    expect(server.reviewPullCursors).toEqual([null])
+    expect(server.historyPulls.filter((t) => t === 'expense_reviews')).toHaveLength(1)
+  })
+})
+
+describe('receipts on two devices', () => {
+  const RECEIPT = {
+    id: '11111111-1111-4111-8111-111111111111',
+    contentType: 'image/jpeg' as const,
+    byteSize: 100,
+  }
+
+  async function connectedDevice(): Promise<Database> {
+    clearSyncCursor()
+    const device = await createDevice()
+    await reconcileAfterAuth(device, SERVER_USER)
+    await syncOnce(device)
+    return device
+  }
+
+  it('shows a receipt on a recurring charge whose ID differs between devices', async () => {
+    // #given
+    installFakeSyncServer()
+    const deviceA = await connectedDevice()
+    const cursorA = getStoredSyncCursor()!
+    const [panel] = await deviceA.query<{ id: string; route_id: string }>(
+      'SELECT id, route_id FROM panels WHERE is_default = 1',
+    )
+    const [category] = await deviceA.query<{ id: string }>(
+      'SELECT id FROM categories WHERE route_id = ?',
+      [panel.route_id],
+    )
+    const series = await saveNewExpense(deviceA, SERVER_USER.id, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 900,
+      currency: 'USD',
+      date: '2026-01-05',
+      isRecurring: true,
+      recurrenceType: 'monthly',
+      recurrenceDay: 5,
+    })
+    const copy = `INSERT INTO expenses (id, panel_id, category_id, amount, currency, date, source_expense_id, created_at, updated_at)
+                  VALUES (?, ?, ?, 900, 'USD', '2026-02-05', ?, '2026-02-05', '2026-02-05')`
+    await deviceA.execute(copy, ['copy-on-a', panel.id, category.id, series.id])
+    const key = `${series.id}:2026-02-05`
+    await createReceipt(deviceA, SERVER_USER.id, { ...RECEIPT, expenseKey: key })
+    storeSyncCursor(cursorA)
+    await syncOnce(deviceA)
+
+    // #when
+    const deviceB = await connectedDevice()
+    await deviceB.execute(copy, ['copy-on-b', panel.id, category.id, series.id])
+
+    // #then
+    const onB = await getEditableExpense(deviceB, SERVER_USER.id, 'copy-on-b')
+    expect(await getExpenseReceipts(deviceB, expenseOccurrenceKey(onB!))).toHaveLength(1)
+  })
+
+  it('recovers receipts that an older version skipped', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    const deviceA = await connectedDevice()
+    await createReceipt(deviceA, SERVER_USER.id, { ...RECEIPT, expenseKey: null })
+    await syncOnce(deviceA)
+    const cursor = getStoredSyncCursor()!
+    const deviceB = await connectedDevice()
+    await deviceB.execute('DELETE FROM receipts')
+    clearSyncCursor()
+    storeSyncCursor(cursor)
+    markHistorySynced('expense_reviews', SERVER_USER.id)
+
+    // #when
+    await syncOnce(deviceB)
+    await syncOnce(deviceB)
+
+    // #then
+    expect(await idsIn(deviceB, 'receipts')).toEqual([RECEIPT.id])
+    expect(server.historyPulls.filter((table) => table === 'receipts')).toHaveLength(1)
   })
 })

@@ -5,7 +5,7 @@ import type { SyncPullEntry, SyncPushEntry } from './api-client.js'
 export interface FakeSyncServer {
   entries: SyncPullEntry[]
   pullCursors: (string | null)[]
-  reviewPullCursors: (string | null)[]
+  historyPulls: string[]
   renewals: number
   renewalStatus: number
   rejectedPaths: string[]
@@ -41,7 +41,7 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
   const server: FakeSyncServer = {
     entries: [],
     pullCursors: [],
-    reviewPullCursors: [],
+    historyPulls: [],
     renewals: 0,
     renewalStatus: 200,
     rejectedPaths: [],
@@ -77,9 +77,9 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
 
     if (url.pathname === '/sync/pull') {
       const cursor = url.searchParams.get('cursor')
-      const reviewsOnly = url.searchParams.get('table') === 'expense_reviews'
-      const cursors = reviewsOnly ? server.reviewPullCursors : server.pullCursors
-      cursors.push(cursor)
+      const table = url.searchParams.get('table')
+      if (table) server.historyPulls.push(table)
+      else server.pullCursors.push(cursor)
       if (server.pullCursors.length === options.failPullNumber) {
         return jsonResponse({ error: 'Server error' }, options.failPullStatus ?? 500)
       }
@@ -92,7 +92,7 @@ export function installFakeSyncServer(options: FakeSyncServerOptions = {}): Fake
         .filter(
           (e) => e.server_timestamp > timestamp || (e.server_timestamp === timestamp && e.id > id),
         )
-        .filter((e) => !reviewsOnly || e.table_name === 'expense_reviews')
+        .filter((e) => !table || e.table_name === table)
         .slice(0, pageSize)
       return jsonResponse({
         entries: page,

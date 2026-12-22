@@ -191,6 +191,31 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 6,
+    name: 'receipts',
+    sql: `
+      CREATE TABLE IF NOT EXISTS receipts (
+        id TEXT PRIMARY KEY,
+        expense_key TEXT,
+        content_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        vendor TEXT,
+        receipt_date TEXT,
+        total INTEGER,
+        currency TEXT,
+        sales_tax INTEGER,
+        description TEXT,
+        category_hint TEXT,
+        unclear TEXT NOT NULL DEFAULT '[]',
+        scan_status TEXT NOT NULL DEFAULT 'none',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_receipts_expense_key ON receipts(expense_key);
+    `,
+  },
 ]
 
 const MIGRATION_TABLE_SQL = `

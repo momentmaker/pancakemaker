@@ -15,8 +15,10 @@ import {
   storeSyncCursor,
   cursorAfter,
   isAfterCursor,
-  hasSyncedReviewHistory,
-  markReviewHistorySynced,
+  hasSyncedHistory,
+  markHistorySynced,
+  RECOVERED_TABLES,
+  type RecoveredTable,
   type SyncPullEntry,
 } from './api-client.js'
 import { applyEntries, applyRemoteEntry, yieldToMain } from './apply-entries.js'
@@ -30,6 +32,7 @@ export interface SyncEngine {
   stop(): void
   onStatusChange(listener: (status: SyncStatus) => void): () => void
   onDataReceived(listener: (tables: Set<string>) => void): () => void
+  onSynced(listener: () => void): () => void
 }
 
 const MAX_CONSECUTIVE_FAILURES = 3
@@ -68,6 +71,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   const listeners = new Set<(status: SyncStatus) => void>()
   const dataListeners = new Set<(tables: Set<string>) => void>()
+  const syncedListeners = new Set<() => void>()
 
   function setStatus(next: SyncStatus): void {
     if (next === status) return
@@ -125,31 +129,40 @@ export function createSyncEngine(db: Database): SyncEngine {
     return true
   }
 
+  async function recoverHistory(
+    table: RecoveredTable,
+    userId: string,
+    through: string,
+  ): Promise<boolean> {
+    const history = await pullAllEntries({ table, through })
+    if (!history.success) {
+      throwIfSignedOut(history)
+      console.log('[sync] %s history pull failed:', table, history.error)
+      return false
+    }
+    const appliedTables = new Set<string>()
+    if (history.data.length > 0) {
+      await db.transaction(async (tx) => {
+        await applyEntries(tx, history.data, appliedTables)
+        for (const entry of await getUnsyncedEntries(tx)) {
+          if (entry.table_name === table) await applyRemoteEntry(tx, entry)
+        }
+      })
+    }
+    markHistorySynced(table, userId)
+    if (appliedTables.size > 0) for (const fn of dataListeners) fn(appliedTables)
+    return true
+  }
+
   async function pull(): Promise<boolean> {
     let cursor = storedCompoundCursor()
     const initialCursor = cursor
     const [user] = await db.query<{ id: string }>('SELECT id FROM users LIMIT 1')
-    const recoverReviews = user && !hasSyncedReviewHistory(user.id)
-    if (cursor && recoverReviews) {
-      // Older clients advanced the ledger cursor past review entries they couldn't apply.
-      const history = await pullAllEntries({ reviewHistoryThrough: cursor })
-      if (!history.success) {
-        throwIfSignedOut(history)
-        console.log('[sync] review history pull failed:', history.error)
-        return false
-      }
-      const appliedTables = new Set<string>()
-      if (history.data.length > 0) {
-        await db.transaction(async (tx) => {
-          await applyEntries(tx, history.data, appliedTables)
-          for (const entry of await getUnsyncedEntries(tx)) {
-            if (entry.table_name === 'expense_reviews') await applyRemoteEntry(tx, entry)
-          }
-        })
-      }
-      markReviewHistorySynced(user.id)
-      if (appliedTables.size > 0) {
-        for (const fn of dataListeners) fn(appliedTables)
+    const behind = user ? RECOVERED_TABLES.filter((table) => !hasSyncedHistory(table, user.id)) : []
+    if (cursor) {
+      // Older clients advanced the ledger cursor past entries they couldn't apply.
+      for (const table of behind) {
+        if (!(await recoverHistory(table, user.id, cursor))) return false
       }
     }
     console.log('[sync] pull: cursor=%s', cursor)
@@ -194,7 +207,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       for (const fn of dataListeners) fn(appliedTables)
     }
 
-    if (!initialCursor && recoverReviews) markReviewHistorySynced(user.id)
+    if (!initialCursor) for (const table of behind) markHistorySynced(table, user.id)
     return true
   }
 
@@ -242,6 +255,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     console.log('[sync] starting sync cycle')
 
     let cycleToken = storedToken
+    let completed = false
     try {
       cycleToken = await renewIfDue(cycleToken)
       const pushOk = await push()
@@ -263,6 +277,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       } else {
         consecutiveFailures = 0
         setStatus('synced')
+        completed = true
         scheduleRetry(SYNC_INTERVAL_MS)
       }
     } catch (err) {
@@ -285,6 +300,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     } finally {
       syncing = false
     }
+    if (completed) for (const fn of syncedListeners) fn()
   }
 
   function markSignedOut(): void {
@@ -350,6 +366,11 @@ export function createSyncEngine(db: Database): SyncEngine {
     return () => dataListeners.delete(listener)
   }
 
+  function onSynced(listener: () => void): () => void {
+    syncedListeners.add(listener)
+    return () => syncedListeners.delete(listener)
+  }
+
   return {
     getStatus: () => status,
     sync,
@@ -357,5 +378,6 @@ export function createSyncEngine(db: Database): SyncEngine {
     stop,
     onStatusChange,
     onDataReceived,
+    onSynced,
   }
 }

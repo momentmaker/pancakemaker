@@ -19,9 +19,11 @@ import {
   type PanelRow,
 } from '../db/queries.js'
 import type { Database } from '../db/interface.js'
+import { createReceipt } from '../db/receipts.js'
 import { reconcileAfterAuth, AccountSwitchBlockedError } from './reconcile.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
 import { getStoredSyncCursor, storeToken } from './api-client.js'
+import { waitingReceipts } from './waiting-receipts.js'
 
 let db: Database
 
@@ -301,6 +303,25 @@ describe('reconcileAfterAuth', () => {
     expect(users.map((u) => u.id)).toEqual([seed.userId])
   })
 
+  it('removes the receipts of another account when switching accounts', async () => {
+    // #given
+    const seed = await seedDefaultData(db, 'other@email.com', 'USD')
+    await createReceipt(db, seed.userId, {
+      id: 'receipt-1',
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+    await db.execute('UPDATE sync_log SET synced_at = ?', [ACCOUNT_TIMESTAMP])
+    mockEmptyAccount()
+
+    // #when
+    await reconcileAfterAuth(db, SERVER_USER)
+
+    // #then
+    expect(await idsIn(db, 'receipts')).toEqual([])
+  })
+
   it('no-ops when no local user exists', async () => {
     // #given — empty database, no seed
     const serverUser = { id: 'server-user-id', email: 'real@email.com', baseCurrency: 'USD' }
@@ -315,6 +336,25 @@ describe('reconcileAfterAuth', () => {
 })
 
 describe('reconcileAfterAuth merging into an account with data', () => {
+  it('queues a device receipt for the account', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    await createAccount(server)
+    const seed = await seedDefaultData(db, 'local@pancakemaker.app', 'USD')
+    await createReceipt(db, seed.userId, {
+      id: 'receipt-1',
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+
+    // #when
+    await reconcileAfterAuth(db, SERVER_USER)
+
+    // #then
+    expect(await pendingFor(db, 'receipt-1')).toEqual(['create'])
+  })
+
   it('ends with exactly the account routes, categories and panels for a seed-only device', async () => {
     // #given
     const server = installFakeSyncServer()
@@ -817,6 +857,28 @@ describe('reconcileAfterAuth switching accounts', () => {
 
     // #then
     await expect(result).rejects.toBeInstanceOf(AccountSwitchBlockedError)
+  })
+
+  it('refuses to switch while a receipt is waiting to upload', async () => {
+    // #given
+    installFakeSyncServer()
+    await deviceOfPreviousAccount()
+    const [user] = await db.query<UserRow>('SELECT * FROM users')
+    await waitingReceipts.put({
+      id: 'waiting-1',
+      userId: user.id,
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      bytes: new ArrayBuffer(1),
+      createdAt: '2026-01-05T00:00:00.000Z',
+    })
+
+    // #when
+    const result = reconcileAfterAuth(db, SERVER_USER)
+
+    // #then
+    await expect(result).rejects.toBeInstanceOf(AccountSwitchBlockedError)
+    await waitingReceipts.remove('waiting-1')
   })
 
   it("keeps the previous account's unsynced changes when it refuses to switch", async () => {

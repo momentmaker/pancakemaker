@@ -2,12 +2,19 @@ import type { Database } from '../db/interface.js'
 import type { UserRow, CategoryRow, PanelRow, RouteRow } from '../db/queries.js'
 import { logSyncEntry } from '../db/queries.js'
 import { LOCAL_USER_EMAIL, seedDefaultData } from '../db/seed.js'
-import { clearSyncCursor, markReviewHistorySynced, pullAllEntries } from './api-client.js'
+import {
+  clearSyncCursor,
+  markHistorySynced,
+  pullAllEntries,
+  RECOVERED_TABLES,
+} from './api-client.js'
 import { mergeIntoAccount, type ServerUser } from './merge.js'
+import { waitingReceipts } from './waiting-receipts.js'
 
 const RESET_TABLES = [
   'expense_tags',
   'expense_reviews',
+  'receipts',
   'expenses',
   'recurring_templates',
   'categories',
@@ -21,7 +28,7 @@ const RESET_TABLES = [
 export class AccountSwitchBlockedError extends Error {
   constructor() {
     super(
-      'This device has changes from another account that have not synced yet. Sign in to that account first so they sync, then switch accounts.',
+      'This device has changes or receipts from another account that have not synced yet. Sign in to that account first so they sync, then switch accounts.',
     )
     this.name = 'AccountSwitchBlockedError'
   }
@@ -34,9 +41,10 @@ export async function reconcileAfterAuth(db: Database, serverUser: ServerUser): 
   if (localUser.id === serverUser.id) return
 
   const belongsToAnotherAccount = localUser.email !== LOCAL_USER_EMAIL
-  if (belongsToAnotherAccount && (await hasPendingChanges(db))) {
-    throw new AccountSwitchBlockedError()
-  }
+  const hasUnsentWork =
+    belongsToAnotherAccount &&
+    ((await hasPendingChanges(db)) || (await waitingReceipts.list(localUser.id)).length > 0)
+  if (hasUnsentWork) throw new AccountSwitchBlockedError()
 
   const history = await pullAllEntries()
   if (!history.success) {
@@ -55,7 +63,7 @@ export async function reconcileAfterAuth(db: Database, serverUser: ServerUser): 
     console.log('[reconcile] account has %d entries, merging this device', history.data.length)
     await mergeIntoAccount(db, localUser, serverUser, history.data)
   }
-  markReviewHistorySynced(serverUser.id)
+  for (const table of RECOVERED_TABLES) markHistorySynced(table, serverUser.id)
 }
 
 async function hasPendingChanges(db: Database): Promise<boolean> {

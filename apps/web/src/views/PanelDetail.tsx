@@ -22,6 +22,7 @@ import {
   type MonthlyTotal,
   type ExpenseRow as Expense,
 } from '../db/queries'
+import { removeReceiptsIn } from '../db/receipts'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Badge } from '../components/Badge'
 import { Button } from '../components/Button'
@@ -277,18 +278,22 @@ export function PanelDetail() {
   const handleDelete = useCallback(
     async (keepExpenses: boolean) => {
       if (!panel) return
+      let target: PanelRow | undefined
       if (keepExpenses) {
         const allPanels = await getPanelsByRoute(db, routeId, true)
-        const target =
+        target =
           allPanels.find((p) => p.is_default === 1 && p.id !== panel.id) ??
           allPanels.find((p) => p.id !== panel.id)
-        if (target) {
-          await deletePanel(db, panel.id, target.id)
-        }
-      } else {
-        await deletePanel(db, panel.id)
       }
-      await logSyncEntry(db, userId, 'panels', panel.id, 'delete', { id: panel.id })
+      await db.transaction(async (tx) => {
+        if (!keepExpenses) {
+          await removeReceiptsIn(tx, userId, 'panel_id', panel.id)
+          await deletePanel(tx, panel.id)
+        } else if (target) {
+          await deletePanel(tx, panel.id, target.id)
+        }
+        await logSyncEntry(tx, userId, 'panels', panel.id, 'delete', { id: panel.id })
+      })
       setShowDeleteModal(false)
       navigate(`${prefix}/${routeType}`)
     },

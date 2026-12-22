@@ -5,6 +5,8 @@ import {
   logExpenseReview,
   type ExpenseReviewRecord,
 } from './expense-reviews.js'
+import { expenseOccurrenceKey, type ExpenseOccurrence } from './expense-key.js'
+import type { ReceiptRow } from './receipts.js'
 
 export const BACKUP_FORMAT = 'pancakemaker-backup'
 export const BACKUP_VERSION = 1
@@ -22,6 +24,7 @@ export interface PancakeBackup {
   tags: Row[]
   expenseTags: Row[]
   expenseReviews?: ExpenseReviewRecord[]
+  receipts?: ReceiptRow[]
 }
 
 export interface RestoreSummary {
@@ -29,6 +32,7 @@ export interface RestoreSummary {
   updated: number
   unchanged: number
   reviewsRestored?: number
+  receiptsRestored?: number
 }
 
 export class InvalidBackupError extends Error {
@@ -52,6 +56,7 @@ export async function createBackup(db: Database): Promise<PancakeBackup> {
     tags: await db.query<Row>('SELECT * FROM tags'),
     expenseTags: await db.query<Row>('SELECT * FROM expense_tags'),
     expenseReviews: await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews'),
+    receipts: await db.query<ReceiptRow>('SELECT * FROM receipts'),
   }
 }
 
@@ -85,6 +90,9 @@ export function parseBackup(text: string): PancakeBackup {
   }
   if (backup.expenseReviews !== undefined && !Array.isArray(backup.expenseReviews)) {
     throw new InvalidBackupError('This backup contains invalid expense reviews.')
+  }
+  if (backup.receipts !== undefined && !Array.isArray(backup.receipts)) {
+    throw new InvalidBackupError('This backup contains invalid receipts.')
   }
   return backup as PancakeBackup
 }
@@ -132,6 +140,7 @@ export async function restoreBackup(
     panels: await columnsOf(db, 'panels'),
     expenses: await columnsOf(db, 'expenses'),
     tags: await columnsOf(db, 'tags'),
+    receipts: await columnsOf(db, 'receipts'),
   }
 
   await db.transaction(async (db) => {
@@ -189,6 +198,7 @@ export async function restoreBackup(
     const expenses = [...backup.expenses].sort(
       (a, b) => Number(a.source_expense_id != null) - Number(b.source_expense_id != null),
     )
+    const insertedKeys = new Set<string>()
     for (const expense of expenses) {
       const row: Row = {
         ...expense,
@@ -204,6 +214,9 @@ export async function restoreBackup(
         await insertRow(db, 'expenses', row, columns.expenses)
         await logSyncEntry(db, userId, 'expenses', String(row.id), 'create', row)
         summary.added++
+        if (row.deleted_at == null) {
+          insertedKeys.add(expenseOccurrenceKey(row as unknown as ExpenseOccurrence))
+        }
       } else if (String(expense.updated_at) > existing[0].updated_at) {
         await updateRow(db, 'expenses', row, columns.expenses)
         await logSyncEntry(db, userId, 'expenses', String(row.id), 'update', row)
@@ -222,6 +235,27 @@ export async function restoreBackup(
       await applyExpenseReview(db, review)
       await logExpenseReview(db, userId, review)
       summary.reviewsRestored = (summary.reviewsRestored ?? 0) + 1
+    }
+
+    for (const receipt of backup.receipts ?? []) {
+      const row: Row = { ...receipt }
+      const [existing] = await db.query<{ updated_at: string; deleted_at: string | null }>(
+        'SELECT updated_at, deleted_at FROM receipts WHERE id = ?',
+        [receipt.id],
+      )
+      // Deleting a category or panel marks receipts removed after the backup was made,
+      // so they come back with their expense even though the local copy is newer.
+      const returnsWithExpense =
+        Boolean(existing?.deleted_at) &&
+        !receipt.deleted_at &&
+        receipt.expense_key !== null &&
+        insertedKeys.has(receipt.expense_key)
+      if (returnsWithExpense) row.updated_at = new Date().toISOString()
+      else if (existing && existing.updated_at >= receipt.updated_at) continue
+      if (existing) await updateRow(db, 'receipts', row, columns.receipts)
+      else await insertRow(db, 'receipts', row, columns.receipts)
+      await logSyncEntry(db, userId, 'receipts', receipt.id, existing ? 'update' : 'create', row)
+      summary.receiptsRestored = (summary.receiptsRestored ?? 0) + 1
     }
 
     const tagMap = new Map<unknown, unknown>()

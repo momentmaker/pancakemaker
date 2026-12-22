@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createTestDatabase } from './test-db.js'
-import { runMigrations } from './migrations.js'
+import { migrations, runMigrations } from './migrations.js'
 import type { Database } from './interface.js'
 
 describe('migrations', () => {
@@ -12,7 +12,7 @@ describe('migrations', () => {
 
   it('creates all tables on first run', async () => {
     const count = await runMigrations(db)
-    expect(count).toBe(5)
+    expect(count).toBe(6)
 
     const tables = await db.query<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
@@ -25,6 +25,7 @@ describe('migrations', () => {
     expect(tableNames).toContain('panels')
     expect(tableNames).toContain('expenses')
     expect(tableNames).toContain('expense_reviews')
+    expect(tableNames).toContain('receipts')
     expect(tableNames).toContain('tags')
     expect(tableNames).toContain('expense_tags')
     expect(tableNames).toContain('exchange_rates')
@@ -44,7 +45,7 @@ describe('migrations', () => {
     const records = await db.query<{ version: number; name: string }>(
       'SELECT version, name FROM schema_migrations',
     )
-    expect(records).toHaveLength(5)
+    expect(records).toHaveLength(6)
     expect(records[0].version).toBe(1)
     expect(records[0].name).toBe('initial-schema')
     expect(records[1].version).toBe(2)
@@ -83,5 +84,26 @@ describe('migrations', () => {
         "INSERT INTO routes (id, user_id, type, created_at, updated_at) VALUES ('r1', 'nonexistent', 'personal', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
       ),
     ).rejects.toThrow()
+  })
+
+  it.each([1, 2, 3, 4, 5])('adds receipts to a database left at version %i', async (version) => {
+    // #given
+    await db.execute(
+      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)',
+    )
+    for (const migration of migrations.filter((m) => m.version <= version)) {
+      await db.execute(migration.sql)
+      await db.execute('INSERT INTO schema_migrations VALUES (?, ?, ?)', [
+        migration.version,
+        migration.name,
+        '',
+      ])
+    }
+
+    // #when
+    await runMigrations(db)
+
+    // #then
+    expect(await db.query('SELECT * FROM receipts')).toEqual([])
   })
 })

@@ -8,7 +8,8 @@ import {
   createExpense,
 } from '../db/queries.js'
 import type { DemoPersona } from './demo-personas.js'
-import { applyExpenseReview, expenseReviewId } from '../db/expense-reviews.js'
+import { expenseOccurrenceKey } from '../db/expense-key.js'
+import { applyExpenseReview } from '../db/expense-reviews.js'
 import { localDateString } from '../lib/month.js'
 
 function dayOffsetToDate(dayOffset: number): string {
@@ -66,7 +67,7 @@ export async function seedDemoData(db: Database, persona: DemoPersona): Promise<
     if (expense.review) {
       await applyExpenseReview(db, {
         ...expense.review,
-        id: expenseReviewId(row),
+        id: expenseOccurrenceKey(row),
         updated_at: row.created_at,
       })
     }
