@@ -44,7 +44,7 @@ With 40 receipts, 95% allows two wrong totals. If it misses the bar, test other 
 2. The device shrinks photos (see "Shrinking").
 3. The file uploads. If scanning is on, it's scanned.
 4. One file opens the Add Expense form, prefilled, with the receipt beside it (above it on a phone). Fields the model marked unclear are highlighted. Several files go to the tray.
-5. If a matching expense exists, the form offers **Attach to this expense** above **Add as new**.
+5. If a matching expense exists, the form offers **Attach to this expense** above the new expense.
 6. Nothing is saved to the ledger until the user taps Add or Attach.
 
 ### Attach to an existing expense
@@ -62,6 +62,7 @@ A tray lists receipts that aren't linked to an expense, with a count on the dash
 | Offline                                 | The file waits on the device. They can type the expense now, and the receipt attaches when it uploads |
 | Scanning off, over its limit, or failed | The form opens empty beside the receipt, with one line explaining why                                 |
 | Not a receipt, or unreadable            | Same, with "Couldn't read this one"                                                                   |
+| PDF too long to scan                    | Same, with "This PDF is too long to scan"                                                             |
 | HEIC the browser can't decode           | "Save this photo as a JPEG and try again"                                                             |
 | Over the storage limit                  | The upload stops and says how much is used                                                            |
 | Not signed in                           | Add receipt explains that receipts need cloud sync, and links to sign-in                              |
@@ -71,7 +72,7 @@ A tray lists receipts that aren't linked to an expense, with a count on the dash
 
 Photos are decoded with their orientation applied, resized to 2000 px on the long edge and saved as JPEG at quality 0.8. If the result is over 500 KB, quality drops in steps to 0.6. The expected size is 200-400 KB, to be confirmed in the accuracy test. Re-encoding drops camera metadata, including location.
 
-PDFs are stored unchanged, up to 5 MB. Only the first 10 pages are scanned.
+PDFs are stored unchanged, up to 5 MB. Very long PDFs (over 60,000 input tokens, roughly 10 or more pages) are stored but not scanned, because the API can't be told to read only some pages. The app says so, and the user fills in the form.
 
 ## Data model
 
@@ -83,6 +84,7 @@ PDFs are stored unchanged, up to 5 MB. Only the first 10 pages are scanned.
 | `expense_key`                                                             | Null while in the tray                                                                                       |
 | `content_type`, `byte_size`                                               | Stored file                                                                                                  |
 | `vendor`, `receipt_date`, `total`, `currency`, `sales_tax`, `description` | From the scan, corrected by the user. Null when unknown. Money is in integer cents, like the rest of the app |
+| `category_hint`                                                           | The scan's suggested category, so a receipt in the tray keeps it                                             |
 | `unclear`                                                                 | JSON list of fields the model marked unclear                                                                 |
 | `scan_status`                                                             | `none`, `done` or `failed`                                                                                   |
 | `created_at`, `updated_at`, `deleted_at`                                  |                                                                                                              |
@@ -110,7 +112,7 @@ Files are stored in a private R2 bucket under `{userId}/{receiptId}`.
 
 ### Deleting
 
-Removing a receipt sets `deleted_at`. Removing an expense does the same to its receipts in the same transaction, and Undo restores both. That covers single expenses, stopped series and undone imports. If an older device removes the expense, its receipts stay stored but hidden along with it.
+Removing a receipt sets `deleted_at`. Removing an expense does the same to its receipts in the same transaction, and Undo restores both. That covers single expenses, stopped series and undone imports. Deleting a category or panel along with its expenses also removes their receipts, and like the expenses, they have no Undo. If an expense is removed while its receipt is still waiting to upload, the receipt goes to the tray. If an older device removes the expense, its receipts stay stored but hidden along with it.
 
 When `/sync/push` stores a receipt entry that changes `deleted_at`, it updates `receipt_files` in the same batch, limited to files the user owns. This works after offline deletes and with Undo. A daily scheduled job permanently erases files deleted more than 30 days ago.
 
