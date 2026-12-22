@@ -246,4 +246,71 @@ describe('receipts', () => {
     expect(whileStopped).toEqual([])
     expect((await getExpenseReceipts(db, key)).map((r) => r.id)).toEqual([ID])
   })
+
+  describe('when the generator removes charges past a series end date', () => {
+    async function seriesEndedOn(endDate: string, attachTo: string): Promise<string> {
+      const { db, state } = getTestDb()
+      const [panel] = await db.query<{ id: string }>(
+        "SELECT id FROM panels WHERE route_id = ? AND recurrence_type = 'monthly'",
+        [state.businessRouteId],
+      )
+      const series = await createExpense(db, {
+        panelId: panel.id,
+        categoryId: expense.category_id,
+        amount: 900,
+        currency: 'USD',
+        date: '2026-01-01',
+        recurrenceDay: 1,
+      })
+      await generateRecurringExpenses(db, '2026-03-15')
+      const key = `${series.id}:${attachTo}`
+      await attach(ID, key)
+      await db.execute('UPDATE expenses SET recurrence_end_date = ? WHERE id = ?', [
+        endDate,
+        series.id,
+      ])
+      return key
+    }
+
+    it('moves a receipt on a removed charge to the tray and queues it for sync', async () => {
+      // #given
+      const { db } = getTestDb()
+      await seriesEndedOn('2026-02-01', '2026-03-01')
+
+      // #when
+      await generateRecurringExpenses(db, '2026-03-15')
+
+      // #then
+      expect((await getUnlinkedReceipts(db)).map((r) => r.id)).toEqual([ID])
+      const entry = (await getUnsyncedEntries(db)).at(-1)!
+      expect(entry).toMatchObject({ table_name: 'receipts', record_id: ID, action: 'update' })
+      expect(JSON.parse(entry.payload)).toMatchObject({ expense_key: null })
+    })
+
+    it('keeps a receipt on a charge up to the end date', async () => {
+      // #given
+      const { db } = getTestDb()
+      const key = await seriesEndedOn('2026-02-01', '2026-02-01')
+
+      // #when
+      await generateRecurringExpenses(db, '2026-03-15')
+
+      // #then
+      expect((await getExpenseReceipts(db, key)).map((r) => r.id)).toEqual([ID])
+    })
+
+    it('leaves an already removed receipt removed', async () => {
+      // #given
+      const { db, state } = getTestDb()
+      const key = await seriesEndedOn('2026-02-01', '2026-03-01')
+      const deletedAt = '2026-03-02T00:00:00.000Z'
+      await changeReceipt(db, state.userId, ID, { deleted_at: deletedAt })
+
+      // #when
+      await generateRecurringExpenses(db, '2026-03-15')
+
+      // #then
+      expect(await getReceipt(db, ID)).toMatchObject({ expense_key: key, deleted_at: deletedAt })
+    })
+  })
 })

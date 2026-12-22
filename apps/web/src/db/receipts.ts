@@ -151,6 +151,18 @@ export async function restoreReceiptsWithExpenses(
   }
 }
 
+export async function unlinkReceiptsFromExpenses(
+  db: Database,
+  userId: string,
+  expenses: ExpenseOccurrence[],
+): Promise<void> {
+  for (const expense of expenses) {
+    for (const receipt of await getExpenseReceipts(db, expenseOccurrenceKey(expense))) {
+      await changeReceipt(db, userId, receipt.id, { expense_key: null })
+    }
+  }
+}
+
 export async function removeReceiptsIn(
   db: Database,
   userId: string,

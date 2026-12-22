@@ -1,5 +1,6 @@
 import type { Database } from './interface.js'
 import type { ExpenseRow, PanelRow } from './queries.js'
+import { unlinkReceiptsFromExpenses } from './receipts.js'
 
 const MAX_STORED_RECURRENCE_DAY = 28
 
@@ -118,11 +119,22 @@ export async function generateRecurringExpenses(
         if (endDate !== null) {
           // A series stopped on another device leaves this device's own copies
           // behind; their ids may predate deterministic ids, so match by date.
-          const timestamp = new Date().toISOString()
-          await db.execute(
-            'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE source_expense_id = ? AND date > ? AND deleted_at IS NULL',
-            [timestamp, timestamp, original.id, endDate],
+          const pastEnd = await db.query<ExpenseRow>(
+            'SELECT * FROM expenses WHERE source_expense_id = ? AND date > ? AND deleted_at IS NULL',
+            [original.id, endDate],
           )
+          if (pastEnd.length > 0) {
+            const timestamp = new Date().toISOString()
+            await db.execute(
+              'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE source_expense_id = ? AND date > ? AND deleted_at IS NULL',
+              [timestamp, timestamp, original.id, endDate],
+            )
+            const [route] = await db.query<{ user_id: string }>(
+              'SELECT user_id FROM routes WHERE id = ?',
+              [panel.route_id],
+            )
+            await unlinkReceiptsFromExpenses(db, route.user_id, pastEnd)
+          }
         }
 
         // Deleted copies are included so a month the user removed counts as
