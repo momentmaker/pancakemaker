@@ -309,6 +309,31 @@ describe('useKeyboardShortcuts', () => {
     expect(fhints.openFHints).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['Cmd-F', { key: 'f', metaKey: true }],
+    ['Ctrl-F', { key: 'f', ctrlKey: true }],
+    ['Alt-F', { key: 'f', altKey: true }],
+  ])('leaves %s to the browser', (_name, init) => {
+    const { openFHints } = renderWithFHints()
+    expect(fireEvent.keyDown(document, init)).toBe(true)
+    expect(openFHints).not.toHaveBeenCalled()
+  })
+
+  it('leaves Cmd-[ to the browser', () => {
+    const { scrub } = renderWithMonthScrub()
+    expect(fireEvent.keyDown(document, { key: '[', metaKey: true })).toBe(true)
+    expect(scrub).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Option on a Mac', { altKey: true }],
+    ['AltGr on Windows', { altKey: true, ctrlKey: true }],
+  ])('accepts a [ typed with %s', (_name, modifiers) => {
+    const { scrub } = renderWithMonthScrub()
+    fireEvent.keyDown(document, { key: '[', ...modifiers })
+    expect(scrub).toHaveBeenCalledWith(-1)
+  })
+
   it('swallows f / [ / ] under a pending g prefix and clears it', () => {
     const scrub = vi.fn()
     const openFHints = vi.fn()

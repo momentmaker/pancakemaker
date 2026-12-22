@@ -1,4 +1,5 @@
 import { type InputHTMLAttributes, useState, useRef, useEffect } from 'react'
+import { MAX_TEXT_LENGTH } from '../lib/text-limit'
 
 interface FormInputProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
@@ -15,6 +16,8 @@ export function FormInput({ label, mono = false, className = '', id, ...props }:
       </label>
       <input
         id={inputId}
+        maxLength={MAX_TEXT_LENGTH}
+        data-autofocus={props.autoFocus || undefined}
         className={`rounded-md border border-border-dim bg-bg-primary px-3 py-2 text-base text-text-primary placeholder:text-text-muted focus:border-neon-cyan focus:outline-none ${mono ? 'font-mono' : ''} ${className}`}
         {...props}
       />
@@ -50,11 +53,6 @@ export function FormSelect({
   const selectId = id ?? label.toLowerCase().replace(/\s+/g, '-')
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    if (autoFocus) triggerRef.current?.focus()
-  }, [autoFocus])
 
   const selected = options.find((o) => o.value === value)
 
@@ -75,9 +73,9 @@ export function FormSelect({
         </label>
       )}
       <button
-        ref={triggerRef}
         type="button"
         id={selectId}
+        data-autofocus={autoFocus || undefined}
         aria-labelledby={label ? `${selectId}-label` : undefined}
         aria-expanded={open}
         aria-haspopup="listbox"

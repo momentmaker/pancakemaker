@@ -10,6 +10,15 @@ function nameOf(expense: DescribedExpense): string {
   return expense.description || 'expense'
 }
 
+export function addedMessage(expense: DescribedExpense & { date: string }): string {
+  const day = new Date(`${expense.date}T00:00:00`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+  return `Added ${nameOf(expense)} · ${formatCurrency(expense.amount, expense.currency)} for ${day}`
+}
+
 export function deletedMessage(expense: DescribedExpense): string {
   return `Deleted ${nameOf(expense)} · ${formatCurrency(expense.amount, expense.currency)}`
 }

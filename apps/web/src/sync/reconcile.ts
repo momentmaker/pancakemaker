@@ -17,6 +17,7 @@ const RESET_TABLES = [
   'receipts',
   'expenses',
   'recurring_templates',
+  'deleted_groups',
   'categories',
   'panels',
   'tags',
@@ -68,7 +69,8 @@ export async function reconcileAfterAuth(db: Database, serverUser: ServerUser): 
 
 async function hasPendingChanges(db: Database): Promise<boolean> {
   const rows = await db.query<{ count: number }>(
-    'SELECT COUNT(*) as count FROM sync_log WHERE synced_at IS NULL',
+    `SELECT COUNT(*) as count FROM sync_log
+     WHERE synced_at IS NULL AND json_extract(payload, '$.generated') IS NULL`,
   )
   return rows[0].count > 0
 }
@@ -110,7 +112,41 @@ async function reconcileFirstDevice(
     await db.execute('PRAGMA foreign_keys=ON')
   }
 
+  await clarifyOldPanelDeletes(db)
   await logSeedData(db, serverUser.id)
+}
+
+// Older versions logged a deleted panel the same way whether its expenses were moved or
+// deleted. This device still knows: an expense last logged in that panel is gone only if
+// it was deleted with it.
+async function clarifyOldPanelDeletes(db: Database): Promise<void> {
+  const deletes = await db.query<{ id: string; record_id: string; payload: string }>(
+    `SELECT id, record_id, payload FROM sync_log
+     WHERE table_name = 'panels' AND action = 'delete' AND synced_at IS NULL`,
+  )
+  const unclear = deletes
+    .map((entry) => ({ ...entry, data: JSON.parse(entry.payload) as Record<string, unknown> }))
+    .filter(({ data }) => data.reassignToPanelId === undefined)
+  if (unclear.length === 0) return
+
+  const existing = new Set(
+    (await db.query<{ id: string }>('SELECT id FROM expenses')).map((expense) => expense.id),
+  )
+  const lastPanel = new Map<string, unknown>()
+  for (const entry of await db.query<{ record_id: string; payload: string }>(
+    "SELECT record_id, payload FROM sync_log WHERE table_name = 'expenses' ORDER BY id",
+  )) {
+    const { panel_id: panelId } = JSON.parse(entry.payload) as { panel_id?: unknown }
+    if (panelId && !existing.has(entry.record_id)) lastPanel.set(entry.record_id, panelId)
+  }
+  const panelsOfGoneExpenses = new Set(lastPanel.values())
+  for (const { id, record_id: panelId, data } of unclear) {
+    if (!panelsOfGoneExpenses.has(panelId)) continue
+    await db.execute('UPDATE sync_log SET payload = ? WHERE id = ?', [
+      JSON.stringify({ ...data, expensesDeleted: true }),
+      id,
+    ])
+  }
 }
 
 async function logSeedData(db: Database, userId: string): Promise<void> {

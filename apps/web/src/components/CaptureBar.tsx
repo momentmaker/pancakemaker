@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { MAX_TEXT_LENGTH } from '../lib/text-limit'
 import { AddReceiptButton } from './AddReceiptButton'
 
 export interface UsualChip {
@@ -110,6 +111,7 @@ export function CaptureBar({
           <input
             ref={inputRef}
             value={value}
+            maxLength={MAX_TEXT_LENGTH}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={`Add to ${routeLabel} — e.g. 12.50 coffee #meals`}

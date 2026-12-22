@@ -1,5 +1,6 @@
 import type { Database } from './interface.js'
-import { logSyncEntry } from './queries.js'
+import { logTagLink } from './lenses.js'
+import { logSyncEntry, type ExpenseRow } from './queries.js'
 import {
   applyExpenseReview,
   logExpenseReview,
@@ -33,6 +34,7 @@ export interface RestoreSummary {
   unchanged: number
   reviewsRestored?: number
   receiptsRestored?: number
+  tagsRestored?: number
 }
 
 export class InvalidBackupError extends Error {
@@ -129,6 +131,24 @@ async function idExists(db: Database, table: string, id: unknown): Promise<boole
   return rows.length > 0
 }
 
+// Deleting a category or panel keeps some of its recurring charges as deleted, in the place
+// where their series continues, instead of removing them.
+async function wasDeletedWithGroup(
+  db: Database,
+  backedUp: Row,
+  restored: Row,
+  existing: ExpenseRow,
+): Promise<boolean> {
+  const isInPlace =
+    existing.category_id === restored.category_id && existing.panel_id === restored.panel_id
+  if (existing.deleted_at === null || isInPlace) return false
+  const deleted = await db.query('SELECT 1 FROM deleted_groups WHERE id IN (?, ?)', [
+    backedUp.category_id,
+    backedUp.panel_id,
+  ])
+  return deleted.length > 0
+}
+
 export async function restoreBackup(
   db: Database,
   userId: string,
@@ -206,10 +226,9 @@ export async function restoreBackup(
         category_id: categoryMap.get(expense.category_id),
         template_id: null,
       }
-      const existing = await db.query<{ updated_at: string }>(
-        'SELECT updated_at FROM expenses WHERE id = ?',
-        [expense.id],
-      )
+      const existing = await db.query<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', [
+        expense.id,
+      ])
       if (existing.length === 0) {
         await insertRow(db, 'expenses', row, columns.expenses)
         await logSyncEntry(db, userId, 'expenses', String(row.id), 'create', row)
@@ -217,6 +236,15 @@ export async function restoreBackup(
         if (row.deleted_at == null) {
           insertedKeys.add(expenseOccurrenceKey(row as unknown as ExpenseOccurrence))
         }
+      } else if (
+        row.deleted_at == null &&
+        (await wasDeletedWithGroup(db, expense, row, existing[0]))
+      ) {
+        row.updated_at = new Date().toISOString()
+        await updateRow(db, 'expenses', row, columns.expenses)
+        await logSyncEntry(db, userId, 'expenses', String(row.id), 'create', row)
+        summary.added++
+        insertedKeys.add(expenseOccurrenceKey(row as unknown as ExpenseOccurrence))
       } else if (String(expense.updated_at) > existing[0].updated_at) {
         await updateRow(db, 'expenses', row, columns.expenses)
         await logSyncEntry(db, userId, 'expenses', String(row.id), 'update', row)
@@ -269,13 +297,22 @@ export async function restoreBackup(
       const row: Row = { ...tag, user_id: userId }
       if (await idExists(db, 'tags', tag.id)) row.id = crypto.randomUUID()
       await insertRow(db, 'tags', row, columns.tags)
+      await logSyncEntry(db, userId, 'tags', String(row.id), 'create', row)
       tagMap.set(tag.id, row.id)
     }
     for (const link of backup.expenseTags) {
-      await db.execute('INSERT OR IGNORE INTO expense_tags (expense_id, tag_id) VALUES (?, ?)', [
+      const tagId = String(tagMap.get(link.tag_id))
+      const existing = await db.query(
+        'SELECT 1 FROM expense_tags WHERE expense_id = ? AND tag_id = ?',
+        [link.expense_id, tagId],
+      )
+      if (existing.length > 0) continue
+      await db.execute('INSERT INTO expense_tags (expense_id, tag_id) VALUES (?, ?)', [
         link.expense_id,
-        tagMap.get(link.tag_id),
+        tagId,
       ])
+      await logTagLink(db, userId, String(link.expense_id), tagId)
+      summary.tagsRestored = (summary.tagsRestored ?? 0) + 1
     }
   })
 

@@ -28,7 +28,9 @@ export function useExchangeRates(baseCurrency: string) {
         const cached = await getExchangeRates(db, baseCurrency)
         if (cached.length > 0) {
           const map = new Map<string, number>()
-          for (const r of cached) map.set(r.target_currency, r.rate)
+          for (const { target_currency: currency, rate } of cached) {
+            if (!map.has(currency)) map.set(currency, rate)
+          }
           if (!cancelled) setLoaded({ base: baseCurrency, rates: map })
 
           const fetchedDate = new Date(cached[0].date + 'T00:00:00')
@@ -71,13 +73,14 @@ export function useExchangeRates(baseCurrency: string) {
   // Amounts with no rate count as 0: adding raw yen to dollars would be
   // silently wrong. Callers surface them with summarizeUnconverted.
   const convert = useCallback(
-    (amount: number, fromCurrency: string): number =>
-      convertAmount(amount, fromCurrency, baseCurrency, rates) ?? 0,
+    (amount: number, fromCurrency: string, toCurrency = baseCurrency): number =>
+      convertAmount(amount, fromCurrency, baseCurrency, rates, toCurrency) ?? 0,
     [rates, baseCurrency],
   )
 
   const canConvert = useCallback(
-    (fromCurrency: string): boolean => convertAmount(1, fromCurrency, baseCurrency, rates) !== null,
+    (fromCurrency: string, toCurrency = baseCurrency): boolean =>
+      convertAmount(1, fromCurrency, baseCurrency, rates, toCurrency) !== null,
     [rates, baseCurrency],
   )
 

@@ -16,6 +16,23 @@ describe('convertAmount', () => {
     expect(convertAmount(1000, 'JPY', 'USD', rates)).toBeNull()
   })
 
+  it('converts between two currencies through the base', () => {
+    const both = new Map([
+      ['EUR', 0.5],
+      ['JPY', 100],
+    ])
+    expect(convertAmount(1000, 'EUR', 'USD', both, 'JPY')).toBe(200000)
+    expect(convertAmount(1000, 'USD', 'USD', both, 'JPY')).toBe(100000)
+  })
+
+  it('needs no rate when both currencies are the same', () => {
+    expect(convertAmount(1000, 'JPY', 'USD', new Map(), 'JPY')).toBe(1000)
+  })
+
+  it('returns null when no rate exists for the target currency', () => {
+    expect(convertAmount(1000, 'EUR', 'USD', rates, 'JPY')).toBeNull()
+  })
+
   it('returns null when the rate is zero', () => {
     expect(convertAmount(1000, 'EUR', 'USD', new Map([['EUR', 0]]))).toBeNull()
   })

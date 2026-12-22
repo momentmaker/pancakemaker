@@ -4,18 +4,17 @@ import {
   getPanelsByRoute,
   createPanel,
   updatePanel,
-  deletePanel,
   logSyncEntry,
   type PanelRow,
 } from '../db/queries.js'
-import { removeReceiptsIn } from '../db/receipts.js'
+import { deleteGroup } from '../db/group-deletes.js'
 import { useAppState } from './useAppState.js'
 import { useSync } from '../sync/SyncContext.js'
 
 export function usePanels(routeId: string, includeArchived = false) {
   const db = useDatabase()
   const { userId } = useAppState()
-  const { triggerSync, markPending, tableVersions } = useSync()
+  const { triggerSync, markPending, notifyLocalChange, tableVersions } = useSync()
   const panelVersion = tableVersions['panels'] ?? 0
   const [panels, setPanels] = useState<PanelRow[]>([])
   const [loading, setLoading] = useState(false)
@@ -53,9 +52,10 @@ export function usePanels(routeId: string, includeArchived = false) {
       )
       markPending()
       triggerSync()
+      notifyLocalChange(['panels'])
       return panel
     },
-    [db, routeId, userId, markPending, triggerSync],
+    [db, routeId, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   const update = useCallback(
@@ -80,72 +80,23 @@ export function usePanels(routeId: string, includeArchived = false) {
         )
         markPending()
         triggerSync()
+        notifyLocalChange(['panels'])
       }
       return updated
     },
-    [db, userId, markPending, triggerSync],
-  )
-
-  const setDefault = useCallback(
-    async (id: string) => {
-      await db.transaction(async (db) => {
-        await db.execute('UPDATE panels SET is_default = 0, updated_at = ? WHERE route_id = ?', [
-          new Date().toISOString(),
-          routeId,
-        ])
-        await db.execute('UPDATE panels SET is_default = 1, updated_at = ? WHERE id = ?', [
-          new Date().toISOString(),
-          id,
-        ])
-      })
-      setPanels((prev) => prev.map((p) => ({ ...p, is_default: p.id === id ? 1 : 0 })))
-      await logSyncEntry(db, userId, 'panels', id, 'update', { is_default: 1 })
-      markPending()
-      triggerSync()
-    },
-    [db, routeId, userId, markPending, triggerSync],
-  )
-
-  const archive = useCallback(
-    async (id: string) => {
-      await updatePanel(db, id, { is_archived: 1 })
-      setPanels((prev) => {
-        if (includeArchived) {
-          return prev.map((p) => (p.id === id ? { ...p, is_archived: 1 } : p))
-        }
-        return prev.filter((p) => p.id !== id)
-      })
-      await logSyncEntry(db, userId, 'panels', id, 'update', { is_archived: 1 })
-      markPending()
-      triggerSync()
-    },
-    [db, userId, includeArchived, markPending, triggerSync],
-  )
-
-  const unarchive = useCallback(
-    async (id: string) => {
-      await updatePanel(db, id, { is_archived: 0 })
-      setPanels((prev) => prev.map((p) => (p.id === id ? { ...p, is_archived: 0 } : p)))
-      await logSyncEntry(db, userId, 'panels', id, 'update', { is_archived: 0 })
-      markPending()
-      triggerSync()
-    },
-    [db, userId, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   const remove = useCallback(
     async (id: string, reassignToPanelId?: string) => {
-      await db.transaction(async (tx) => {
-        if (!reassignToPanelId) await removeReceiptsIn(tx, userId, 'panel_id', id)
-        await deletePanel(tx, id, reassignToPanelId)
-        await logSyncEntry(tx, userId, 'panels', id, 'delete', { id, reassignToPanelId })
-      })
+      await deleteGroup(db, userId, 'panels', id, reassignToPanelId)
       setPanels((prev) => prev.filter((p) => p.id !== id))
       markPending()
       triggerSync()
+      notifyLocalChange(['panels', 'expenses'])
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
-  return { panels, loading, load, add, update, remove, setDefault, archive, unarchive }
+  return { panels, loading, load, add, update, remove }
 }

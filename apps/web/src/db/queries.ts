@@ -162,31 +162,6 @@ export async function updateCategory(
   return rows[0] ?? null
 }
 
-export async function deleteCategory(
-  db: Database,
-  id: string,
-  reassignToCategoryId?: string,
-): Promise<void> {
-  if (reassignToCategoryId) {
-    await db.execute('UPDATE expenses SET category_id = ? WHERE category_id = ?', [
-      reassignToCategoryId,
-      id,
-    ])
-    await db.execute('UPDATE recurring_templates SET category_id = ? WHERE category_id = ?', [
-      reassignToCategoryId,
-      id,
-    ])
-  } else {
-    await db.execute(
-      'DELETE FROM expense_tags WHERE expense_id IN (SELECT id FROM expenses WHERE category_id = ?)',
-      [id],
-    )
-    await db.execute('DELETE FROM expenses WHERE category_id = ?', [id])
-    await db.execute('DELETE FROM recurring_templates WHERE category_id = ?', [id])
-  }
-  await db.execute('DELETE FROM categories WHERE id = ?', [id])
-}
-
 // --- Panels ---
 
 export interface PanelRow {
@@ -282,23 +257,6 @@ export async function updatePanel(
   await db.execute(`UPDATE panels SET ${fields.join(', ')} WHERE id = ?`, values)
   const rows = await db.query<PanelRow>('SELECT * FROM panels WHERE id = ?', [id])
   return rows[0] ?? null
-}
-
-export async function deletePanel(
-  db: Database,
-  id: string,
-  reassignToPanelId?: string,
-): Promise<void> {
-  if (reassignToPanelId) {
-    await db.execute('UPDATE expenses SET panel_id = ? WHERE panel_id = ?', [reassignToPanelId, id])
-  } else {
-    await db.execute(
-      'DELETE FROM expense_tags WHERE expense_id IN (SELECT id FROM expenses WHERE panel_id = ?)',
-      [id],
-    )
-    await db.execute('DELETE FROM expenses WHERE panel_id = ?', [id])
-  }
-  await db.execute('DELETE FROM panels WHERE id = ?', [id])
 }
 
 // --- Expenses ---
@@ -614,6 +572,27 @@ export async function getCategoryTotalsByCurrency(
   )
 }
 
+export interface PanelCurrencyTotal {
+  panel_id: string
+  currency: string
+  total: number
+  count: number
+}
+
+export async function getPanelTotalsByCurrency(
+  db: Database,
+  routeId: string,
+): Promise<PanelCurrencyTotal[]> {
+  return db.query<PanelCurrencyTotal>(
+    `SELECT e.panel_id, e.currency, SUM(e.amount) as total, COUNT(*) as count
+     FROM expenses e
+     JOIN panels p ON e.panel_id = p.id
+     WHERE p.route_id = ? AND e.deleted_at IS NULL
+     GROUP BY e.panel_id, e.currency`,
+    [routeId],
+  )
+}
+
 // --- Category Trend ---
 
 export interface MonthlyTotal {
@@ -625,8 +604,8 @@ export async function getCategoryMonthlyTrend(
   db: Database,
   categoryId: string,
   currentMonth: string,
+  convert: (amount: number, currency: string) => number,
   count = 6,
-  convert?: (amount: number, currency: string) => number,
 ): Promise<MonthlyTotal[]> {
   const months: string[] = []
   const [year, m] = currentMonth.split('-').map(Number)
@@ -648,8 +627,7 @@ export async function getCategoryMonthlyTrend(
 
   const totalsMap = new Map<string, number>()
   for (const r of rows) {
-    const converted = convert ? convert(r.total, r.currency) : r.total
-    totalsMap.set(r.month, (totalsMap.get(r.month) ?? 0) + converted)
+    totalsMap.set(r.month, (totalsMap.get(r.month) ?? 0) + convert(r.total, r.currency))
   }
   return months.map((month) => ({ month, total: totalsMap.get(month) ?? 0 }))
 }
@@ -658,6 +636,7 @@ export async function getPanelMonthlyTrend(
   db: Database,
   panelId: string,
   currentMonth: string,
+  convert: (amount: number, currency: string) => number,
   count = 6,
 ): Promise<MonthlyTotal[]> {
   const months: string[] = []
@@ -670,15 +649,18 @@ export async function getPanelMonthlyTrend(
   }
 
   const placeholders = months.map(() => '?').join(', ')
-  const rows = await db.query<{ month: string; total: number }>(
-    `SELECT substr(date, 1, 7) as month, SUM(amount) as total
+  const rows = await db.query<{ month: string; currency: string; total: number }>(
+    `SELECT substr(date, 1, 7) as month, currency, SUM(amount) as total
      FROM expenses
      WHERE panel_id = ? AND deleted_at IS NULL AND substr(date, 1, 7) IN (${placeholders})
-     GROUP BY month`,
+     GROUP BY month, currency`,
     [panelId, ...months],
   )
 
-  const totalsMap = new Map(rows.map((r) => [r.month, r.total]))
+  const totalsMap = new Map<string, number>()
+  for (const r of rows) {
+    totalsMap.set(r.month, (totalsMap.get(r.month) ?? 0) + convert(r.total, r.currency))
+  }
   return months.map((month) => ({ month, total: totalsMap.get(month) ?? 0 }))
 }
 
@@ -929,13 +911,14 @@ export async function getCaptureHistory(
 export async function getDefaultPanelByRoute(
   db: Database,
   routeId: string,
+  currency: string | null = null,
 ): Promise<PanelRow | null> {
   const rows = await db.query<PanelRow>(
     `SELECT * FROM panels
      WHERE route_id = ? AND is_archived = 0
-     ORDER BY is_default DESC, sort_order ASC
+     ORDER BY recurrence_type IS NOT NULL, currency IS NOT ?, is_default DESC, sort_order ASC
      LIMIT 1`,
-    [routeId],
+    [routeId, currency],
   )
   return rows[0] ?? null
 }
@@ -945,10 +928,11 @@ export async function healOrphanedExpenses(db: Database, userId: string): Promis
     id: string
     panel_id: string
     category_id: string
+    currency: string
     category_route_id: string
     panel_route_id: string | null
   }>(
-    `SELECT e.id, e.panel_id, e.category_id,
+    `SELECT e.id, e.panel_id, e.category_id, e.currency,
             c.route_id AS category_route_id,
             p.route_id AS panel_route_id
      FROM expenses e
@@ -960,15 +944,16 @@ export async function healOrphanedExpenses(db: Database, userId: string): Promis
 
   if (orphans.length === 0) return 0
 
-  const defaultPanelByRoute = new Map<string, PanelRow>()
+  const panelByRouteAndCurrency = new Map<string, PanelRow>()
   let fixed = 0
 
   for (const orphan of orphans) {
-    let target = defaultPanelByRoute.get(orphan.category_route_id)
+    const key = `${orphan.category_route_id} ${orphan.currency}`
+    let target = panelByRouteAndCurrency.get(key)
     if (!target) {
-      const found = await getDefaultPanelByRoute(db, orphan.category_route_id)
+      const found = await getDefaultPanelByRoute(db, orphan.category_route_id, orphan.currency)
       if (!found) continue
-      defaultPanelByRoute.set(orphan.category_route_id, found)
+      panelByRouteAndCurrency.set(key, found)
       target = found
     }
 

@@ -20,6 +20,8 @@ export function Modal({ open, onClose, title, children, busy, wide }: ModalProps
 
     if (open) {
       if (typeof dialog.showModal === 'function') dialog.showModal()
+      // Opening a dialog moves focus to its first button, whatever had it before.
+      dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     } else {
       if (typeof dialog.close === 'function') dialog.close()
     }

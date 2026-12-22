@@ -1,5 +1,6 @@
 import { getExportRows, type ExportRange, type ExportRow } from '../db/queries.js'
 import type { Database } from '../db/interface.js'
+import { localDateString } from './month.js'
 
 export const CSV_HEADERS = [
   'Date',
@@ -129,7 +130,7 @@ export async function exportData(
   range: ExportRange = {},
 ): Promise<void> {
   const rows = await getExportRows(db, userId, range)
-  const date = new Date().toISOString().slice(0, 10)
+  const date = localDateString()
   if (format === 'csv') {
     downloadFile(formatCSV(rows), `pancakemaker-${date}.csv`, 'text/csv')
   } else if (format === 'json') {

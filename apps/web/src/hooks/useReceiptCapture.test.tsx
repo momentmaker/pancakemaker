@@ -800,6 +800,7 @@ describe('storing a file', () => {
 
     // #then
     await waitFor(async () => expect(await waitingNow()).toEqual([]))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2))
     expect(most()).toBe(2)
   })
 

@@ -11,15 +11,14 @@ import { SUPPORTED_CURRENCIES } from '@pancakemaker/shared'
 import type { Database } from '../db/interface.js'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
 import { runMigrations } from '../db/migrations.js'
-import { LOCAL_USER_EMAIL, seedDefaultData, seedRoutesForUser } from '../db/seed.js'
-import { clearSyncCursor } from '../sync/api-client.js'
 import {
-  getRoutesByUser,
-  getPanelsByRoute,
-  createPanel,
-  healOrphanedExpenses,
-  updateUserBaseCurrency,
-} from '../db/queries.js'
+  ensureStartingPanels,
+  LOCAL_USER_EMAIL,
+  seedDefaultData,
+  seedRoutesForUser,
+} from '../db/seed.js'
+import { canSync, clearSyncCursor } from '../sync/api-client.js'
+import { getRoutesByUser, healOrphanedExpenses, updateUserBaseCurrency } from '../db/queries.js'
 import { generateRecurringExpenses } from '../db/recurring-generator.js'
 
 export interface AppState {
@@ -91,31 +90,7 @@ export function AppProvider({ createDatabase, children }: AppProviderProps) {
           }
 
           for (const route of [personalRoute, businessRoute]) {
-            const panels = await getPanelsByRoute(database, route.id, true)
-            const hasRecurring = panels.some((p) => p.recurrence_type !== null)
-            if (!hasRecurring && panels.length > 0) {
-              await createPanel(
-                database,
-                route.id,
-                'Monthly',
-                baseCurrency,
-                panels.length,
-                'monthly',
-              )
-              await createPanel(
-                database,
-                route.id,
-                'Annual',
-                baseCurrency,
-                panels.length + 1,
-                'annual',
-              )
-            }
-            if (panels.length === 0) {
-              await createPanel(database, route.id, 'Daily', baseCurrency, 0, null, true)
-              await createPanel(database, route.id, 'Monthly', baseCurrency, 1, 'monthly')
-              await createPanel(database, route.id, 'Annual', baseCurrency, 2, 'annual')
-            }
+            await ensureStartingPanels(database, userId, route.id, baseCurrency)
           }
 
           const healed = await healOrphanedExpenses(database, userId)
@@ -123,7 +98,9 @@ export function AppProvider({ createDatabase, children }: AppProviderProps) {
             console.log('[init] healed %d cross-route orphan expense(s)', healed)
           }
 
-          await generateRecurringExpenses(database)
+          // The sync provider generates after the first sync, so that a new month starts
+          // from the latest price.
+          if (!canSync()) await generateRecurringExpenses(database)
 
           return {
             db: database,

@@ -19,7 +19,8 @@ import { getCaptureHistory, type CategoryRow, type ExpenseRow } from '../db/quer
 import { QuickAdd, type QuickAddPrefill } from '../components/QuickAdd'
 import { CaptureBar, type UsualChip } from '../components/CaptureBar'
 import { CaptureToast, type CaptureToastSummary } from '../components/CaptureToast'
-import { decideCapture, parseCaptureLine } from '../lib/keyboard/capture'
+import { decideCapture, type CaptureDecision } from '../lib/keyboard/capture'
+import { pickDefaultPanel } from '../lib/default-panel'
 import { inferCategoryId, topUsuals, type HistoryEntry } from '../lib/usual'
 import { formatCurrency } from '../lib/format'
 import { localDateString } from '../lib/month'
@@ -30,6 +31,16 @@ const USUAL_CHIP_LIMIT = 6
 
 function withTags(note: string, tags: readonly string[]): string {
   return [note, ...tags.map((t) => `+${t}`)].filter(Boolean).join(' ')
+}
+
+function toPrefill(capture: CaptureDecision): QuickAddPrefill {
+  const unclear = capture.kind === 'prefill' ? capture : undefined
+  return {
+    amount: capture.amount !== null ? String(capture.amount) : unclear?.invalidAmount,
+    description: withTags(capture.note, capture.tags) || undefined,
+    categoryId: capture.category?.id,
+    categoryHint: capture.category ? undefined : (unclear?.categoryToken ?? undefined),
+  }
 }
 
 export interface CaptureContextValue {
@@ -59,19 +70,16 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const targetRouteLabel = targetRouteType === 'business' ? 'Business' : 'Personal'
 
   const { categories, load: loadCategories } = useCategories(targetRouteId)
-  const { panels, load: loadPanels } = usePanels(targetRouteId, false)
+  const { panels, loading: panelsLoading, load: loadPanels } = usePanels(targetRouteId, false)
   useEffect(() => {
     loadCategories()
     loadPanels()
   }, [loadCategories, loadPanels])
 
-  const defaultPanel = useMemo(() => {
-    if (panels.length === 0) return undefined
-    return (
-      panels.find((p) => p.is_default === 1) ??
-      [...panels].sort((a, b) => a.sort_order - b.sort_order)[0]
-    )
-  }, [panels])
+  const defaultPanel = useMemo(
+    () => pickDefaultPanel(panels, targetRouteId),
+    [panels, targetRouteId],
+  )
 
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const loadHistory = useCallback(async () => {
@@ -111,8 +119,9 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const [barOpen, setBarOpen] = useState(false)
   const [toast, setToast] = useState<CaptureToastSummary | null>(null)
 
-  // A prefilled open (`:` hand-off) lands on the category; a blank `a` lands on amount.
-  const autoFocusField: 'amount' | 'category' = prefill ? 'category' : 'amount'
+  // A `:` hand-off lands on the category unless it is already known.
+  const autoFocusField: 'amount' | 'category' =
+    prefill && !prefill.categoryId ? 'category' : 'amount'
 
   const openQuickAdd = useCallback((next?: QuickAddPrefill) => {
     setPrefill(next)
@@ -186,21 +195,14 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
           // The one-shot write failed — fall back to the full form so the user can
           // retry rather than losing the capture to an unhandled rejection.
           console.error('Quick capture failed; opening the form to retry', err)
-          openQuickAdd({
-            amount: String(decision.amount),
-            description: withTags(decision.note, decision.tags) || undefined,
-          })
+          openQuickAdd(toPrefill(decision))
         } finally {
           submittingRef.current = false
         }
         return
       }
 
-      openQuickAdd({
-        amount: decision.amount !== null ? String(decision.amount) : undefined,
-        description: withTags(decision.note, decision.tags) || undefined,
-        categoryHint: decision.categoryToken ?? undefined,
-      })
+      openQuickAdd(toPrefill(decision))
       setBarOpen(false)
     },
     [categories, defaultPanel, inferCategory, handleAdd, openQuickAdd, targetRouteLabel],
@@ -213,50 +215,52 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       const category = usual && categories.find((c) => c.id === usual.categoryId)
       if (!usual || !category) return
       setBarOpen(false)
-      if (!defaultPanel) {
-        openQuickAdd({ amount: String(usual.amount / 100), description: usual.description })
+      const known = { description: usual.description, categoryId: category.id }
+      const panel = pickDefaultPanel(panels, targetRouteId, usual.currency)
+      if (panel?.currency !== usual.currency) {
+        openQuickAdd({
+          ...known,
+          amountHint:
+            panel &&
+            `Usually ${formatCurrency(usual.amount, usual.currency)}. Enter the amount in ${panel.currency}.`,
+        })
         return
       }
       submittingRef.current = true
       try {
         await handleAdd({
-          panelId: defaultPanel.id,
+          panelId: panel.id,
           categoryId: category.id,
           amount: usual.amount,
-          currency: defaultPanel.currency,
+          currency: usual.currency,
           date: localDateString(),
           description: usual.description,
         })
         setToast({
           route: targetRouteLabel,
           category: category.name,
-          amount: formatCurrency(usual.amount, defaultPanel.currency),
+          amount: formatCurrency(usual.amount, usual.currency),
         })
       } catch (error) {
         console.error('Could not save usual expense:', error)
-        openQuickAdd({ amount: String(usual.amount / 100), description: usual.description })
+        openQuickAdd({ ...known, amount: String(usual.amount / 100), currency: usual.currency })
       } finally {
         submittingRef.current = false
       }
     },
-    [usuals, categories, defaultPanel, handleAdd, openQuickAdd, targetRouteLabel],
+    [usuals, categories, panels, targetRouteId, handleAdd, openQuickAdd, targetRouteLabel],
   )
 
   const openFullForm = useCallback(
     (input: string) => {
-      const parsed = parseCaptureLine(input)
       setBarOpen(false)
       openQuickAdd(
         input.trim()
-          ? {
-              amount: parsed.amount !== null ? String(parsed.amount) : undefined,
-              description: withTags(parsed.note, parsed.tags) || undefined,
-              categoryHint: parsed.categoryToken ?? undefined,
-            }
+          ? toPrefill(decideCapture(input, categories, defaultPanel, inferCategory))
           : undefined,
       )
     },
-    [openQuickAdd],
+    [categories, defaultPanel, inferCategory, openQuickAdd],
   )
 
   // The PWA's "Log expense" home-screen shortcut opens /?capture=1.
@@ -281,7 +285,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
         open={open}
         onClose={() => setOpen(false)}
         categories={categories}
-        panels={panels}
+        panels={panelsLoading ? undefined : panels}
         onAdd={handleAdd}
         personalRouteId={personalRouteId}
         routeLabel={targetRouteLabel}

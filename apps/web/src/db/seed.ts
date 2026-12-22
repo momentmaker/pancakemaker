@@ -1,6 +1,13 @@
 import { PERSONAL_CATEGORIES, BUSINESS_CATEGORIES } from '@pancakemaker/shared'
 import type { Database } from './interface.js'
-import { createUser, createRoute, createCategory, createPanel } from './queries.js'
+import {
+  createUser,
+  createRoute,
+  createCategory,
+  createPanel,
+  getPanelsByRoute,
+  logSyncEntry,
+} from './queries.js'
 
 async function seedRoutes(
   db: Database,
@@ -52,4 +59,44 @@ export async function seedRoutesForUser(
   baseCurrency: string,
 ): Promise<{ personalRouteId: string; businessRouteId: string }> {
   return seedRoutes(db, userId, baseCurrency)
+}
+
+// Devices from before recurring panels existed get them here, unless they were deleted.
+export async function ensureStartingPanels(
+  db: Database,
+  userId: string,
+  routeId: string,
+  currency: string,
+): Promise<void> {
+  const panels = await getPanelsByRoute(db, routeId, true)
+  const deletedRecurring = await db.query(
+    `SELECT id FROM deleted_groups
+     WHERE table_name = 'panels' AND json_extract(data, '$.route_id') = ?
+       AND json_extract(data, '$.recurrence_type') IS NOT NULL`,
+    [routeId],
+  )
+  const needsRecurring =
+    deletedRecurring.length === 0 && !panels.some((panel) => panel.recurrence_type !== null)
+  let sortOrder = panels.length
+
+  await db.transaction(async (tx) => {
+    const add = async (name: string, recurrenceType: 'monthly' | 'annual' | null) => {
+      const isDefault = recurrenceType === null
+      const panel = await createPanel(
+        tx,
+        routeId,
+        name,
+        currency,
+        sortOrder++,
+        recurrenceType,
+        isDefault,
+      )
+      await logSyncEntry(tx, userId, 'panels', panel.id, 'create', { ...panel })
+    }
+    if (panels.length === 0) await add('Daily', null)
+    if (needsRecurring) {
+      await add('Monthly', 'monthly')
+      await add('Annual', 'annual')
+    }
+  })
 }

@@ -1,6 +1,17 @@
 import type { Database } from '../db/interface.js'
 import { applyExpenseReview, type ExpenseReviewRecord } from '../db/expense-reviews.js'
+import { removeExpenseWithGroup } from '../db/group-deletes.js'
+import { clearOtherDefaultPanels } from '../db/panel-changes.js'
+import type { ExpenseRow } from '../db/queries.js'
 import type { SyncPullEntry } from './api-client.js'
+import { applyGeneratedExpense } from './generated-expense.js'
+import {
+  applyGroupDeleteEntry,
+  ensureExpenseGroups,
+  getGroupIds,
+  isGroupDelete,
+  rememberUnknownGroups,
+} from './group-delete-entries.js'
 
 const APPLY_BATCH_SIZE = 20
 
@@ -25,7 +36,7 @@ export async function applyRemoteEntry(
   db: Database,
   entry: Pick<SyncPullEntry, 'payload' | 'table_name' | 'record_id' | 'action'>,
 ): Promise<void> {
-  const payload = JSON.parse(entry.payload) as Record<string, unknown>
+  const { generated, ...payload } = JSON.parse(entry.payload) as Record<string, unknown>
   const table = entry.table_name
 
   if (table === 'expense_reviews') {
@@ -36,6 +47,21 @@ export async function applyRemoteEntry(
     return
   }
 
+  if (generated) {
+    await applyGeneratedExpense(db, payload as unknown as ExpenseRow, generated === 'before-update')
+    return
+  }
+
+  // A tag added before the first sign-in names the user its device had then.
+  if (table === 'tags' && payload.user_id !== undefined) {
+    const [user] = await db.query<{ id: string }>('SELECT id FROM users LIMIT 1')
+    payload.user_id = user.id
+  }
+
+  if (table === 'expenses' && entry.action !== 'delete') {
+    await ensureExpenseGroups(db, entry, payload)
+  }
+
   if (entry.action === 'create') {
     const cols = Object.keys(payload)
     const placeholders = cols.map(() => '?').join(', ')
@@ -44,15 +70,21 @@ export async function applyRemoteEntry(
       cols.map((k) => payload[k] as unknown),
     )
   } else if (entry.action === 'update') {
-    const { id, ...rest } = payload
+    // Older versions sent some panel changes without the id.
+    const { id = entry.record_id, ...rest } = payload
     const sets = Object.keys(rest)
       .map((k) => `${k} = ?`)
       .join(', ')
-    if (sets && id) {
+    if (sets) {
       await db.execute(`UPDATE ${table} SET ${sets} WHERE id = ?`, [...Object.values(rest), id])
     }
+    if (table === 'panels' && rest.is_default === 1) {
+      await clearOtherDefaultPanels(db, entry.record_id)
+    }
   } else if (entry.action === 'delete') {
-    if (table === 'expenses') {
+    if (table === 'expenses' && typeof payload.deletedWith === 'string') {
+      await removeExpenseWithGroup(db, entry.record_id, payload.deletedWith)
+    } else if (table === 'expenses') {
       // Undo matches on these timestamps, and a device gets its own delete back.
       await db.execute(
         'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
@@ -70,23 +102,50 @@ export async function applyRemoteEntry(
   }
 }
 
+// Parents come before the rows that need them. Deleting a category or panel also changes
+// its expenses, so it waits for the expense entries logged before it. Only a parent
+// created again after its own delete waits for that delete.
+function inApplyOrder(entries: SyncPullEntry[], knownGroups: Set<string>): SyncPullEntry[] {
+  let deletes = 0
+  const roundAfterDelete = new Map<string, number>()
+  const seen = new Set(knownGroups)
+  return entries
+    .map((entry) => {
+      const priority = TABLE_PRIORITY[entry.table_name] ?? 99
+      if (isGroupDelete(entry)) {
+        const round = deletes++
+        if (seen.has(entry.record_id)) roundAfterDelete.set(entry.record_id, deletes)
+        return { entry, round, priority: Infinity }
+      }
+      const isParent = priority < TABLE_PRIORITY.expenses
+      if (isParent) seen.add(entry.record_id)
+      const round = isParent ? (roundAfterDelete.get(entry.record_id) ?? 0) : deletes
+      return { entry, round, priority }
+    })
+    .sort((a, b) => a.round - b.round || a.priority - b.priority)
+    .map(({ entry }) => entry)
+}
+
 export async function applyEntries(
   db: Database,
   entries: SyncPullEntry[],
   appliedTables: Set<string>,
 ): Promise<number> {
-  const sorted = [...entries].sort((a, b) => {
-    const pa = TABLE_PRIORITY[a.table_name] ?? 99
-    const pb = TABLE_PRIORITY[b.table_name] ?? 99
-    return pa - pb
-  })
+  const knownGroups = await getGroupIds(db)
+  await rememberUnknownGroups(db, entries, knownGroups)
+  const sorted = inApplyOrder(entries, knownGroups)
 
   let applied = 0
   for (let i = 0; i < sorted.length; i += APPLY_BATCH_SIZE) {
     const batch = sorted.slice(i, i + APPLY_BATCH_SIZE)
     for (const entry of batch) {
       try {
-        await applyRemoteEntry(db, entry)
+        if (isGroupDelete(entry)) {
+          await applyGroupDeleteEntry(db, entry)
+          appliedTables.add('expenses')
+        } else {
+          await applyRemoteEntry(db, entry)
+        }
         applied++
         appliedTables.add(entry.table_name)
       } catch (err) {

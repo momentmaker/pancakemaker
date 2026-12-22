@@ -3,26 +3,28 @@ import { useParams, useLocation, Link, useNavigate } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext'
 import { useAppState } from '../hooks/useAppState'
 import { useRoutePrefix } from '../demo/demo-context'
+import { useAddExpense } from '../hooks/useAddExpense'
 import { useExpenses } from '../hooks/useExpenses'
 import { useUndo } from '../hooks/useUndo'
+import { useSync } from '../sync/SyncContext'
 import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
 import { useCategories } from '../hooks/useCategories'
+import { useExchangeRates } from '../hooks/useExchangeRates'
 import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
 import { useMonthScrub } from '../hooks/useMonthScrub'
 import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths } from '../lib/month'
+import { MAX_TEXT_LENGTH } from '../lib/text-limit'
 import {
-  updatePanel,
-  deletePanel,
-  getPanelsByRoute,
   getPanelMonthlyTrend,
-  logSyncEntry,
   type PanelRow,
   type CategoryRow,
   type MonthlyTotal,
   type ExpenseRow as Expense,
 } from '../db/queries'
-import { removeReceiptsIn } from '../db/receipts'
+import { startsSeries } from '../db/expense-actions'
+import { changePanel, type PanelChanges } from '../db/panel-changes'
+import { deleteGroup, getPanelForMovedExpenses } from '../db/group-deletes'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Badge } from '../components/Badge'
 import { Button } from '../components/Button'
@@ -31,6 +33,8 @@ import { EmptyState } from '../components/EmptyState'
 import { MonthPicker } from '../components/MonthPicker'
 import { QuickAdd } from '../components/QuickAdd'
 import { SparkBars } from '../components/SparkBars'
+import { UnconvertedNote } from '../components/UnconvertedNote'
+import { summarizeUnconverted } from '../lib/currency'
 import { Modal } from '../components/Modal'
 
 function monthLabel(month: string): string {
@@ -44,9 +48,11 @@ export function PanelDetail() {
   const navigate = useNavigate()
   const prefix = useRoutePrefix()
   const routeType = location.pathname.includes('/business/') ? 'business' : 'personal'
-  const { userId, personalRouteId, businessRouteId } = useAppState()
+  const { userId, personalRouteId, businessRouteId, baseCurrency } = useAppState()
   const routeId = routeType === 'personal' ? personalRouteId : businessRouteId
   const db = useDatabase()
+  const { triggerSync, markPending, notifyLocalChange, tableVersions } = useSync()
+  const panelVersion = tableVersions['panels'] ?? 0
 
   const [panel, setPanel] = useState<PanelRow | null>(null)
   const { month, setMonth } = useBrowsingMonth()
@@ -78,7 +84,18 @@ export function PanelDetail() {
   const focusedLink = useRef<string | null>(null)
 
   const [showDeleteModal, setShowDeleteModal] = useState(false)
-  const [otherPanelsExist, setOtherPanelsExist] = useState(false)
+  const [expenseCount, setExpenseCount] = useState(0)
+  const [moveTarget, setMoveTarget] = useState<PanelRow | undefined>(undefined)
+
+  const panelCurrency = panel?.currency ?? baseCurrency
+  const { convert, canConvert } = useExchangeRates(baseCurrency)
+  const toPanelCurrency = useCallback(
+    (amount: number, currency: string) => convert(amount, currency, panelCurrency),
+    [convert, panelCurrency],
+  )
+  const refreshTrend = useCallback(() => {
+    getPanelMonthlyTrend(db, panelId!, month, toPanelCurrency).then(setTrend)
+  }, [db, panelId, month, toPanelCurrency])
 
   useEffect(() => {
     async function loadPanel() {
@@ -87,12 +104,12 @@ export function PanelDetail() {
     }
     loadPanel()
     loadCategories()
-  }, [panelId, db, loadCategories])
+  }, [panelId, db, loadCategories, panelVersion])
 
   useEffect(() => {
     load()
-    getPanelMonthlyTrend(db, panelId!, month).then(setTrend)
-  }, [db, panelId, month, load])
+    refreshTrend()
+  }, [load, refreshTrend])
 
   useEffect(() => {
     if (
@@ -131,27 +148,28 @@ export function PanelDetail() {
   )
   const { containerRef, activeId, rowRef } = useExpenseListCursor(orderedExpenseIds)
 
-  const total = useMemo(() => expenses.reduce((sum, e) => sum + e.amount, 0), [expenses])
+  const total = useMemo(
+    () => expenses.reduce((sum, e) => sum + toPanelCurrency(e.amount, e.currency), 0),
+    [expenses, toPanelCurrency],
+  )
+  const unconverted = useMemo(
+    () => summarizeUnconverted(expenses, (currency) => canConvert(currency, panelCurrency)),
+    [expenses, canConvert, panelCurrency],
+  )
 
   const sparkData = useMemo(
     () => trend.map((t) => ({ label: monthLabel(t.month), value: t.total })),
     [trend],
   )
 
-  const handleAdd = useCallback(
-    async (data: Parameters<typeof add>[0]) => {
-      await add(data)
-      getPanelMonthlyTrend(db, panelId!, month).then(setTrend)
-    },
-    [add, db, panelId, month],
-  )
+  const { handleAdd, handleDuplicate } = useAddExpense({ month, add, remove })
 
   const handleUpdateAmount = useCallback(
     async (id: string, amount: number) => {
       await update(id, { amount })
-      getPanelMonthlyTrend(db, panelId!, month).then(setTrend)
+      refreshTrend()
     },
-    [update, db, panelId, month],
+    [update, refreshTrend],
   )
 
   const handleUpdateDescription = useCallback(
@@ -161,24 +179,7 @@ export function PanelDetail() {
     [update],
   )
 
-  const handleDuplicate = useCallback(
-    async (expense: Expense) => {
-      await handleAdd({
-        panelId: expense.panel_id,
-        categoryId: expense.category_id,
-        amount: expense.amount,
-        currency: expense.currency,
-        date: new Date().toISOString().slice(0, 10),
-        description: expense.description || undefined,
-      })
-    },
-    [handleAdd],
-  )
-
   const undo = useUndo()
-  const refreshTrend = useCallback(() => {
-    getPanelMonthlyTrend(db, panelId!, month).then(setTrend)
-  }, [db, panelId, month])
 
   const handleRemove = useCallback(
     async (id: string) => {
@@ -230,74 +231,59 @@ export function PanelDetail() {
     requestAnimationFrame(() => inputRef.current?.select())
   }, [panel])
 
+  const change = useCallback(
+    async (changes: PanelChanges) => {
+      const updated = await changePanel(db, userId, panelId!, changes)
+      if (!updated) return
+      setPanel(updated)
+      markPending()
+      triggerSync()
+      notifyLocalChange(['panels'])
+    },
+    [db, userId, panelId, markPending, triggerSync, notifyLocalChange],
+  )
+
   const saveName = useCallback(async () => {
     if (!panel || !editName.trim() || editName.trim() === panel.name) {
       setEditing(false)
       return
     }
-    const updated = await updatePanel(db, panel.id, { name: editName.trim() })
-    if (updated) {
-      setPanel(updated)
-      await logSyncEntry(db, userId, 'panels', panel.id, 'update', { name: editName.trim() })
-    }
+    await change({ name: editName.trim() })
     setEditing(false)
-  }, [db, userId, panel, editName])
+  }, [panel, editName, change])
 
   const handleSetDefault = useCallback(async () => {
     if (!panel || panel.is_default === 1) return
-    await db.transaction(async (db) => {
-      await db.execute('UPDATE panels SET is_default = 0, updated_at = ? WHERE route_id = ?', [
-        new Date().toISOString(),
-        routeId,
-      ])
-      await db.execute('UPDATE panels SET is_default = 1, updated_at = ? WHERE id = ?', [
-        new Date().toISOString(),
-        panel.id,
-      ])
-    })
-    setPanel((prev) => (prev ? { ...prev, is_default: 1 } : prev))
-    await logSyncEntry(db, userId, 'panels', panel.id, 'update', { is_default: 1 })
-  }, [db, userId, panel, routeId])
+    await change({ is_default: 1 })
+  }, [panel, change])
 
   const handleArchiveToggle = useCallback(async () => {
     if (!panel) return
-    const newValue = panel.is_archived === 1 ? 0 : 1
-    const updated = await updatePanel(db, panel.id, { is_archived: newValue })
-    if (updated) {
-      setPanel(updated)
-      await logSyncEntry(db, userId, 'panels', panel.id, 'update', { is_archived: newValue })
-    }
-  }, [db, userId, panel])
+    await change({ is_archived: panel.is_archived === 1 ? 0 : 1 })
+  }, [panel, change])
 
   const handleOpenDelete = useCallback(async () => {
-    const allPanels = await getPanelsByRoute(db, routeId, true)
-    setOtherPanelsExist(allPanels.filter((p) => p.id !== panelId).length > 0)
+    if (!panel) return
+    const [{ count }] = await db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM expenses WHERE panel_id = ? AND deleted_at IS NULL',
+      [panel.id],
+    )
+    setExpenseCount(count)
+    setMoveTarget(await getPanelForMovedExpenses(db, panel))
     setShowDeleteModal(true)
-  }, [db, routeId, panelId])
+  }, [db, panel])
 
   const handleDelete = useCallback(
-    async (keepExpenses: boolean) => {
+    async (targetId?: string) => {
       if (!panel) return
-      let target: PanelRow | undefined
-      if (keepExpenses) {
-        const allPanels = await getPanelsByRoute(db, routeId, true)
-        target =
-          allPanels.find((p) => p.is_default === 1 && p.id !== panel.id) ??
-          allPanels.find((p) => p.id !== panel.id)
-      }
-      await db.transaction(async (tx) => {
-        if (!keepExpenses) {
-          await removeReceiptsIn(tx, userId, 'panel_id', panel.id)
-          await deletePanel(tx, panel.id)
-        } else if (target) {
-          await deletePanel(tx, panel.id, target.id)
-        }
-        await logSyncEntry(tx, userId, 'panels', panel.id, 'delete', { id: panel.id })
-      })
+      await deleteGroup(db, userId, 'panels', panel.id, targetId)
+      markPending()
+      triggerSync()
+      notifyLocalChange(['panels', 'expenses'])
       setShowDeleteModal(false)
       navigate(`${prefix}/${routeType}`)
     },
-    [db, userId, panel, routeId, routeType, navigate, prefix],
+    [db, userId, panel, routeType, navigate, prefix, markPending, triggerSync, notifyLocalChange],
   )
 
   if (!panel) {
@@ -328,6 +314,7 @@ export function PanelDetail() {
             <input
               ref={inputRef}
               value={editName}
+              maxLength={MAX_TEXT_LENGTH}
               onChange={(e) => setEditName(e.target.value)}
               onBlur={saveName}
               onKeyDown={(e) => {
@@ -366,6 +353,7 @@ export function PanelDetail() {
               </span>
             )}
           </div>
+          <UnconvertedNote summary={unconverted} />
         </div>
         <div className="flex items-center gap-2">
           <Button data-fhint onClick={() => setShowQuickAdd(true)}>
@@ -373,7 +361,7 @@ export function PanelDetail() {
           </Button>
           <div className="relative">
             <PanelActions
-              isDefault={isDefault}
+              canBeDefault={!isDefault && !panel.recurrence_type}
               isArchived={isArchived}
               onSetDefault={handleSetDefault}
               onArchiveToggle={handleArchiveToggle}
@@ -427,6 +415,7 @@ export function PanelDetail() {
                       onDuplicate={handleDuplicate}
                       onDelete={handleRemove}
                       onStopRecurring={handleStopRecurring}
+                      startsSeries={startsSeries(expense, panel.recurrence_type)}
                       tags={tagsByExpense.get(expense.id)}
                       tagLinkPrefix={prefix}
                       onRemoveTag={handleRemoveTag}
@@ -464,20 +453,21 @@ export function PanelDetail() {
         <p className="text-sm text-text-secondary">
           Delete <span className="font-medium text-text-primary">{panel.name}</span>?
         </p>
-        {expenses.length > 0 && (
+        {expenseCount > 0 && (
           <p className="mt-2 text-xs text-text-muted">
-            This panel has {expenses.length} expense(s).
+            This panel has {expenseCount} {expenseCount === 1 ? 'expense' : 'expenses'} across all
+            months.{!moveTarget && ' To keep them, create a one-time panel first.'}
           </p>
         )}
         <div className="mt-5 flex flex-col gap-2">
-          {otherPanelsExist && (
-            <Button variant="secondary" onClick={() => handleDelete(true)}>
-              Delete panel only (move expenses to default)
+          {moveTarget && (
+            <Button variant="secondary" onClick={() => handleDelete(moveTarget.id)}>
+              {`Delete panel only (move expenses to ${moveTarget.name})`}
             </Button>
           )}
           <Button
             variant="ghost"
-            onClick={() => handleDelete(false)}
+            onClick={() => handleDelete()}
             className="text-red-400 hover:text-red-300"
           >
             Delete panel and all expenses
@@ -492,13 +482,13 @@ export function PanelDetail() {
 }
 
 function PanelActions({
-  isDefault,
+  canBeDefault,
   isArchived,
   onSetDefault,
   onArchiveToggle,
   onDelete,
 }: {
-  isDefault: boolean
+  canBeDefault: boolean
   isArchived: boolean
   onSetDefault: () => void
   onArchiveToggle: () => void
@@ -534,7 +524,7 @@ function PanelActions({
           data-kbd-popover-open
           className="absolute right-0 top-full z-10 mt-1 min-w-[160px] rounded-md border border-border-dim bg-bg-card py-1 shadow-lg"
         >
-          {!isDefault && (
+          {canBeDefault && (
             <button
               onClick={() => {
                 onSetDefault()

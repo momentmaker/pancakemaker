@@ -10,6 +10,7 @@ import {
 import { useDatabase } from '../db/DatabaseContext.js'
 import type { Database } from '../db/interface.js'
 import { uploadWaitingReceipts, type UploadPass } from './receipt-upload.js'
+import { generateRecurringExpenses } from '../db/recurring-generator.js'
 import { createSyncEngine, type SyncStatus, type SyncEngine } from './sync-engine.js'
 
 interface SyncState {
@@ -65,12 +66,22 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         })
         .catch((error: unknown) => console.error('[sync] receipt upload failed', error))
     })
+    const unsubAttempted = engine.onAttempted(() => {
+      generateRecurringExpenses(db)
+        .then((generated) => {
+          if (generated === 0) return
+          bumpVersions(['expenses'])
+          if (engine.getStatus() === 'synced') return engine.sync()
+        })
+        .catch((error: unknown) => console.error('[sync] recurring charges failed', error))
+    })
     engine.start()
 
     return () => {
       unsubStatus()
       unsubData()
       unsubSynced()
+      unsubAttempted()
       engine.stop()
       engineRef.current = null
     }
