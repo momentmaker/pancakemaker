@@ -22,5 +22,10 @@ migrations_dir = "migrations"
 binding = "RECEIPTS"
 bucket_name = "pancakemaker-receipts"
 
+[[ratelimits]]
+name = "SIGN_IN_LIMITER"
+namespace_id = "20261222"
+simple = { limit = 20, period = 60 }
+
 [triggers]
 crons = ["17 3 * * *"]

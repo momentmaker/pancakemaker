@@ -10,6 +10,7 @@ export type Bindings = {
   RECEIPT_SCANS_PER_USER_MONTH?: string
   RECEIPT_SCANS_PER_DAY?: string
   RECEIPT_STORAGE_MB?: string
+  SIGN_IN_LIMITER?: RateLimit
 }
 
 export type Variables = {

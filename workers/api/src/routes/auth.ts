@@ -4,6 +4,7 @@ import { createToken } from '../lib/jwt.js'
 import { sendEmail } from '../lib/resend.js'
 import { createAuthToken } from '../lib/auth-code.js'
 import { requireAuth } from '../middleware/auth.js'
+import { limitSignIn } from '../middleware/sign-in-limit.js'
 import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
 
 const TOKEN_EXPIRY_MINUTES = 15
@@ -96,7 +97,7 @@ async function failureReason(
 
 export const authRoutes = new Hono<AppEnv>()
 
-authRoutes.post('/magic-link', async (c) => {
+authRoutes.post('/magic-link', limitSignIn, async (c) => {
   const body = await c.req.json<{ email?: string }>()
   const email = body.email?.trim().toLowerCase()
 
@@ -116,30 +117,37 @@ authRoutes.post('/magic-link', async (c) => {
     return c.json({ error: 'EMAIL_FROM must be set when RESEND_API_KEY is set' }, 500)
   }
 
-  const { token, code } = await createAuthToken(c.env.DB, email, TOKEN_EXPIRY_MINUTES)
-
-  const verifyUrl = `${c.env.APP_URL}/auth/verify?token=${token}`
-
-  await sendEmail({
-    apiKey,
-    from: emailFrom,
-    to: email,
-    subject: 'Sign in to Pancakemaker',
-    html: `
-      <div style="font-family: monospace; background: #0a0a0f; color: #e8e8f0; padding: 40px; text-align: center;">
-        <h1 style="color: #00ffcc;">Pancakemaker</h1>
-        <p>Click below to sign in:</p>
-        <a href="${verifyUrl}" style="display: inline-block; margin: 20px 0; padding: 12px 32px; background: #00ffcc; color: #0a0a0f; text-decoration: none; border-radius: 6px; font-weight: bold;">
-          Sign In
-        </a>
-        <div style="margin: 24px 0; padding: 16px; background: #12121a; border-radius: 8px;">
-          <p style="color: #8888aa; font-size: 12px; margin: 0 0 8px 0;">Or enter this code in the app:</p>
-          <p style="font-size: 32px; letter-spacing: 8px; font-weight: bold; color: #00ffcc; margin: 0;">${code}</p>
+  const created = await createAuthToken(c.env.DB, email, TOKEN_EXPIRY_MINUTES, ({ token, code }) =>
+    sendEmail({
+      apiKey,
+      from: emailFrom,
+      to: email,
+      subject: 'Sign in to Pancakemaker',
+      html: `
+        <div style="font-family: monospace; background: #0a0a0f; color: #e8e8f0; padding: 40px; text-align: center;">
+          <h1 style="color: #00ffcc;">Pancakemaker</h1>
+          <p>Click below to sign in:</p>
+          <a href="${c.env.APP_URL}/auth/verify?token=${token}" style="display: inline-block; margin: 20px 0; padding: 12px 32px; background: #00ffcc; color: #0a0a0f; text-decoration: none; border-radius: 6px; font-weight: bold;">
+            Sign In
+          </a>
+          <div style="margin: 24px 0; padding: 16px; background: #12121a; border-radius: 8px;">
+            <p style="color: #8888aa; font-size: 12px; margin: 0 0 8px 0;">Or enter this code in the app:</p>
+            <p style="font-size: 32px; letter-spacing: 8px; font-weight: bold; color: #00ffcc; margin: 0;">${code}</p>
+          </div>
+          <p style="color: #8888aa; font-size: 12px;">This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
         </div>
-        <p style="color: #8888aa; font-size: 12px;">This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
-      </div>
-    `,
-  })
+      `,
+    }),
+  )
+  if (!created) {
+    return c.json(
+      {
+        error:
+          'Too many sign-in codes requested. Open the link in your latest email, or try again in 15 minutes.',
+      },
+      429,
+    )
+  }
 
   return c.json({ ok: true })
 })
@@ -166,7 +174,7 @@ authRoutes.post('/verify', async (c) => {
   return c.json(result)
 })
 
-authRoutes.post('/verify-code', async (c) => {
+authRoutes.post('/verify-code', limitSignIn, async (c) => {
   const body = await c.req.json<{ email?: string; code?: string }>()
   const email = body.email?.trim().toLowerCase()
   const code = body.code?.trim()
@@ -213,8 +221,11 @@ authRoutes.post('/device-code', requireAuth, async (c) => {
     return c.json({ error: 'User not found' }, 404)
   }
 
-  const { code, expiresAt } = await createAuthToken(db, user.email, TOKEN_EXPIRY_MINUTES)
-  return c.json({ email: user.email, code, expiresAt })
+  const created = await createAuthToken(db, user.email, TOKEN_EXPIRY_MINUTES)
+  if (!created) {
+    return c.json({ error: 'Too many sign-in codes requested. Try again in 15 minutes.' }, 429)
+  }
+  return c.json({ email: user.email, code: created.code, expiresAt: created.expiresAt })
 })
 
 authRoutes.post('/refresh', requireAuth, async (c) => {

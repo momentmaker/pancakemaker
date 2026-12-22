@@ -45,6 +45,13 @@ describe('renderWorkerConfig', () => {
           migrations_dir: 'migrations',
         },
       ],
+      ratelimits: [
+        {
+          name: 'SIGN_IN_LIMITER',
+          namespace_id: '20261222',
+          simple: { limit: 20, period: 60 },
+        },
+      ],
     })
   })
 

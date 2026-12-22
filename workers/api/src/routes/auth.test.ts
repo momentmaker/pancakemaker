@@ -31,7 +31,7 @@ afterEach(() => {
 async function post(
   path: string,
   body: unknown,
-  options: { env?: Record<string, unknown>; jwt?: string } = {},
+  options: { env?: Record<string, unknown>; jwt?: string; ip?: string } = {},
 ): Promise<Response> {
   return app.request(
     path,
@@ -40,6 +40,7 @@ async function post(
       headers: {
         'Content-Type': 'application/json',
         ...(options.jwt ? { Authorization: `Bearer ${options.jwt}` } : {}),
+        ...(options.ip ? { 'CF-Connecting-IP': options.ip } : {}),
       },
       body: JSON.stringify(body),
     },
@@ -124,6 +125,165 @@ describe('POST /auth/magic-link with email set up', () => {
       status: 500,
       namesSetting: true,
     })
+  })
+})
+
+describe('sign-in emails', () => {
+  const email = 'you@example.com'
+  const EMAIL_ENV = { RESEND_API_KEY: 're_test', EMAIL_FROM: 'Ledger <ledger@example.org>' }
+
+  const requestEmail = (to = email): Promise<Response> =>
+    post('/auth/magic-link', { email: to }, { env: EMAIL_ENV })
+
+  function codeIn(init: RequestInit | undefined): string {
+    const { html } = JSON.parse(String(init?.body)) as { html: string }
+    return html.match(/>(\d{6})</)![1]
+  }
+
+  function captureCodes(): string[] {
+    const codes: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      codes.push(codeIn(init))
+      return Response.json({ id: 'email-1' })
+    })
+    return codes
+  }
+
+  it('stop after five unused codes, and say why', async () => {
+    // #given
+    captureCodes()
+    for (let i = 0; i < 5; i++) await requestEmail()
+
+    // #when
+    const res = await requestEmail()
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 429,
+      body: {
+        error:
+          'Too many sign-in codes requested. Open the link in your latest email, or try again in 15 minutes.',
+      },
+    })
+    expect(fetch).toHaveBeenCalledTimes(5)
+  })
+
+  it('stay within the limit when requests arrive at once', async () => {
+    // #given
+    captureCodes()
+
+    // #when
+    await Promise.all(Array.from({ length: 12 }, () => requestEmail()))
+
+    // #then
+    expect(d1.authTokenCount()).toBe(5)
+  })
+
+  it('keep an earlier code working after a newer one is requested', async () => {
+    // #given
+    const codes = captureCodes()
+    await requestEmail()
+    await requestEmail()
+
+    // #when
+    const res = await post('/auth/verify-code', { email, code: codes[0] })
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('do not count expired codes or codes for other addresses', async () => {
+    // #given
+    captureCodes()
+    for (let i = 0; i < 5; i++) {
+      d1.insertAuthToken({
+        id: `old-${i}`,
+        email,
+        token: `old-link-${i}`,
+        expiresAt: '2026-01-01T00:15:00.000Z',
+      })
+      await requestEmail('someone-else@example.com')
+    }
+
+    // #when
+    const res = await requestEmail()
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('leave no code behind when sending fails', async () => {
+    // #given
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 500 }))
+
+    // #when
+    const res = await requestEmail()
+
+    // #then
+    expect(res.status).toBe(500)
+    expect(d1.authTokenCount()).toBe(0)
+  })
+
+  it('carry a code that starts working once the email is sent', async () => {
+    // #given
+    let code = ''
+    let early: Response | undefined
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      code = codeIn(init)
+      early = await post('/auth/verify-code', { email, code })
+      return Response.json({ id: 'email-1' })
+    })
+    await requestEmail()
+
+    // #when
+    const res = await post('/auth/verify-code', { email, code })
+
+    // #then
+    expect([early?.status, res.status]).toEqual([401, 200])
+  })
+})
+
+describe('the sign-in rate limit', () => {
+  const ip = '192.0.2.10'
+  const body = { email: 'you@example.com', code: '123456' }
+
+  it.each(['/auth/magic-link', '/auth/verify-code'])('refuses %s when it is over', async (path) => {
+    // #given
+    const limit = vi.fn(async () => ({ success: false }))
+
+    // #when
+    const res = await post(path, body, { ip, env: { SIGN_IN_LIMITER: { limit } } })
+
+    // #then
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 429,
+      body: { error: 'Too many tries. Wait a minute, then try again.' },
+    })
+    expect(limit).toHaveBeenCalledWith({ key: `${path}:${ip}` })
+  })
+
+  it('lets requests through while there is room', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email: body.email, token: 'link-1', code: body.code })
+    const limit = vi.fn(async () => ({ success: true }))
+
+    // #when
+    const res = await post('/auth/verify-code', body, { ip, env: { SIGN_IN_LIMITER: { limit } } })
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('is skipped on a server without the binding', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email: body.email, token: 'link-1', code: body.code })
+
+    // #when
+    const res = await post('/auth/verify-code', body, { ip })
+
+    // #then
+    expect(res.status).toBe(200)
   })
 })
 
@@ -239,6 +399,18 @@ describe('POST /auth/device-code', () => {
 
     // #then
     expect(res.status).toBe(200)
+  })
+
+  it('stops after five unused codes', async () => {
+    // #given
+    const first = await signIn('you@example.com')
+    for (let i = 0; i < 5; i++) await requestDeviceCode(first.token)
+
+    // #when
+    const res = await post('/auth/device-code', {}, { jwt: first.token })
+
+    // #then
+    expect(res.status).toBe(429)
   })
 
   it('returns 404 when the signed-in user no longer exists', async () => {

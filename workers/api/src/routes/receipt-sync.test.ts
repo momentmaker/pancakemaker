@@ -41,6 +41,7 @@ function pushReceipt(
   change: Record<string, unknown>,
   user?: string,
   id: string = ID,
+  entryId: string = crypto.randomUUID(),
 ): Promise<Response> {
   return call(
     '/sync/push',
@@ -50,7 +51,7 @@ function pushReceipt(
       body: JSON.stringify({
         entries: [
           {
-            id: crypto.randomUUID(),
+            id: entryId,
             table_name: 'receipts',
             record_id: id,
             action: 'update',
@@ -104,6 +105,20 @@ describe('deleting receipts', () => {
     await pushReceipt({ deleted_at: null })
 
     // #when
+    await eraseDeletedReceipts(env, inDays(31))
+
+    // #then
+    expect(r2.objects.size).toBe(1)
+  })
+
+  it('keeps a restored file when the earlier deletion is sent again', async () => {
+    // #given
+    const deletion = { deleted_at: '2026-01-05T00:00:00.000Z' }
+    await pushReceipt(deletion, undefined, ID, 'deletion-entry')
+    await pushReceipt({ deleted_at: null })
+
+    // #when
+    await pushReceipt(deletion, undefined, ID, 'deletion-entry')
     await eraseDeletedReceipts(env, inDays(31))
 
     // #then
