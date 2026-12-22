@@ -26,7 +26,7 @@ Each part gets its own spec, plan and release. This spec covers part 1 only.
 
 ## Accuracy test first
 
-Before building screens, a throwaway script runs Claude Haiku 5.5 on real receipts and compares the results with known answers. Wave's export supplies both: a ZIP of receipt files and a CSV of recorded transactions. About 20 receipts, including faded, crumpled, handwritten-tip and PDF ones.
+Before building screens, a throwaway script runs Claude Haiku 5.5 on real receipts and compares the results with known answers. Wave's export supplies both: a ZIP of receipt files and a CSV of recorded transactions. About 40 receipts: phone photos (including faded, crumpled and handwritten-tip ones), single-page and multi-page PDFs, and foreign currencies. Wave records foreign purchases only in the home currency, so those totals are checked by hand.
 
 Continue if, on receipts a person can read:
 
@@ -34,7 +34,7 @@ Continue if, on receipts a person can read:
 - the date is right on at least 90%, and
 - at most one wrong total or date isn't marked unclear.
 
-With 20 receipts, 95% allows one wrong total. If it misses the bar, test other effort levels, then a larger model, and bring the cost back for a decision. Receipts and results stay out of the repo. The run also records tokens per scan, to replace the cost estimate below.
+With 40 receipts, 95% allows two wrong totals. If it misses the bar, test other effort levels, then a larger model, and bring the cost back for a decision. Receipts and results stay out of the repo. The run also records tokens per scan, to replace the cost estimate below.
 
 ## User flow
 
@@ -71,7 +71,7 @@ A tray lists receipts that aren't linked to an expense, with a count on the dash
 
 Photos are decoded with their orientation applied, resized to 2000 px on the long edge and saved as JPEG at quality 0.8. If the result is over 500 KB, quality drops in steps to 0.6. The expected size is 200-400 KB, to be confirmed in the accuracy test. Re-encoding drops camera metadata, including location.
 
-PDFs are stored unchanged, up to 5 MB.
+PDFs are stored unchanged, up to 5 MB. Only the first 10 pages are scanned.
 
 ## Data model
 
@@ -144,11 +144,13 @@ Receipts are available when the `RECEIPTS` R2 binding exists. Scanning also need
 2. Otherwise use the model's suggestion if it names an existing category.
 3. Otherwise leave it for the user.
 
-The panel is the default for that category's route when the currency matches, or else any active, non-recurring panel in the receipt's currency. If there is none, the form leaves the amount empty, shows the receipt's total, and asks for the amount charged in the panel's currency.
+The panel is the default for that category's route when the currency matches, or else any active, non-recurring panel in the receipt's currency. If there is none, the default panel is used and the form fills in an estimate converted at the rate for the receipt's date. The form shows the receipt's own total and labels the amount "Estimated. Change it to what your card was charged." The original total and currency stay on the receipt.
+
+Foreign receipts are common enough to need this: they were roughly one in eight in a real Wave export. Rates come from the Frankfurter service the app already uses, which has rates for past dates. If it doesn't cover the currency or can't be reached, the amount is left empty.
 
 ### Matching
 
-A match has the same currency and amount, a date within 5 days, and no receipt yet. Card charges often post later than the receipt date. The closest date is offered first, and the user always chooses.
+A match has the same currency and amount, a date within 5 days, and no receipt yet. For a foreign receipt, the expense must be within 5% of the converted estimate. Several identical charges on one day are normal, so each receipt is offered only expenses that don't have one. Card charges often post later than the receipt date. The closest date is offered first, and the user always chooses.
 
 ### Privacy
 
@@ -167,7 +169,7 @@ Defaults on pancakemaker.com, set through Worker variables:
 
 Counts increase in one conditional SQL statement before the API call, so parallel requests can't pass the limit. A scan that fails on our side is given back.
 
-**Estimated cost.** A 2000 px receipt is up to about 4,800 input tokens. At $0.10 per million input tokens and $0.50 per million output, with up to 1,000 output tokens, a scan costs about $0.001. That is about 10 cents a month for someone who uses all 100, and about $15 a month if the site hits its daily limit every day. A spending limit in the Anthropic Console is the final backstop.
+**Estimated cost.** A 2000 px receipt is up to about 4,800 input tokens. At $0.10 per million input tokens and $0.50 per million output, with up to 1,000 output tokens, a scan costs about $0.001. PDFs with several pages cost more, and the accuracy test measures how much. That is about 10 cents a month for someone who uses all 100, and about $15 a month if the site hits its daily limit every day. A spending limit in the Anthropic Console is the final backstop.
 
 R2 includes 10 GB a month free. Extra storage costs $0.0185 per GB-month from 2027.
 
@@ -188,13 +190,19 @@ R2 includes 10 GB a month free. Extra storage costs $0.0185 per GB-month from 20
 
 Planned as part 2, and noted here because it shapes this work.
 
-Wave exports `accounting.csv`, with a row per transaction line, and a ZIP of receipt files named with a date and the record they belong to. That allows three steps:
+A real export confirmed the format:
+
+- `accounting.csv` has one row per transaction line, with the transaction ID, date, description, account name, account group and amount. Lines in the `Expense` group are the expenses.
+- Amounts are in the home currency only.
+- Receipt files are named `YYYY-MM-DD-Vendor.ext`, with `(1)`, `(2)` and so on for repeats. Date and vendor matched nearly every file to its expense. Repeats on the same day also need the amount.
+
+That allows three steps:
 
 1. **Categories.** List the user's Wave expense accounts beside Pancakemaker's categories. Match them, or create the missing ones.
 2. **Import.** Bring in expenses with their own categories and attach their receipts. Today's importer puts every row into a single category, so this needs a per-row category.
 3. **Parity check.** Compare totals by category and month, and list what differs. When they agree, the user can stop entering expenses in Wave.
 
-The exact columns and file names must be confirmed from a real export before that spec is written. Third-party guides describe them, but no official reference was found.
+That spec also has to settle three things Wave tracks and Pancakemaker doesn't: which card or account paid, large purchases recorded as equipment instead of expenses, and charges that never have a receipt, such as bank fees.
 
 ## Testing
 
