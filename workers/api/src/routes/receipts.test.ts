@@ -136,6 +136,32 @@ describe('receipt files', () => {
     // #then
     expect(failed.status).toBe(500)
     expect(retried.status).toBe(200)
+    expect((await request(`/receipts/${ID}/file`)).status).toBe(200)
+    expect((await config()).usage.storageBytes).toBe(JPEG.byteLength)
+    logged.mockRestore()
+  })
+
+  it('keeps a successful upload when an earlier one of the same file fails', async () => {
+    // #given
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const started = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<never>()
+    vi.spyOn(r2.bucket, 'put').mockImplementationOnce(() => {
+      started.resolve()
+      return held.promise
+    })
+    const first = upload(ID, JPEG)
+    await started.promise
+    const second = await upload(ID, JPEG)
+
+    // #when
+    held.reject(new Error('R2 is unavailable'))
+
+    // #then
+    expect((await first).status).toBe(500)
+    expect(second.status).toBe(200)
+    expect((await request(`/receipts/${ID}/file`)).status).toBe(200)
+    expect((await config()).usage.storageBytes).toBe(JPEG.byteLength)
     logged.mockRestore()
   })
 

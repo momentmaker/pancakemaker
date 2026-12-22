@@ -78,17 +78,15 @@ receiptRoutes.put('/:id', async (c) => {
   }
 
   let file = await findFile(db, id)
-  let reserved = false
   if (!file) {
     const { storageBytes } = receiptLimits(c.env)
-    const row = await db
+    await db
       .prepare(
         `INSERT INTO receipt_files (id, user_id, content_type, byte_size, created_at)
          SELECT ?, ?, ?, ?, ?
          WHERE (SELECT COALESCE(SUM(byte_size), 0) FROM receipt_files
                 WHERE user_id = ? AND deleted_at IS NULL) + ? <= ?
-         ON CONFLICT(id) DO NOTHING
-         RETURNING id`,
+         ON CONFLICT(id) DO NOTHING`,
       )
       .bind(
         id,
@@ -100,8 +98,7 @@ receiptRoutes.put('/:id', async (c) => {
         bytes.byteLength,
         storageBytes,
       )
-      .first<{ id: string }>()
-    reserved = row !== null
+      .run()
     file = await findFile(db, id)
     if (!file) {
       const used = await storageUsed(db, userId)
@@ -126,13 +123,8 @@ receiptRoutes.put('/:id', async (c) => {
   }
 
   const key = receiptKey(userId, id)
-  if (!reserved && (await bucket.head(key))) return c.json({ ok: true })
-  try {
-    await bucket.put(key, bytes, { httpMetadata: { contentType } })
-  } catch (error) {
-    if (reserved) await db.prepare('DELETE FROM receipt_files WHERE id = ?').bind(id).run()
-    throw error
-  }
+  if (await bucket.head(key)) return c.json({ ok: true })
+  await bucket.put(key, bytes, { httpMetadata: { contentType } })
   return c.json({ ok: true })
 })
 
