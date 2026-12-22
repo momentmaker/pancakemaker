@@ -88,20 +88,27 @@ export function confirmedDetails(
   saved: { amount: number; currency: string; date: string },
 ): ReceiptChange {
   const unclear = unclearFields(row)
+  const unclearBefore = unclear.size
   const change: ReceiptChange = {}
   if (row.receipt_date === null || unclear.has('date')) {
     change.receipt_date = saved.date
     unclear.delete('date')
   }
   if (row.currency === null) {
-    change.currency = saved.currency
-    change.total = saved.amount
+    // A different total is probably in the currency the scan couldn't read.
+    if (row.total === null || row.total === saved.amount) {
+      change.currency = saved.currency
+      if (row.total === null) change.total = saved.amount
+      unclear.delete('currency')
+      unclear.delete('total')
+    }
+  } else if (row.currency === saved.currency) {
     unclear.delete('currency')
-    unclear.delete('total')
-  } else if (row.currency === saved.currency && (row.total === null || unclear.has('total'))) {
-    change.total = saved.amount
-    unclear.delete('total')
+    if (row.total === null || unclear.has('total')) {
+      change.total = saved.amount
+      unclear.delete('total')
+    }
   }
-  if (Object.keys(change).length === 0) return change
+  if (Object.keys(change).length === 0 && unclear.size === unclearBefore) return change
   return { ...change, unclear: JSON.stringify([...unclear]) }
 }

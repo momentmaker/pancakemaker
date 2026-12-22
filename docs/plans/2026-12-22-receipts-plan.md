@@ -4046,6 +4046,53 @@ describe('confirmedDetails', () => {
     expect(confirmedDetails(ROW, { amount: 9900, currency: 'USD', date: '2026-12-20' })).toEqual({})
   })
 
+  it.each([
+    ['clearly read', '["currency"]'],
+    ['unsure', '["total","currency"]'],
+  ])('keeps the %s total in an unknown currency that differs from the charge', (_name, unclear) => {
+    // #given
+    const row = { ...ROW, total: 120000, currency: null, unclear }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 780, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({})
+  })
+
+  it('fills in only the currency when the total matches the charge', () => {
+    // #given
+    const row = { ...ROW, currency: null, unclear: '["total","currency"]' }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 1250, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({ currency: 'USD', unclear: '[]' })
+  })
+
+  it('fills in both the total and currency when neither was read', () => {
+    // #given
+    const row = { ...ROW, total: null, currency: null, unclear: '["total","currency"]' }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 780, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({ total: 780, currency: 'USD', unclear: '[]' })
+  })
+
+  it('clears an unclear currency that the saved expense confirms', () => {
+    // #given
+    const row = { ...ROW, unclear: '["currency"]' }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 1250, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({ unclear: '[]' })
+  })
+
   it('never writes a converted amount over a foreign total', () => {
     // #given
     const row = { ...ROW, total: 120000, currency: 'JPY', unclear: '["total"]' }
@@ -4382,21 +4429,28 @@ export function confirmedDetails(
   saved: { amount: number; currency: string; date: string },
 ): ReceiptChange {
   const unclear = unclearFields(row)
+  const unclearBefore = unclear.size
   const change: ReceiptChange = {}
   if (row.receipt_date === null || unclear.has('date')) {
     change.receipt_date = saved.date
     unclear.delete('date')
   }
   if (row.currency === null) {
-    change.currency = saved.currency
-    change.total = saved.amount
+    // A different total is probably in the currency the scan couldn't read.
+    if (row.total === null || row.total === saved.amount) {
+      change.currency = saved.currency
+      if (row.total === null) change.total = saved.amount
+      unclear.delete('currency')
+      unclear.delete('total')
+    }
+  } else if (row.currency === saved.currency) {
     unclear.delete('currency')
-    unclear.delete('total')
-  } else if (row.currency === saved.currency && (row.total === null || unclear.has('total'))) {
-    change.total = saved.amount
-    unclear.delete('total')
+    if (row.total === null || unclear.has('total')) {
+      change.total = saved.amount
+      unclear.delete('total')
+    }
   }
-  if (Object.keys(change).length === 0) return change
+  if (Object.keys(change).length === 0 && unclear.size === unclearBefore) return change
   return { ...change, unclear: JSON.stringify([...unclear]) }
 }
 ```

@@ -155,6 +155,53 @@ describe('confirmedDetails', () => {
     expect(confirmedDetails(ROW, { amount: 9900, currency: 'USD', date: '2026-12-20' })).toEqual({})
   })
 
+  it.each([
+    ['clearly read', '["currency"]'],
+    ['unsure', '["total","currency"]'],
+  ])('keeps the %s total in an unknown currency that differs from the charge', (_name, unclear) => {
+    // #given
+    const row = { ...ROW, total: 120000, currency: null, unclear }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 780, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({})
+  })
+
+  it('fills in only the currency when the total matches the charge', () => {
+    // #given
+    const row = { ...ROW, currency: null, unclear: '["total","currency"]' }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 1250, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({ currency: 'USD', unclear: '[]' })
+  })
+
+  it('fills in both the total and currency when neither was read', () => {
+    // #given
+    const row = { ...ROW, total: null, currency: null, unclear: '["total","currency"]' }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 780, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({ total: 780, currency: 'USD', unclear: '[]' })
+  })
+
+  it('clears an unclear currency that the saved expense confirms', () => {
+    // #given
+    const row = { ...ROW, unclear: '["currency"]' }
+
+    // #when
+    const details = confirmedDetails(row, { amount: 1250, currency: 'USD', date: '2026-12-20' })
+
+    // #then
+    expect(details).toEqual({ unclear: '[]' })
+  })
+
   it('never writes a converted amount over a foreign total', () => {
     // #given
     const row = { ...ROW, total: 120000, currency: 'JPY', unclear: '["total"]' }
