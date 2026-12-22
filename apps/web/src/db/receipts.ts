@@ -33,6 +33,8 @@ export interface NewReceipt {
   expenseKey: string | null
   contentType: ReceiptContentType
   byteSize: number
+  // When the person added the file, which can be long before it uploads.
+  addedAt?: string
 }
 
 export async function getReceipt(db: Database, id: string): Promise<ReceiptRow | null> {
@@ -75,7 +77,14 @@ export async function createReceipt(
     await tx.execute(
       `INSERT INTO receipts (id, expense_key, content_type, byte_size, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [input.id, linked ? input.expenseKey : null, input.contentType, input.byteSize, now, now],
+      [
+        input.id,
+        linked ? input.expenseKey : null,
+        input.contentType,
+        input.byteSize,
+        input.addedAt ?? now,
+        now,
+      ],
     )
     const row = (await getReceipt(tx, input.id))!
     await logSyncEntry(tx, userId, 'receipts', row.id, 'create', { ...row })

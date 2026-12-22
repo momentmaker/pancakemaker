@@ -625,4 +625,68 @@ describe('receipts in the expense editor', () => {
     // #then
     expect((await openTray()).textContent).toMatch(/added Jan \d, \d{1,2}:\d{2}\s[AP]M/)
   })
+
+  const file = (name: string, type: string): File => new File(['%PDF-1.7'], name, { type })
+
+  async function storedAtFirstScan(...files: File[]): Promise<number> {
+    allowScans()
+    let stored: number | undefined
+    scanAnswer = async () => {
+      stored ??= (await getExpenseReceipts(getTestDb().db, expenseId)).length
+      return scanned('12.50')
+    }
+    show()
+    await configLoaded()
+    fireEvent.change(await screen.findByLabelText('Add receipt'), { target: { files } })
+    await waitFor(() => expect(stored).toBeDefined())
+    await settle()
+    return stored!
+  }
+
+  it('stores every file before reading the first', async () => {
+    // #when
+    const stored = await storedAtFirstScan(
+      file('one.pdf', 'application/pdf'),
+      file('two.pdf', 'application/pdf'),
+      file('three.pdf', 'application/pdf'),
+    )
+
+    // #then
+    expect([stored, scanRequests()]).toEqual([3, 3])
+  })
+
+  it('stores and reads the other files when one can’t be stored', async () => {
+    // #when
+    const stored = await storedAtFirstScan(
+      file('one.pdf', 'application/pdf'),
+      file('IMG_1.HEIC', 'image/heic'),
+      file('three.pdf', 'application/pdf'),
+    )
+
+    // #then
+    expect([stored, scanRequests()]).toEqual([2, 2])
+    expect(screen.getByRole('alert').textContent).toMatch(/Save this photo as a JPEG/)
+  })
+
+  it('doesn’t try to scan a tray receipt attached while signed out', async () => {
+    // #given
+    allowScans()
+    localStorage.setItem(
+      `pancakemaker_receipts_config:${getTestDb().state.userId}`,
+      JSON.stringify(config),
+    )
+    clearToken()
+    const logged = vi.spyOn(console, 'error')
+    await holdTrayReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await openTray())
+    await screen.findByRole('button', { name: /undo/i })
+    await settle()
+
+    // #then
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect([scanRequests(), logged.mock.calls.length]).toEqual([0, 0])
+  })
 })

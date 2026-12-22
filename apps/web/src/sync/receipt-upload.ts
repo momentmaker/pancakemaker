@@ -38,6 +38,7 @@ function finishUpload(db: Database, userId: string, id: string): Promise<Outcome
         expenseKey: file.expenseKey,
         contentType: file.contentType,
         byteSize: file.bytes.byteLength,
+        addedAt: file.createdAt,
       })
       if (created && !waiting) {
         await changeReceipt(tx, userId, id, {

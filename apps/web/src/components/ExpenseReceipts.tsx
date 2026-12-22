@@ -86,15 +86,20 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
     setBusy(true)
     setProblem('')
     const problems = new Set<string>()
+    const added: string[] = []
+    // Every file is stored before any is read, so that none waits only in memory.
     for (const file of files) {
       const stored = await receipts!.storeFile(file, expenseKey)
-      if ('problem' in stored) {
-        problems.add(stored.problem)
-      } else if (receipts!.config?.scanning) {
-        const unscanned = await scan(stored.id)
-        if (unscanned) problems.add(unscanned)
-      }
+      if ('problem' in stored) problems.add(stored.problem)
+      else added.push(stored.id)
       setProblem([...problems].join(' · '))
+    }
+    if (receipts!.config?.scanning) {
+      for (const id of added) {
+        const unscanned = await scan(id)
+        if (unscanned) problems.add(unscanned)
+        setProblem([...problems].join(' · '))
+      }
     }
     setBusy(false)
   }
@@ -115,7 +120,7 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
         await linkReceipt(db, app.userId, id, expenseKey)
         changed()
         // Not awaited: the receipt is attached whether or not it can be read.
-        if (receipts!.config?.scanning && row.scan_status === 'none') void scanAndReport(id)
+        if (canScan && row.scan_status === 'none') void scanAndReport(id)
         undo?.offerUndo({
           message: 'Receipt attached',
           undo: async () => {
