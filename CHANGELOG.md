@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.14.0] - 2026-12-22
 
 ### Added
 
@@ -13,6 +13,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Receipts to review** keeps receipts that aren't with an expense yet. Receipts added offline upload when you're back online.
 - Reading receipts automatically is off until you turn it on, and sends the receipt files to Anthropic. Attaching works without it.
 - Self-hosted copies can turn on receipts with `npm run setup -- --with-receipts`, and automatic reading with `--with-scanning` and your own Anthropic key.
+- The app asks before you remove the first charge of a recurring series, because that stops the charges after it.
+- Adding an expense to a month that isn't shown now says so, with **Undo**.
+
+### Changed
+
+- Amounts are read strictly. `1,250.00` works everywhere, and an unclear amount such as `4,50` asks for a correction instead of becoming 450.
+- Yen and won show without decimals.
+- Text fields hold up to 500 characters, so every change can sync.
+- There is a limit on how many unused sign-in codes an email address can have. If you reach it, use a code you already have or try again in 15 minutes.
+
+### Fixed
+
+- Every device shows the same expenses after you delete a category or panel, change a panel's settings, or edit or delete one charge of a recurring series.
+- Tags and starter panels reach your other devices, including tags you added before signing in for the first time.
+- Restoring a backup brings back charges that were deleted with their category or panel.
+- Panel and category totals convert mixed currencies instead of adding the numbers together.
+- Duplicating a recurring charge adds one expense for today instead of starting a second series.
+- One-time expenses no longer go to a monthly or annual panel, where they would repeat.
+- Forms start in their first field instead of on the close button. **Add Expense** stays open until the expense is saved and tells you if it couldn't be.
+- **Delete Panel** counts the expenses of every month and names the panel they move to.
+- "Today" follows your local date instead of UTC.
+- Self-hosted setup uses the right addresses after you switch Cloudflare accounts or your `workers.dev` address changes.
 
 ## [1.13.0] - 2026-12-17
 
