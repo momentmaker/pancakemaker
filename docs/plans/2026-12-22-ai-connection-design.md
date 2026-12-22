@@ -1,0 +1,201 @@
+# AI connection
+
+Part 2 of the roadmap in `2026-12-22-receipts-design.md`. It takes the place of the planned "Move from Wave" screen: a connected AI can do that move, and the connection stays useful afterwards.
+
+## Problem
+
+Some work on expenses is better described than clicked: compare two ledgers, sort a year of charges into categories, attach a folder of receipts, answer a tax question. People already have an AI that can do this, but it can't see or change their Pancakemaker data.
+
+The goal is to let a person connect their own AI, ask it for the work, and undo anything it got wrong.
+
+## Goals
+
+- Connect any AI app that supports remote MCP servers, such as Claude.
+- Choose read only, or read and edit, when connecting. Disconnect at any time.
+- Changes are saved directly, reach every device through sync, and can be undone as a batch.
+- The AI sees what the devices see, and its changes follow the same rules as theirs.
+- Repeating an import adds nothing.
+- Works on self-hosted copies, including on Cloudflare's free plan.
+
+## Not in this part
+
+- An AI inside Pancakemaker, or any AI cost for the server. The person's own AI does the thinking.
+- Deleting categories or panels, starting or stopping a recurring series, changing settings, or anything about the account.
+- Reading changes that a device hasn't synced yet.
+- Changes that wait in the app for approval. The AI app can already ask before it uses a tool, and `preview` shows a change without saving it.
+
+## How a person uses it
+
+1. Settings has a new "AI connection" card with the address to add to the AI app, such as `https://api.pancakemaker.com/mcp`.
+2. The AI app opens a Pancakemaker page. It shows the app's name, where access will be sent, and two choices: **Read only** (selected) or **Read and edit**.
+3. The person signs in on that page with their email and a 6-digit code. The card can show a code, or the page can email one. Then they approve.
+4. They ask their AI for something.
+5. **AI activity**, linked from the card, lists each batch: the app, the time, a one-line summary, the number of changes, and Undo. Opening a batch shows every change, before and after.
+
+The card also lists connected apps, with what each may do, when it was last used, and Disconnect.
+
+The card says plainly that a connected AI, and the company that runs it, can see the expenses and receipts it reads.
+
+## A copy that acts like a device
+
+The server stores the sync log, not the current expenses. Working out the current state takes the rules for deleted categories, generated recurring charges and undo that already run on each device. Writing those rules a second time would let the two drift apart.
+
+Instead, each connected person gets a Durable Object with its own SQLite database. It runs the same code as the app and behaves like one more device:
+
+- **To read,** it applies the log entries since its last position, then answers.
+- **To write,** it does the same, makes the change with the app's own functions, and sends the resulting entries to the log.
+
+The copy holds nothing of its own. If it's missing, damaged or out of date with the code, it's emptied and rebuilt from the log. A trial ran all of the app's migrations and applied 3,000 entries in a Durable Object without changes to that code, in about 0.1 seconds.
+
+What it doesn't do: generate recurring charges. A device does that when it's opened, on the person's own date. The overview tells the AI when a device last synced.
+
+### Shared code
+
+The database interface, migrations, queries, apply rules and change functions move from `apps/web` to a new package, `packages/ledger`, used by both the app and the server. This is a move, not a rewrite, and it's the first pull request so that it can be checked by itself. Durable Objects allow 100 values per query, so queries that take longer lists are split.
+
+## Tools
+
+Amounts are decimal strings with a currency. Lists are paged. Each tool acts only for the person who approved the connection.
+
+### Read
+
+| Tool              | Returns                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| `get_overview`    | Routes, categories, panels, tags, currencies, receipt storage left, and when a device last synced    |
+| `search_expenses` | Expenses by date, text, amount, currency, category, panel, route, tag, and with or without a receipt |
+| `get_totals`      | Totals and counts for a date range, by month, category, panel, tag or route, kept apart by currency  |
+| `get_receipt`     | A receipt's details, with the image itself, or a link that works for 15 minutes for a PDF            |
+| `list_activity`   | Recent batches and what each changed                                                                 |
+
+### Edit
+
+| Tool                   | Does                                                                                     |
+| ---------------------- | ---------------------------------------------------------------------------------------- |
+| `add_expenses`         | Adds up to 100                                                                           |
+| `update_expenses`      | Changes amount, date, description, category, panel or tags on up to 100                  |
+| `delete_expenses`      | Deletes up to 100, with their receipts                                                   |
+| `create_category`      | Adds a category to a route                                                               |
+| `start_receipt_upload` | Gives up to 50 upload links, each for one expense and one file, that work for 15 minutes |
+| `remove_receipt`       | Removes a receipt from its expense                                                       |
+| `undo_batch`           | Undoes a batch the AI made                                                               |
+
+Every edit tool takes:
+
+- `preview`: returns exactly what would change and saves nothing.
+- `batch`: continues an earlier batch, so one job made of many calls is undone together. A batch can be continued for 24 hours by the connection that started it. Without it, a new batch starts, and `summary` is required.
+
+A call saves everything or nothing. If one item is wrong, the answer says which and why.
+
+### Avoiding duplicates
+
+- **`external_id`:** an optional ID from the source, such as a transaction ID. The expense's own ID is made from it, so adding it again changes nothing and reports "already added". If the person deleted that expense, it's reported and not added back.
+- **Possible duplicates:** an expense with the same currency and amount as an existing one, within 5 days, isn't added. The call returns both and adds nothing until the AI repeats it with that item marked as allowed.
+
+### Following the app's rules
+
+- The panel is chosen as the receipt form does it when the AI doesn't name one: the category's route's default panel if the currency matches, or else an active, non-recurring panel in that currency.
+- One occurrence of a recurring charge can be edited or deleted. The first charge of a running series can't be deleted here, because that stops the series.
+- Text is limited to 500 characters. `+` in a description isn't read as a tag.
+- An edit includes the version the AI last read. If the expense changed since, that item is refused and the current one is returned.
+
+## Receipts
+
+MCP isn't suited to sending files, so `start_receipt_upload` returns links that the AI's own tools send files to. An AI app that can't send files, such as one in a browser without file access, can still do everything else.
+
+- A link accepts one file for one expense, checks type and size like the app does, and works once.
+- Uploads count toward storage. The answer includes the space left.
+- The receipt is linked when the file arrives, as part of the same batch. It can include the vendor, date and total the AI read.
+- The server can't shrink photos as the app does, so the tool asks for a JPEG up to 2,000 pixels on the long side. Larger files are accepted up to the usual 5 MB.
+- An expense that already has a receipt is refused unless the AI marks it as an extra one.
+- `external_id` works here too, so an interrupted upload can be repeated safely.
+
+Reading a receipt through `get_receipt` uses no scans.
+
+## Undo
+
+Each batch is stored on the server with the before and after of every record. It's saved in the same database transaction as the changes, so a change can't exist without its record.
+
+Undoing a batch:
+
+- deletes expenses it added, with their receipts;
+- puts back what it changed or deleted;
+- removes receipts it attached, and restores ones it removed;
+- deletes categories it created, if they're empty.
+
+Anything changed by someone else since then is kept and listed. Undo is itself a normal change, so it syncs to every device. It works for 90 days, except that receipt files are erased 30 days after removal, as they are today.
+
+Undo needs a connection, because it runs on the server. The app syncs straight after it.
+
+## Signing in and safety
+
+- Sign-in uses OAuth 2.1 through Cloudflare's `workers-oauth-provider`, which keeps connections and hashed tokens in a KV namespace.
+- The approval page is served by the API itself and can't be framed. It uses the existing sign-in codes with their existing limits, so it works on self-hosted copies without email.
+- A read-only connection isn't shown the edit tools, and the server refuses them too.
+- Connections end after 90 days without use.
+- The person's ID comes only from the verified token, never from a tool's input.
+- Text in expenses and receipts could contain instructions meant for the AI. The tools label it as data. The real protection is that the tools can't reach other people's data, can't erase anything for good, and leave a record that can be undone.
+- Limits per person: 100 items per call, 2,000 changes and 5,000 calls a day.
+- Logs hold tool names, counts and errors. They never hold descriptions, amounts or receipts.
+
+## When something fails
+
+- If the log can't be written, the copy is emptied, nothing is saved, and the AI is told to try again. If the answer was lost after saving, `list_activity` shows the batch, and `external_id` makes a repeat harmless.
+- Changes to one person's copy run one at a time.
+- A device that was offline and edited the same expense follows today's rules for two devices.
+- If a person has never synced, the tools say to sign in on a device and sync first.
+
+## Self-hosting
+
+Setup asks whether to turn on the AI connection (default no). If yes, it creates the KV namespace and adds the Durable Object and the address to the generated config. `doctor` checks them. Without them, the card is hidden and everything else works as before. The self-hosting guide explains how to turn it on later.
+
+## Moving from Wave
+
+This is the first real use, done after the release. The AI reads both Wave exports on the person's computer, and only the results go to Pancakemaker.
+
+**Exports.** `accounting.csv` has one row per transaction line. Rows in the `Expense` account group are the expenses. Receipt files are named `YYYY-MM-DD-Vendor.ext`, with `(1)`, `(2)` and so on for repeats.
+
+**Matching.** Currency and amount must be the same, with dates within 5 days. The closest dates pair first, and each expense is used once. Two equally good candidates with different names or categories are a question, not a match. So are the same amount 6 to 31 days apart, and amounts within 10% within 5 days.
+
+**Receipts.** Pair by date and vendor. When one vendor has several different charges on a day, the AI opens the receipts to tell them apart.
+
+**Order.** Compare, open the receipts for the undecided ones, show the person one summary, and wait for their answer. Then make the changes as one batch with Wave's transaction IDs as `external_id`, upload the receipts, and compare totals by category and month.
+
+**Left to the person.** Purchases that Wave records as equipment, because they may be treated differently for tax. The AI lists them and doesn't add them by itself.
+
+These steps become a short guide in the repo, so anyone leaving Wave can give it to their AI.
+
+## Testing
+
+**Shared code:** all existing web tests pass after the move, unchanged apart from import paths.
+
+**Copy and devices**
+
+- The copy and a device that applied the same log hold the same data. The existing random two-device test gains the copy as a third device.
+- A copy that's emptied and rebuilt gives the same answers.
+- A failure at each step of a write leaves no half-saved change.
+
+**Tools**
+
+- Each edit, its preview, and its undo. A preview saves nothing and matches what's then saved.
+- Undo keeps later edits by the person.
+- Repeated `external_id`, possible duplicates, stale versions, limits, and lists over 100 values.
+- The first charge of a series can't be deleted.
+
+**Safety**
+
+- One person can't read, change, undo or upload to anything of another's, including with guessed IDs and links.
+- A read-only connection can't edit. A disconnected one can't do anything.
+- Upload links expire, work once, and refuse wrong types and sizes.
+- The approval page rejects a wrong code, a reused form and an unknown app.
+
+**By hand:** connect Claude Code and one browser-based AI app to a local copy with invented data, then to the live site with a read-only connection, before any real edits.
+
+## Order of work
+
+1. Move the shared code to `packages/ledger`.
+2. The server copy, sign-in, read tools, and the Settings card.
+3. Edit tools, batches, undo, and AI activity.
+4. Receipt tools.
+5. Self-hosting, README and the guide for leaving Wave.
+
+Each is its own pull request. They're released together as 1.15.0. Then the Wave move.
