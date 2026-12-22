@@ -1,0 +1,112 @@
+import { useState, type ReactNode } from 'react'
+import { AddReceiptButton } from '../components/AddReceiptButton'
+import { Button } from '../components/Button'
+import { Card } from '../components/Card'
+import type { ReceiptRow } from '../db/receipts'
+import { useReceiptCapture } from '../hooks/useReceiptCapture'
+import { useReceipts } from '../hooks/useReceipts'
+import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
+import { formatCurrency } from '../lib/format'
+
+function describe(row: ReceiptRow): string {
+  const total = row.total !== null && row.currency ? formatCurrency(row.total, row.currency) : null
+  return [row.vendor, total, row.receipt_date].filter(Boolean).join(' · ') || 'New receipt'
+}
+
+const SCAN_NOTES = { none: 'Not scanned', failed: 'Couldn’t read this one', done: null }
+
+export function Receipts(): ReactNode {
+  const receipts = useReceipts()
+  const capture = useReceiptCapture()
+  const rows = useUnlinkedReceipts()
+  const [problem, setProblem] = useState('')
+  if (!receipts || !capture) {
+    return <p className="text-sm text-text-muted">Receipts aren’t available here.</p>
+  }
+  const { waiting, removeReceipt, retryUploads } = receipts
+  const items = [
+    ...withoutStored(waiting, rows).map((file) => ({
+      id: file.id,
+      title: file.expenseKey ? 'Receipt for an expense' : 'New receipt',
+      note: file.problem ?? 'Waiting to upload',
+      canReview: file.expenseKey === null,
+    })),
+    ...rows.map((row) => ({
+      id: row.id,
+      title: describe(row),
+      note: SCAN_NOTES[row.scan_status],
+      canReview: true,
+    })),
+  ]
+
+  async function attempt(action: () => Promise<void>, failure: string): Promise<void> {
+    setProblem('')
+    try {
+      await action()
+    } catch (error) {
+      console.error(failure, error)
+      setProblem(`${failure}. Try again.`)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="font-mono text-xl font-bold text-neon-cyan">Receipts to review</h1>
+        <AddReceiptButton />
+      </div>
+      {waiting.length > 0 && (
+        <Button
+          variant="secondary"
+          onClick={() => void attempt(retryUploads, 'Couldn’t upload your receipts')}
+        >
+          Upload now
+        </Button>
+      )}
+      {problem && (
+        <p role="alert" className="text-xs text-neon-amber">
+          {problem}
+        </p>
+      )}
+      {items.length === 0 && (
+        <p className="text-sm text-text-muted">
+          Nothing to review. Receipts you add land here until they’re with an expense.
+        </p>
+      )}
+      <ul className="space-y-2">
+        {items.map((item) => (
+          <li key={item.id}>
+            <Card className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p id={`receipt-${item.id}`} className="text-sm text-text-primary">
+                  {item.title}
+                </p>
+                {item.note && <p className="text-xs text-text-muted">{item.note}</p>}
+              </div>
+              <div className="flex gap-2">
+                {item.canReview && (
+                  <Button
+                    aria-describedby={`receipt-${item.id}`}
+                    onClick={() => capture.openReceipt(item.id)}
+                  >
+                    Review
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  className="text-red-400"
+                  aria-describedby={`receipt-${item.id}`}
+                  onClick={() =>
+                    void attempt(() => removeReceipt(item.id), 'Couldn’t remove the receipt')
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
+            </Card>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}

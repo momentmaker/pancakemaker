@@ -132,4 +132,33 @@ describe('useCommandIndex', () => {
     // #then
     expect(actions.navigate).toHaveBeenCalledWith('/lens/japan-trip')
   })
+
+  it('offers receipts only when they are available', async () => {
+    // #given
+    renderWithProviders(<Probe />, '/personal')
+    await waitFor(() => expect(items.length).toBeGreaterThan(0))
+
+    // #then
+    expect(find('Add receipt')).toBeUndefined()
+    expect(find('Receipts to review')).toBeUndefined()
+  })
+
+  it('adds a receipt and opens the tray from the palette', async () => {
+    // #given
+    const addReceipt = vi.fn()
+    function WithReceipts() {
+      items = useCommandIndex({ ...actions, addReceipt })
+      return null
+    }
+    renderWithProviders(<WithReceipts />, '/personal')
+    await waitFor(() => expect(items.length).toBeGreaterThan(0))
+
+    // #when
+    find('Add receipt').run()
+    find('Receipts to review').run()
+
+    // #then
+    expect(addReceipt).toHaveBeenCalledOnce()
+    expect(actions.navigate).toHaveBeenCalledWith('/receipts')
+  })
 })

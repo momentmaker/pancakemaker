@@ -12,6 +12,7 @@ import { Modal } from '../components/Modal'
 import { BackupCard } from '../components/BackupCard'
 import { ExportCard } from '../components/ExportCard'
 import { CloudSyncCard } from '../components/CloudSyncCard'
+import { ReceiptSettingsCard } from '../components/ReceiptSettingsCard'
 
 const PALETTE = [
   '#00ffcc',
@@ -177,6 +178,7 @@ export function Settings() {
       </Card>
 
       <CloudSyncCard />
+      <ReceiptSettingsCard />
 
       <section className="mt-7" aria-labelledby="data-tools">
         <h2 id="data-tools" className="font-mono text-base font-semibold text-text-primary">

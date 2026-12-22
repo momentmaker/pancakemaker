@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { Modal } from './Modal'
 import { Button } from './Button'
+import { AddReceiptButton } from './AddReceiptButton'
 import { FormInput, FormSelect } from './FormInput'
 import { BuyAgainPicker } from './ExpenseReviewControls'
 import { pickDefaultPanel } from '../lib/default-panel'
@@ -229,6 +230,7 @@ export function QuickAdd({
       <div className={receipt ? 'grid gap-4 sm:grid-cols-2' : ''}>
         {receipt && <aside className="space-y-3">{receipt.view}</aside>}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {!receipt && !fixedPanelId && !lockedCategoryId && <AddReceiptButton onStart={onClose} />}
           <FormInput
             id={`${formId}-amount`}
             label={receipt && knownCurrency ? `Amount (${knownCurrency})` : 'Amount'}

@@ -18,6 +18,7 @@ const RECENT_LIMIT = 50
 export interface CommandActions {
   navigate: (to: string, options?: NavigateOptions) => void
   openQuickAdd: () => void
+  addReceipt?: () => void
   openCheatsheet: () => void
   syncNow: () => void
   focusExpense: (id: string) => void
@@ -185,6 +186,24 @@ export function useCommandIndex(actions: CommandActions): CommandItem[] {
       matchText: 'Add expense new',
       run: actions.openQuickAdd,
     })
+    if (actions.addReceipt) {
+      items.push(
+        {
+          id: 'action:add-receipt',
+          group: 'Actions',
+          label: 'Add receipt',
+          matchText: 'Add receipt scan photo invoice',
+          run: actions.addReceipt,
+        },
+        {
+          id: 'route:/receipts',
+          group: 'Routes',
+          label: 'Receipts to review',
+          matchText: 'Receipts to review tray',
+          run: () => actions.navigate('/receipts'),
+        },
+      )
+    }
     items.push({
       id: 'action:export-csv',
       group: 'Actions',

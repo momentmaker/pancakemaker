@@ -1,8 +1,9 @@
 import type { Database } from '../db/interface'
 import { getCategoriesByRoute } from '../db/queries'
-import { changeReceipt } from '../db/receipts'
+import { changeReceipt, getReceipt } from '../db/receipts'
 import type { AppState } from '../hooks/useAppState'
 import { localDateString } from '../lib/month'
+import { getScanChoice } from '../lib/receipt-consent'
 import { categoryLabel, readScan } from '../lib/receipt-draft'
 import { scanReceiptFile } from './receipt-api'
 
@@ -37,4 +38,19 @@ export function scanReceipt(db: Database, app: AppState, id: string): Promise<st
   const current = running.get(id) ?? scan(db, app, id).finally(() => running.delete(id))
   running.set(id, current)
   return current
+}
+
+// For a receipt that was just added. One still waiting to upload has no row and is left for later.
+export async function scanIfChosen(
+  db: Database,
+  app: AppState,
+  id: string,
+): Promise<string | null> {
+  try {
+    if (getScanChoice(app.userId) !== 'on' || !(await getReceipt(db, id))) return null
+    return await scanReceipt(db, app, id)
+  } catch (error) {
+    console.error('Couldn’t scan the receipt', error)
+    return FAILED
+  }
 }

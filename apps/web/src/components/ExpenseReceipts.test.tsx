@@ -1,10 +1,17 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { changeReceipt, createReceipt, getExpenseReceipts } from '../db/receipts.js'
+import {
+  changeReceipt,
+  createReceipt,
+  getExpenseReceipts,
+  getReceipt,
+  getUnlinkedReceipts,
+} from '../db/receipts.js'
 import { saveNewExpense } from '../db/save-expense.js'
 import { ReceiptsProvider, useReceipts } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
+import { setScanChoice } from '../lib/receipt-consent.js'
 import { clearToken, storeToken } from '../sync/api-client.js'
 import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
@@ -21,6 +28,7 @@ let expenseId: string
 let config: unknown
 let fileStatus: number
 let uploadStatus: number
+let scanAnswer: () => Response
 
 beforeEach(async () => {
   localStorage.clear()
@@ -29,12 +37,14 @@ beforeEach(async () => {
   config = CONFIG
   fileStatus = 200
   uploadStatus = 200
+  scanAnswer = () => new Response('{"status":"unreadable"}')
   URL.createObjectURL = vi.fn(() => 'blob:receipt')
   URL.revokeObjectURL = vi.fn()
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const { pathname } = new URL(String(input))
     if (pathname === '/receipts/config')
       return config ? new Response(JSON.stringify(config)) : new Response('{}', { status: 404 })
+    if (pathname.endsWith('/scan')) return scanAnswer()
     if (pathname.endsWith('/file')) return new Response('file', { status: fileStatus })
     if (init?.method === 'PUT') return new Response('{"ok":true}', { status: uploadStatus })
     if (pathname === '/sync/pull')
@@ -329,4 +339,140 @@ describe('receipts in the expense editor', () => {
     // #then
     await waitFor(async () => expect(await waitingReceipts.get(ID)).toBeDefined())
   })
+
+  async function configLoaded(): Promise<void> {
+    const key = `pancakemaker_receipts_config:${getTestDb().state.userId}`
+    await waitFor(() => expect(localStorage.getItem(key)).not.toBeNull())
+  }
+
+  async function holdTrayReceipt(): Promise<void> {
+    const { db, state } = getTestDb()
+    await createReceipt(db, state.userId, {
+      id: ID,
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 4,
+    })
+  }
+
+  async function openTray(): Promise<HTMLElement> {
+    fireEvent.click(await screen.findByText('Use one from Receipts to review'))
+    return screen.findByRole('button', { name: /^Attach/ })
+  }
+
+  it('attaches a receipt from the tray', async () => {
+    // #given
+    await holdTrayReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await openTray())
+
+    // #then
+    await waitFor(async () =>
+      expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1),
+    )
+  })
+
+  it('takes a tray receipt back off the expense with Undo', async () => {
+    // #given
+    await holdTrayReceipt()
+    show()
+
+    // #when
+    fireEvent.click(await openTray())
+    fireEvent.click(await screen.findByRole('button', { name: /undo/i }))
+
+    // #then
+    await waitFor(async () => expect(await getUnlinkedReceipts(getTestDb().db)).toHaveLength(1))
+  })
+
+  it('doesn’t take a tray receipt that was attached elsewhere meanwhile', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await holdTrayReceipt()
+    show()
+    const attach = await openTray()
+    await changeReceipt(db, state.userId, ID, { expense_key: 'another-expense' })
+
+    // #when
+    fireEvent.click(attach)
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toMatch(/already attached/)
+    expect((await getReceipt(db, ID))!.expense_key).toBe('another-expense')
+  })
+
+  it('doesn’t attach a tray receipt that was removed meanwhile', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await holdTrayReceipt()
+    show()
+    const attach = await openTray()
+    await changeReceipt(db, state.userId, ID, { deleted_at: '2026-01-06T00:00:00.000Z' })
+
+    // #when
+    fireEvent.click(attach)
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toMatch(/was removed/)
+    expect((await getReceipt(db, ID))!.expense_key).toBeNull()
+  })
+
+  it('attaches once when Attach is tapped twice', async () => {
+    // #given
+    await holdTrayReceipt()
+    show()
+    const attach = await openTray()
+
+    // #when
+    fireEvent.click(attach)
+    fireEvent.click(attach)
+    await screen.findByRole('button', { name: /undo/i })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+    // #then
+    const updates = await getTestDb().db.query(
+      "SELECT * FROM sync_log WHERE table_name = 'receipts' AND action = 'update'",
+    )
+    expect(updates).toHaveLength(1)
+  })
+
+  it('says why an attached receipt wasn’t scanned', async () => {
+    // #given
+    config = { ...CONFIG, scanning: true }
+    setScanChoice(getTestDb().state.userId, 'on')
+    scanAnswer = () =>
+      new Response(JSON.stringify({ error: 'No scans left this month', code: 'scan_limit' }), {
+        status: 429,
+      })
+    show()
+    await configLoaded()
+
+    // #when
+    choosePdf(await screen.findByLabelText('Add receipt'))
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toBe('No scans left this month')
+  })
+
+  it.each([null, 'off'] as const)(
+    'sends nothing to be scanned when the choice is %s',
+    async (choice) => {
+      // #given
+      config = { ...CONFIG, scanning: true }
+      if (choice) setScanChoice(getTestDb().state.userId, choice)
+      show()
+      await configLoaded()
+
+      // #when
+      choosePdf(await screen.findByLabelText('Add receipt'))
+      await screen.findByRole('button', { name: 'Remove receipt' })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+      // #then
+      const paths = vi.mocked(fetch).mock.calls.map(([input]) => String(input))
+      expect(paths.filter((path) => path.endsWith('/scan'))).toEqual([])
+    },
+  )
 })
