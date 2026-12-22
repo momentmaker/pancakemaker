@@ -107,7 +107,7 @@ unset ANTHROPIC_API_KEY
 
 **To stop automatic reading for everyone**, delete the `ANTHROPIC_API_KEY` secret in the Cloudflare dashboard (**Workers & Pages** → your Worker → **Settings** → **Variables and Secrets**), and delete the `receiptScanning` line from `.selfhost.json`.
 
-**To turn receipts off**, delete the `receiptsBucket` and `receiptScanning` lines from `.selfhost.json` (keep it valid JSON), then run `npm run setup -- --yes`. The app hides receipts, but the files stay in the R2 bucket and your Anthropic key stays on the Worker, unused. To turn receipts back on, run `npm run setup -- --with-receipts --use-existing`. Add `--with-scanning` for automatic reading, and `--receipts-bucket` if you had chosen another bucket name.
+**To turn receipts off**, delete the `receiptsBucket` and `receiptScanning` lines from `.selfhost.json` (keep it valid JSON), then run `npm run setup -- --yes`. The app hides receipts, but the files stay in the R2 bucket and your Anthropic key stays on the Worker, unused. To turn receipts back on, run `npm run setup -- --with-receipts --use-existing`. Add `--with-scanning` for automatic reading, and `--receipts-bucket` if you had chosen another bucket name. If you had changed the limits, pass `--scans-per-month` and `--receipt-storage-mb` again too.
 
 ## Optional: your own domain
 
