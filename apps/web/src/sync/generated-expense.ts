@@ -36,7 +36,7 @@ export async function applyGeneratedExpense(db: Database, row: ExpenseRow): Prom
   )
   if (existing) {
     if (existing.id !== row.id || !isUntouched(existing)) return
-    if (isUntouched(row) && row.created_at >= existing.created_at) return
+    if (isUntouched(row) && row.created_at > existing.created_at) return
   }
 
   const values = { ...row, ...(await placeFor(db, row, original)) }

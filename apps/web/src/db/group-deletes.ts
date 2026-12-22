@@ -83,7 +83,7 @@ export async function removeExpenseWithGroup(
 ): Promise<void> {
   if (await skipOccurrence(db, id, groupId)) return
   const removed = `SELECT id FROM expenses
-    WHERE source_expense_id = ? AND (category_id = ? OR panel_id = ?)`
+    WHERE source_expense_id = ? AND (category_id = ? OR panel_id = ? OR deleted_at IS NOT NULL)`
   const params = [id, groupId, groupId]
   await db.execute(`DELETE FROM expense_tags WHERE expense_id IN (${removed})`, params)
   await db.execute(`DELETE FROM expenses WHERE id IN (${removed})`, params)

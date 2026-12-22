@@ -252,6 +252,37 @@ describe('occurrences generated on two devices', () => {
     expect(await laptop.db.query('SELECT id FROM categories WHERE id = ?', [bills])).toEqual([])
   })
 
+  it('agrees where a series is when its category was deleted elsewhere first', async () => {
+    // #given
+    const laptop = await signedInDevice()
+    const phone = await signedInDevice()
+    const [place] = await laptop.db.query<{ panel: string; from: string; to: string }>(
+      `SELECT p.id AS panel, MIN(c.id) AS "from", MAX(c.id) AS "to"
+       FROM panels p JOIN categories c ON c.route_id = p.route_id
+       WHERE p.recurrence_type = 'monthly' GROUP BY p.id LIMIT 1`,
+    )
+    await deleteGroup(laptop.db, USER.id, 'categories', place.from, place.to)
+    await sync(laptop)
+    await nextMoment()
+
+    // #when
+    await saveNewExpense(phone.db, USER.id, {
+      panelId: place.panel,
+      categoryId: place.from,
+      amount: 5000,
+      currency: 'USD',
+      date: '2026-10-05',
+    })
+    await generateRecurringExpenses(phone.db, TODAY)
+    await sync(phone)
+    await sync(laptop)
+
+    // #then
+    const places = (device: Device): Promise<unknown[]> =>
+      device.db.query('SELECT date, category_id FROM expenses ORDER BY date')
+    expect(await places(phone)).toEqual(await places(laptop))
+  })
+
   it('does not add a second charge for a date that has one under an older ID', async () => {
     // #given
     const { laptop } = await deviceWithSeries()
@@ -296,5 +327,32 @@ describe('an occurrence deleted together with its category', () => {
     expect(await charges(laptop)).toEqual(expected)
     expect(await charges(phone)).toEqual(expected)
     expect(await charges(tablet)).toEqual(expected)
+  })
+
+  it('stays deleted with its series when another device moved the first charge', async () => {
+    // #given
+    const { laptop, bills, food } = await deviceWithSeries()
+    const phone = await signedInDevice()
+    await deleteGroup(laptop.db, USER.id, 'categories', bills)
+    const [root] = await phone.db.query<ExpenseRow>(
+      'SELECT * FROM expenses WHERE source_expense_id IS NULL',
+    )
+    await editExpense(phone.db, USER.id, (await getEditableExpense(phone.db, USER.id, root.id))!, {
+      panelId: root.panel_id,
+      categoryId: food,
+      amount: root.amount,
+      date: root.date,
+      description: 'power',
+    })
+
+    // #when
+    await sync(laptop)
+    await nextMoment()
+    await sync(phone)
+    await sync(laptop)
+
+    // #then
+    expect(await charges(laptop)).toEqual([])
+    expect(await charges(phone)).toEqual([])
   })
 })
