@@ -67,10 +67,11 @@ export function restoreSignIn(snapshot: SignInSnapshot): void {
   restoreItem(USER_EMAIL_KEY, snapshot.email)
 }
 
-export const RECOVERED_TABLES = ['expense_reviews', 'receipts'] as const
+export const RECOVERED_TABLES = ['expenses', 'expense_reviews', 'receipts'] as const
 export type RecoveredTable = (typeof RECOVERED_TABLES)[number]
 
 const HISTORY_KEYS: Record<RecoveredTable, string> = {
+  expenses: 'pancakemaker_occurrence_history',
   expense_reviews: 'pancakemaker_review_history',
   receipts: 'pancakemaker_receipt_history',
 }

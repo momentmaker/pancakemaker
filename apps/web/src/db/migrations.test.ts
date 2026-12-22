@@ -150,7 +150,7 @@ describe('migrations', () => {
         source_expense_id: root.id,
         date: '2026-11-05',
         deleted_at: '2026-11-23T00:00:00.000Z',
-        generated: true,
+        generated: 'before-update',
         userId,
       },
     ])

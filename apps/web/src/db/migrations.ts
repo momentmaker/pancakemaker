@@ -243,7 +243,7 @@ export const migrations: Migration[] = [
           'recurrence_type', e.recurrence_type, 'recurrence_day', e.recurrence_day,
           'recurrence_end_date', e.recurrence_end_date,
           'source_expense_id', e.source_expense_id, 'created_at', e.created_at,
-          'updated_at', e.updated_at, 'deleted_at', e.deleted_at, 'generated', json('true')
+          'updated_at', e.updated_at, 'deleted_at', e.deleted_at, 'generated', 'before-update'
         ),
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       FROM expenses e

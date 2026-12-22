@@ -3,6 +3,10 @@ import { createTestDatabase } from '../db/test-db.js'
 import { runMigrations } from '../db/migrations.js'
 import { seedDefaultData } from '../db/seed.js'
 import type { Database } from '../db/interface.js'
+import { editExpense, getEditableExpense, type EditableExpense } from '../db/expense-actions.js'
+import { createCategory, logSyncEntry, type ExpenseRow } from '../db/queries.js'
+import { generateRecurringExpenses } from '../db/recurring-generator.js'
+import { saveNewExpense } from '../db/save-expense.js'
 import { reconcileAfterAuth } from './reconcile.js'
 import { createSyncEngine } from './sync-engine.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
@@ -67,4 +71,69 @@ export function setUpFakeServer(): FakeSyncServer {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   vi.spyOn(console, 'log').mockImplementation(() => {})
   return installFakeSyncServer()
+}
+
+export const TODAY = '2026-12-22'
+
+export async function deviceWithSeries(): Promise<{
+  laptop: Device
+  bills: string
+  food: string
+}> {
+  const laptop = await signedInDevice()
+  const [panel] = await laptop.db.query<{ id: string; route_id: string }>(
+    `SELECT p.id, p.route_id FROM panels p JOIN routes r ON r.id = p.route_id
+     WHERE r.type = 'personal' AND p.recurrence_type = 'monthly'`,
+  )
+  const add = async (name: string): Promise<string> => {
+    const category = await createCategory(laptop.db, panel.route_id, name, '#fff', 50)
+    await logSyncEntry(laptop.db, USER.id, 'categories', category.id, 'create', { ...category })
+    return category.id
+  }
+  const bills = await add('Bills')
+  const food = await add('Food')
+  await saveNewExpense(laptop.db, USER.id, {
+    panelId: panel.id,
+    categoryId: bills,
+    amount: 5000,
+    currency: 'USD',
+    date: '2026-10-05',
+    description: 'power',
+    isRecurring: true,
+    recurrenceType: 'monthly',
+    recurrenceDay: 5,
+  })
+  await generateRecurringExpenses(laptop.db, TODAY)
+  await sync(laptop)
+  return { laptop, bills, food }
+}
+
+export async function occurrence(device: Device, date: string): Promise<EditableExpense> {
+  const [row] = await device.db.query<ExpenseRow>(
+    'SELECT * FROM expenses WHERE date = ? AND source_expense_id IS NOT NULL',
+    [date],
+  )
+  return (await getEditableExpense(device.db, USER.id, row.id))!
+}
+
+export async function changeOccurrence(
+  device: Device,
+  date: string,
+  change: { amount?: number; categoryId?: string },
+): Promise<void> {
+  const expense = await occurrence(device, date)
+  await editExpense(device.db, USER.id, expense, {
+    panelId: expense.panel_id,
+    categoryId: change.categoryId ?? expense.category_id,
+    amount: change.amount ?? expense.amount,
+    date,
+    description: expense.description ?? '',
+  })
+}
+
+export async function liveCharges(device: Device): Promise<string[]> {
+  const rows = await device.db.query<ExpenseRow>(
+    'SELECT * FROM expenses WHERE deleted_at IS NULL ORDER BY date',
+  )
+  return rows.map((row) => `${row.date} ${row.amount}`)
 }

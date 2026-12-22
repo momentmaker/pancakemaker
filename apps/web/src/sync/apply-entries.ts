@@ -48,8 +48,14 @@ export async function applyRemoteEntry(
   }
 
   if (generated) {
-    await applyGeneratedExpense(db, payload as unknown as ExpenseRow)
+    await applyGeneratedExpense(db, payload as unknown as ExpenseRow, generated === 'before-update')
     return
+  }
+
+  // A tag added before the first sign-in names the user its device had then.
+  if (table === 'tags' && payload.user_id !== undefined) {
+    const [user] = await db.query<{ id: string }>('SELECT id FROM users LIMIT 1')
+    payload.user_id = user.id
   }
 
   if (table === 'expenses' && entry.action !== 'delete') {

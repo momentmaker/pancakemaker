@@ -57,6 +57,19 @@ describe('tags on another device', () => {
     expect(await tagsOf(laptop, expense)).toEqual(['deductible'])
   })
 
+  it('shows a tag added before the first sign-in to a new account', async () => {
+    // #given
+    const laptop = await localDevice()
+    const expense = await saveTagged(laptop)
+    await signIn(laptop)
+
+    // #when
+    const phone = await signedInDevice()
+
+    // #then
+    expect(await tagsOf(phone, expense)).toEqual(['deductible'])
+  })
+
   it('shows a tag restored from a backup', async () => {
     // #given
     const old = await localDevice()

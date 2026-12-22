@@ -1,69 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import {
-  getEditableExpense,
-  editExpense,
-  removeExpense,
-  type EditableExpense,
-} from '../db/expense-actions.js'
+import { editExpense, getEditableExpense, removeExpense } from '../db/expense-actions.js'
 import { deleteGroup } from '../db/group-deletes.js'
 import { tagExpense } from '../db/lenses.js'
 import { createCategory, logSyncEntry, type ExpenseRow } from '../db/queries.js'
 import { generateRecurringExpenses } from '../db/recurring-generator.js'
 import { saveNewExpense } from '../db/save-expense.js'
 import {
+  changeOccurrence,
+  deviceWithSeries,
+  liveCharges,
   nextMoment,
+  occurrence,
   setUpFakeServer,
   signedInDevice,
   sync,
+  TODAY,
   USER,
   type Device,
 } from './test-devices.js'
 
-const TODAY = '2026-12-22'
-
-async function deviceWithSeries(): Promise<{ laptop: Device; bills: string; food: string }> {
-  const laptop = await signedInDevice()
-  const [panel] = await laptop.db.query<{ id: string; route_id: string }>(
-    `SELECT p.id, p.route_id FROM panels p JOIN routes r ON r.id = p.route_id
-     WHERE r.type = 'personal' AND p.recurrence_type = 'monthly'`,
-  )
-  const add = async (name: string): Promise<string> => {
-    const category = await createCategory(laptop.db, panel.route_id, name, '#fff', 50)
-    await logSyncEntry(laptop.db, USER.id, 'categories', category.id, 'create', { ...category })
-    return category.id
-  }
-  const bills = await add('Bills')
-  const food = await add('Food')
-  await saveNewExpense(laptop.db, USER.id, {
-    panelId: panel.id,
-    categoryId: bills,
-    amount: 5000,
-    currency: 'USD',
-    date: '2026-10-05',
-    description: 'power',
-    isRecurring: true,
-    recurrenceType: 'monthly',
-    recurrenceDay: 5,
-  })
-  await generateRecurringExpenses(laptop.db, TODAY)
-  await sync(laptop)
-  return { laptop, bills, food }
-}
-
-async function occurrence(device: Device, date: string): Promise<EditableExpense> {
-  const [row] = await device.db.query<ExpenseRow>(
-    'SELECT * FROM expenses WHERE date = ? AND source_expense_id IS NOT NULL',
-    [date],
-  )
-  return (await getEditableExpense(device.db, USER.id, row.id))!
-}
-
 async function charges(device: Device): Promise<string[]> {
   await generateRecurringExpenses(device.db, TODAY)
-  const rows = await device.db.query<ExpenseRow>(
-    'SELECT * FROM expenses WHERE deleted_at IS NULL ORDER BY date',
-  )
-  return rows.map((row) => `${row.date} ${row.amount}`)
+  return liveCharges(device)
 }
 
 beforeEach(() => {
@@ -355,4 +313,23 @@ describe('an occurrence deleted together with its category', () => {
     expect(await charges(laptop)).toEqual([])
     expect(await charges(phone)).toEqual([])
   })
+})
+
+it('does not bring back a charge generated before its series was deleted elsewhere', async () => {
+  // #given
+  const { laptop, bills, food } = await deviceWithSeries()
+  await changeOccurrence(laptop, '2026-11-05', { categoryId: food })
+  await sync(laptop)
+  const phone = await signedInDevice()
+  await generateRecurringExpenses(phone.db, '2027-01-22')
+
+  // #when
+  await deleteGroup(laptop.db, USER.id, 'categories', bills)
+  await sync(laptop)
+  await nextMoment()
+  for (const device of [phone, laptop]) await sync(device)
+
+  // #then
+  expect(await liveCharges(phone)).toEqual(['2026-11-05 5000'])
+  expect(await liveCharges(laptop)).toEqual(['2026-11-05 5000'])
 })
