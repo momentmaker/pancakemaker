@@ -1,5 +1,5 @@
 import type { Database } from './interface.js'
-import type { ExpenseRow, PanelRow } from './queries.js'
+import { logSyncEntry, type ExpenseRow, type PanelRow } from './queries.js'
 import { unlinkReceiptsFromExpenses } from './receipts.js'
 
 const MAX_STORED_RECURRENCE_DAY = 28
@@ -91,6 +91,32 @@ function latestLiveOccurrence(original: ExpenseRow, copies: ExpenseRow[]): Expen
     .reduce((latest, c) => (c.date > latest.date ? c : latest), original)
 }
 
+async function logGeneratedExpense(db: Database, userId: string, id: string): Promise<void> {
+  const [row] = await db.query<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', [id])
+  await logSyncEntry(db, userId, 'expenses', id, 'create', { ...row, generated: true })
+}
+
+// Every device sends the occurrences it generated, so one that arrives must not replace a
+// row that may have been edited or deleted since. Rows from before deterministic ids have
+// another id for the same date.
+export async function needsGeneratedExpense(
+  db: Database,
+  occurrence: Pick<ExpenseRow, 'source_expense_id' | 'date'>,
+): Promise<boolean> {
+  const { source_expense_id: originalId, date } = occurrence
+  const [original] = await db.query<Pick<ExpenseRow, 'recurrence_end_date'>>(
+    'SELECT recurrence_end_date FROM expenses WHERE id = ?',
+    [originalId],
+  )
+  if (!original) return false
+  if (original.recurrence_end_date !== null && date > original.recurrence_end_date) return false
+  const existing = await db.query(
+    'SELECT id FROM expenses WHERE source_expense_id = ? AND date = ?',
+    [originalId, date],
+  )
+  return existing.length === 0
+}
+
 export async function generateRecurringExpenses(
   db: Database,
   today: string = todayString(),
@@ -105,6 +131,10 @@ export async function generateRecurringExpenses(
   await db.transaction(async (db) => {
     for (const panel of recurringPanels) {
       const recurrenceType = panel.recurrence_type as 'monthly' | 'annual'
+      const [route] = await db.query<{ user_id: string }>(
+        'SELECT user_id FROM routes WHERE id = ?',
+        [panel.route_id],
+      )
 
       const originals = await db.query<ExpenseRow>(
         'SELECT * FROM expenses WHERE panel_id = ? AND source_expense_id IS NULL AND deleted_at IS NULL',
@@ -128,10 +158,6 @@ export async function generateRecurringExpenses(
             await db.execute(
               'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE source_expense_id = ? AND date > ? AND deleted_at IS NULL',
               [timestamp, timestamp, original.id, endDate],
-            )
-            const [route] = await db.query<{ user_id: string }>(
-              'SELECT user_id FROM routes WHERE id = ?',
-              [panel.route_id],
             )
             await unlinkReceiptsFromExpenses(db, route.user_id, pastEnd)
           }
@@ -180,6 +206,7 @@ export async function generateRecurringExpenses(
               timestamp,
             ],
           )
+          await logGeneratedExpense(db, route.user_id, id)
           generated++
         }
       }

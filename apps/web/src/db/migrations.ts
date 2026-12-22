@@ -227,6 +227,31 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 8,
+    name: 'log-generated-expenses',
+    sql: `
+      INSERT INTO sync_log (id, user_id, table_name, record_id, action, payload, local_timestamp)
+      SELECT
+        printf('%013d-%06d-', strftime('%s', 'now') * 1000, ROW_NUMBER() OVER (ORDER BY e.date, e.id))
+          || lower(hex(randomblob(16))),
+        r.user_id, 'expenses', e.id, 'create',
+        json_object(
+          'id', e.id, 'panel_id', e.panel_id, 'category_id', e.category_id,
+          'amount', e.amount, 'currency', e.currency, 'date', e.date,
+          'description', e.description, 'is_recurring', e.is_recurring,
+          'recurrence_type', e.recurrence_type, 'recurrence_day', e.recurrence_day,
+          'recurrence_end_date', e.recurrence_end_date,
+          'source_expense_id', e.source_expense_id, 'created_at', e.created_at,
+          'updated_at', e.updated_at, 'deleted_at', e.deleted_at, 'generated', json('true')
+        ),
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      FROM expenses e
+      JOIN panels p ON p.id = e.panel_id
+      JOIN routes r ON r.id = p.route_id
+      WHERE e.source_expense_id IS NOT NULL;
+    `,
+  },
 ]
 
 const MIGRATION_TABLE_SQL = `

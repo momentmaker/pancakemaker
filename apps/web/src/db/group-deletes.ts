@@ -54,6 +54,25 @@ export async function ensureGroupExists(
   )
 }
 
+// The generator skips a date that has a deleted occurrence, so one whose series continues
+// outside the group is kept as deleted, next to the first expense of its series.
+async function skipOccurrence(db: Database, id: string, groupId: string): Promise<boolean> {
+  const [original] = await db.query<{ category_id: string; panel_id: string }>(
+    `SELECT original.category_id, original.panel_id
+     FROM expenses occurrence JOIN expenses original ON original.id = occurrence.source_expense_id
+     WHERE occurrence.id = ? AND original.category_id != ? AND original.panel_id != ?`,
+    [id, groupId, groupId],
+  )
+  if (!original) return false
+  await softDeleteExpense(db, id)
+  await db.execute('UPDATE expenses SET category_id = ?, panel_id = ? WHERE id = ?', [
+    original.category_id,
+    original.panel_id,
+    id,
+  ])
+  return true
+}
+
 // Deleting a group can't be undone, so its expenses are removed for good, and a change
 // made elsewhere before the delete arrived can't bring one back. Each device generates its
 // own occurrences of a series, so those in the group go with the first expense.
@@ -62,6 +81,7 @@ export async function removeExpenseWithGroup(
   id: string,
   groupId: string,
 ): Promise<void> {
+  if (await skipOccurrence(db, id, groupId)) return
   const removed = `SELECT id FROM expenses
     WHERE source_expense_id = ? AND (category_id = ? OR panel_id = ?)`
   const params = [id, groupId, groupId]

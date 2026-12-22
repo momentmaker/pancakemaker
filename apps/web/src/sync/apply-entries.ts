@@ -1,6 +1,9 @@
 import type { Database } from '../db/interface.js'
 import { applyExpenseReview, type ExpenseReviewRecord } from '../db/expense-reviews.js'
 import { removeExpenseWithGroup } from '../db/group-deletes.js'
+import { clearOtherDefaultPanels } from '../db/panel-changes.js'
+import type { ExpenseRow } from '../db/queries.js'
+import { needsGeneratedExpense } from '../db/recurring-generator.js'
 import type { SyncPullEntry } from './api-client.js'
 import {
   applyGroupDeleteEntry,
@@ -33,7 +36,7 @@ export async function applyRemoteEntry(
   db: Database,
   entry: Pick<SyncPullEntry, 'payload' | 'table_name' | 'record_id' | 'action'>,
 ): Promise<void> {
-  const payload = JSON.parse(entry.payload) as Record<string, unknown>
+  const { generated, ...payload } = JSON.parse(entry.payload) as Record<string, unknown>
   const table = entry.table_name
 
   if (table === 'expense_reviews') {
@@ -43,6 +46,8 @@ export async function applyRemoteEntry(
     })
     return
   }
+
+  if (generated && !(await needsGeneratedExpense(db, payload as unknown as ExpenseRow))) return
 
   if (table === 'expenses' && entry.action !== 'delete') {
     await ensureExpenseGroups(db, entry, payload)
@@ -56,12 +61,16 @@ export async function applyRemoteEntry(
       cols.map((k) => payload[k] as unknown),
     )
   } else if (entry.action === 'update') {
-    const { id, ...rest } = payload
+    // Older versions sent some panel changes without the id.
+    const { id = entry.record_id, ...rest } = payload
     const sets = Object.keys(rest)
       .map((k) => `${k} = ?`)
       .join(', ')
-    if (sets && id) {
+    if (sets) {
       await db.execute(`UPDATE ${table} SET ${sets} WHERE id = ?`, [...Object.values(rest), id])
+    }
+    if (table === 'panels' && rest.is_default === 1) {
+      await clearOtherDefaultPanels(db, entry.record_id)
     }
   } else if (entry.action === 'delete') {
     if (table === 'expenses' && typeof payload.deletedWith === 'string') {

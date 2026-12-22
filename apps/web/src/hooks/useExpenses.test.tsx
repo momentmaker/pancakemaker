@@ -166,7 +166,7 @@ describe('useExpenses', () => {
       ),
       remaining: result.current.expenses.map((e) => e.date),
     }).toEqual({
-      entries: ['update:original', 'delete:copy', 'delete:copy'],
+      entries: ['create:copy', 'create:copy', 'update:original', 'delete:copy', 'delete:copy'],
       remaining: ['2026-01-01'],
     })
   })

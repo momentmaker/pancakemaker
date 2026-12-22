@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createTestDatabase } from './test-db.js'
 import { migrations, runMigrations } from './migrations.js'
+import { createExpense } from './queries.js'
+import { generateRecurringExpenses } from './recurring-generator.js'
+import { seedDefaultData } from './seed.js'
 import type { Database } from './interface.js'
 
 describe('migrations', () => {
@@ -12,7 +15,7 @@ describe('migrations', () => {
 
   it('creates all tables on first run', async () => {
     const count = await runMigrations(db)
-    expect(count).toBe(7)
+    expect(count).toBe(8)
 
     const tables = await db.query<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
@@ -45,7 +48,7 @@ describe('migrations', () => {
     const records = await db.query<{ version: number; name: string }>(
       'SELECT version, name FROM schema_migrations',
     )
-    expect(records).toHaveLength(7)
+    expect(records).toHaveLength(8)
     expect(records[0].version).toBe(1)
     expect(records[0].name).toBe('initial-schema')
     expect(records[1].version).toBe(2)
@@ -105,5 +108,52 @@ describe('migrations', () => {
 
     // #then
     expect(await db.query('SELECT * FROM receipts')).toEqual([])
+  })
+
+  it('logs occurrences generated before they were synced', async () => {
+    // #given
+    await runMigrations(db)
+    const { userId, personalRouteId } = await seedDefaultData(db, 'user@example.com')
+    const [panel] = await db.query<{ id: string }>(
+      "SELECT id FROM panels WHERE route_id = ? AND recurrence_type = 'monthly'",
+      [personalRouteId],
+    )
+    const [category] = await db.query<{ id: string }>(
+      'SELECT id FROM categories WHERE route_id = ? LIMIT 1',
+      [personalRouteId],
+    )
+    const root = await createExpense(db, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 5000,
+      currency: 'USD',
+      date: '2026-10-05',
+    })
+    await generateRecurringExpenses(db, '2026-11-22')
+    await db.execute('UPDATE expenses SET deleted_at = ? WHERE source_expense_id IS NOT NULL', [
+      '2026-11-23T00:00:00.000Z',
+    ])
+    await db.execute('DELETE FROM sync_log')
+    await db.execute('DELETE FROM schema_migrations WHERE version = 8')
+
+    // #when
+    await runMigrations(db)
+
+    // #then
+    const entries = await db.query<{ id: string; user_id: string; payload: string }>(
+      "SELECT * FROM sync_log WHERE table_name = 'expenses' AND action = 'create'",
+    )
+    expect(
+      entries.map((entry) => ({ ...JSON.parse(entry.payload), userId: entry.user_id })),
+    ).toMatchObject([
+      {
+        source_expense_id: root.id,
+        date: '2026-11-05',
+        deleted_at: '2026-11-23T00:00:00.000Z',
+        generated: true,
+        userId,
+      },
+    ])
+    expect(entries[0].id).toMatch(/^\d{13}-\d{6}-/)
   })
 })

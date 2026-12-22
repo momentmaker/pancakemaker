@@ -5,6 +5,7 @@ import { useAppState } from '../hooks/useAppState'
 import { useRoutePrefix } from '../demo/demo-context'
 import { useExpenses } from '../hooks/useExpenses'
 import { useUndo } from '../hooks/useUndo'
+import { useSync } from '../sync/SyncContext'
 import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
 import { useCategories } from '../hooks/useCategories'
 import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
@@ -12,15 +13,14 @@ import { useMonthScrub } from '../hooks/useMonthScrub'
 import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths } from '../lib/month'
 import {
-  updatePanel,
   getPanelsByRoute,
   getPanelMonthlyTrend,
-  logSyncEntry,
   type PanelRow,
   type CategoryRow,
   type MonthlyTotal,
   type ExpenseRow as Expense,
 } from '../db/queries'
+import { changePanel, type PanelChanges } from '../db/panel-changes'
 import { deleteGroup, getPanelForKeptExpenses } from '../db/group-deletes'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Badge } from '../components/Badge'
@@ -46,6 +46,8 @@ export function PanelDetail() {
   const { userId, personalRouteId, businessRouteId } = useAppState()
   const routeId = routeType === 'personal' ? personalRouteId : businessRouteId
   const db = useDatabase()
+  const { triggerSync, markPending, tableVersions } = useSync()
+  const panelVersion = tableVersions['panels'] ?? 0
 
   const [panel, setPanel] = useState<PanelRow | null>(null)
   const { month, setMonth } = useBrowsingMonth()
@@ -86,7 +88,7 @@ export function PanelDetail() {
     }
     loadPanel()
     loadCategories()
-  }, [panelId, db, loadCategories])
+  }, [panelId, db, loadCategories, panelVersion])
 
   useEffect(() => {
     load()
@@ -229,44 +231,35 @@ export function PanelDetail() {
     requestAnimationFrame(() => inputRef.current?.select())
   }, [panel])
 
+  const change = useCallback(
+    async (changes: PanelChanges) => {
+      const updated = await changePanel(db, userId, panelId!, changes)
+      if (!updated) return
+      setPanel(updated)
+      markPending()
+      triggerSync()
+    },
+    [db, userId, panelId, markPending, triggerSync],
+  )
+
   const saveName = useCallback(async () => {
     if (!panel || !editName.trim() || editName.trim() === panel.name) {
       setEditing(false)
       return
     }
-    const updated = await updatePanel(db, panel.id, { name: editName.trim() })
-    if (updated) {
-      setPanel(updated)
-      await logSyncEntry(db, userId, 'panels', panel.id, 'update', { name: editName.trim() })
-    }
+    await change({ name: editName.trim() })
     setEditing(false)
-  }, [db, userId, panel, editName])
+  }, [panel, editName, change])
 
   const handleSetDefault = useCallback(async () => {
     if (!panel || panel.is_default === 1) return
-    await db.transaction(async (db) => {
-      await db.execute('UPDATE panels SET is_default = 0, updated_at = ? WHERE route_id = ?', [
-        new Date().toISOString(),
-        routeId,
-      ])
-      await db.execute('UPDATE panels SET is_default = 1, updated_at = ? WHERE id = ?', [
-        new Date().toISOString(),
-        panel.id,
-      ])
-    })
-    setPanel((prev) => (prev ? { ...prev, is_default: 1 } : prev))
-    await logSyncEntry(db, userId, 'panels', panel.id, 'update', { is_default: 1 })
-  }, [db, userId, panel, routeId])
+    await change({ is_default: 1 })
+  }, [panel, change])
 
   const handleArchiveToggle = useCallback(async () => {
     if (!panel) return
-    const newValue = panel.is_archived === 1 ? 0 : 1
-    const updated = await updatePanel(db, panel.id, { is_archived: newValue })
-    if (updated) {
-      setPanel(updated)
-      await logSyncEntry(db, userId, 'panels', panel.id, 'update', { is_archived: newValue })
-    }
-  }, [db, userId, panel])
+    await change({ is_archived: panel.is_archived === 1 ? 0 : 1 })
+  }, [panel, change])
 
   const handleOpenDelete = useCallback(async () => {
     const allPanels = await getPanelsByRoute(db, routeId, true)
@@ -280,10 +273,12 @@ export function PanelDetail() {
       const target = keepExpenses ? await getPanelForKeptExpenses(db, panel) : null
       if (target === undefined) return
       await deleteGroup(db, userId, 'panels', panel.id, target?.id)
+      markPending()
+      triggerSync()
       setShowDeleteModal(false)
       navigate(`${prefix}/${routeType}`)
     },
-    [db, userId, panel, routeType, navigate, prefix],
+    [db, userId, panel, routeType, navigate, prefix, markPending, triggerSync],
   )
 
   if (!panel) {
