@@ -17,6 +17,7 @@ import {
   type StopRecurringResult,
 } from '../db/recurring-generator.js'
 import { tagExpense, untagExpense, getTagsForExpenses } from '../db/lenses.js'
+import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from '../db/receipts.js'
 import { saveNewExpense, type NewExpenseInput } from '../db/save-expense.js'
 import { splitTags } from '../lib/keyboard/capture.js'
 import { useAppState } from './useAppState.js'
@@ -167,9 +168,12 @@ export function useExpenses(params: UseExpensesParams | string) {
 
   const remove = useCallback(
     async (id: string) => {
-      await softDeleteExpense(db, id)
+      await db.transaction(async (tx) => {
+        await softDeleteExpense(tx, id)
+        await removeReceiptsWithExpenses(tx, userId, [id])
+        await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
+      })
       setExpenses((prev) => prev.filter((e) => e.id !== id))
-      await logSyncEntry(db, userId, 'expenses', id, 'delete', { id })
       markPending()
       triggerSync()
     },
@@ -178,13 +182,22 @@ export function useExpenses(params: UseExpensesParams | string) {
 
   const restore = useCallback(
     async (id: string) => {
-      const restored = await restoreExpense(db, id)
-      if (!restored) return
-      await logSyncEntry(db, userId, 'expenses', id, 'update', {
-        id,
-        deleted_at: null,
-        updated_at: restored.updated_at,
+      let restored: ExpenseRow | null = null
+      await db.transaction(async (tx) => {
+        const [removed] = await tx.query<Pick<ExpenseRow, 'deleted_at'>>(
+          'SELECT deleted_at FROM expenses WHERE id = ?',
+          [id],
+        )
+        restored = await restoreExpense(tx, id)
+        if (!restored) return
+        await restoreReceiptsWithExpenses(tx, userId, [id], removed.deleted_at)
+        await logSyncEntry(tx, userId, 'expenses', id, 'update', {
+          id,
+          deleted_at: null,
+          updated_at: restored.updated_at,
+        })
       })
+      if (!restored) return
       markPending()
       triggerSync()
       await load()
@@ -194,18 +207,22 @@ export function useExpenses(params: UseExpensesParams | string) {
 
   const stopRecurring = useCallback(
     async (copy: ExpenseRow): Promise<StopRecurringResult> => {
-      const stopped = await stopRecurringFrom(db, copy)
-      const { original, deletedIds } = stopped
-      const deleted = new Set(deletedIds)
-      setExpenses((prev) => prev.filter((e) => !deleted.has(e.id)))
-      await logSyncEntry(db, userId, 'expenses', original.id, 'update', {
-        id: original.id,
-        recurrence_end_date: original.recurrence_end_date,
-        updated_at: original.updated_at,
+      let stopped!: StopRecurringResult
+      await db.transaction(async (tx) => {
+        stopped = await stopRecurringFrom(tx, copy)
+        const { original, deletedIds } = stopped
+        await removeReceiptsWithExpenses(tx, userId, deletedIds)
+        await logSyncEntry(tx, userId, 'expenses', original.id, 'update', {
+          id: original.id,
+          recurrence_end_date: original.recurrence_end_date,
+          updated_at: original.updated_at,
+        })
+        for (const id of deletedIds) {
+          await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
+        }
       })
-      for (const id of deletedIds) {
-        await logSyncEntry(db, userId, 'expenses', id, 'delete', { id })
-      }
+      const deleted = new Set(stopped.deletedIds)
+      setExpenses((prev) => prev.filter((e) => !deleted.has(e.id)))
       markPending()
       triggerSync()
       return stopped
@@ -215,19 +232,22 @@ export function useExpenses(params: UseExpensesParams | string) {
 
   const undoStopRecurring = useCallback(
     async (stopped: StopRecurringResult) => {
-      const { original, restoredIds } = await undoStopRecurringInDb(db, stopped)
-      await logSyncEntry(db, userId, 'expenses', original.id, 'update', {
-        id: original.id,
-        recurrence_end_date: original.recurrence_end_date,
-        updated_at: original.updated_at,
-      })
-      for (const id of restoredIds) {
-        await logSyncEntry(db, userId, 'expenses', id, 'update', {
-          id,
-          deleted_at: null,
+      await db.transaction(async (tx) => {
+        const { original, restoredIds } = await undoStopRecurringInDb(tx, stopped)
+        await restoreReceiptsWithExpenses(tx, userId, restoredIds, stopped.original.updated_at)
+        await logSyncEntry(tx, userId, 'expenses', original.id, 'update', {
+          id: original.id,
+          recurrence_end_date: original.recurrence_end_date,
           updated_at: original.updated_at,
         })
-      }
+        for (const id of restoredIds) {
+          await logSyncEntry(tx, userId, 'expenses', id, 'update', {
+            id,
+            deleted_at: null,
+            updated_at: original.updated_at,
+          })
+        }
+      })
       markPending()
       triggerSync()
       await load()

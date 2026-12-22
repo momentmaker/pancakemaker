@@ -1,6 +1,7 @@
 import type { Database } from './interface.js'
 import type { HistoryEntry } from '../lib/usual.js'
 import type { ExpenseReview } from '../lib/expense-review.js'
+import { EXPENSE_KEY_SQL } from './expense-key.js'
 
 function uuid(): string {
   return crypto.randomUUID()
@@ -322,9 +323,7 @@ export interface ExpenseRow {
 
 export type ReviewedExpense = ExpenseRow & ExpenseReview
 
-export const EXPENSE_REVIEW_JOIN = `LEFT JOIN expense_reviews review
-  ON review.id = CASE WHEN e.source_expense_id IS NULL THEN e.id
-                      ELSE e.source_expense_id || ':' || e.date END`
+export const EXPENSE_REVIEW_JOIN = `LEFT JOIN expense_reviews review ON review.id = ${EXPENSE_KEY_SQL}`
 
 export const EXPENSE_REVIEW_FIELDS = 'review.buy_again, review.planned_uses, review.actual_uses'
 

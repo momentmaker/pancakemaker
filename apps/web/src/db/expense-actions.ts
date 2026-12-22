@@ -11,6 +11,7 @@ import {
   type ReviewedExpense,
 } from './queries'
 import { getTagsForExpenses, tagExpense, untagExpense } from './lenses'
+import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from './receipts'
 import { splitTags } from '../lib/keyboard/capture'
 import { localDateString } from '../lib/month'
 import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
@@ -210,6 +211,7 @@ export async function duplicateExpense(
       db.transaction(async (tx) => {
         await unchangedExpense(tx, userId, copy)
         await softDeleteExpense(tx, copy.id)
+        await removeReceiptsWithExpenses(tx, userId, [copy.id])
         await logSyncEntry(tx, userId, 'expenses', copy.id, 'delete', { id: copy.id })
       }),
   }
@@ -225,6 +227,7 @@ export async function removeExpense(
     const live = await unchangedExpense(tx, userId, original)
     if (live.deleted_at) throw new Error('This expense was already removed.')
     await softDeleteExpense(tx, live.id)
+    await removeReceiptsWithExpenses(tx, userId, [live.id])
     removed = (await getEditableExpense(tx, userId, live.id))!
     await logSyncEntry(tx, userId, 'expenses', live.id, 'delete', { id: live.id })
   })
@@ -234,6 +237,7 @@ export async function removeExpense(
       db.transaction(async (tx) => {
         await unchangedExpense(tx, userId, removed)
         const restored = (await restoreExpense(tx, original.id))!
+        await restoreReceiptsWithExpenses(tx, userId, [original.id], removed.deleted_at)
         await saveLog(tx, userId, restored, 'update')
       }),
   }
@@ -255,6 +259,7 @@ export async function removeRecurringSeries(
     await saveLog(tx, userId, stopped.original, 'update')
     for (const id of stopped.deletedIds)
       await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
+    await removeReceiptsWithExpenses(tx, userId, stopped.deletedIds)
   })
   return {
     message: stoppedMessage(copy),
@@ -272,6 +277,12 @@ export async function removeRecurringSeries(
           }
         }
         const restored = await undoStopRecurring(tx, stopped)
+        await restoreReceiptsWithExpenses(
+          tx,
+          userId,
+          restored.restoredIds,
+          stopped.original.updated_at,
+        )
         await saveLog(tx, userId, restored.original, 'update')
         for (const id of restored.restoredIds)
           await logSyncEntry(tx, userId, 'expenses', id, 'update', {

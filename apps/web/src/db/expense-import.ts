@@ -1,5 +1,6 @@
 import type { Database } from './interface'
 import { logSyncEntry, softDeleteExpense } from './queries'
+import { removeReceiptsWithExpenses } from './receipts'
 import { saveNewExpense } from './save-expense'
 import { draftExpense, type DraftTransaction } from '../lib/expense-import'
 
@@ -114,6 +115,7 @@ export async function undoExpenseImport(db: Database, userId: string, ids: strin
       )
       if (!expense) continue
       await softDeleteExpense(tx, id)
+      await removeReceiptsWithExpenses(tx, userId, [id])
       await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
     }
   })

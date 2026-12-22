@@ -7,6 +7,8 @@ import { SyncProvider } from '../sync/SyncContext.js'
 import { createTestDatabase } from '../db/test-db.js'
 import { runMigrations } from '../db/migrations.js'
 import { seedDefaultData } from '../db/seed.js'
+import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '../db/queries.js'
+import { createReceipt, getReceipt } from '../db/receipts.js'
 import { useCategories } from './useCategories.js'
 import type { Database } from '../db/interface.js'
 
@@ -91,5 +93,37 @@ describe('useCategories', () => {
     })
 
     expect(result.current.categories).toHaveLength(9)
+  })
+
+  it.each([
+    ['removes receipts when a category is deleted with its expenses', false, true],
+    ['keeps receipts when a category’s expenses are moved', true, false],
+  ])('%s', async (_name, reassign, removed) => {
+    // #given
+    const [panel] = await getPanelsByRoute(db, routeId)
+    const [category, other] = await getCategoriesByRoute(db, routeId)
+    const expense = await createExpense(db, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 1500,
+      currency: 'USD',
+      date: '2026-01-15',
+    })
+    const id = '11111111-1111-4111-8111-111111111111'
+    await createReceipt(db, appState.userId, {
+      id,
+      expenseKey: expense.id,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+    const { result } = renderHook(() => useCategories(routeId), { wrapper })
+
+    // #when
+    await act(async () => {
+      await result.current.remove(category.id, reassign ? other.id : undefined)
+    })
+
+    // #then
+    expect((await getReceipt(db, id))?.deleted_at !== null).toBe(removed)
   })
 })

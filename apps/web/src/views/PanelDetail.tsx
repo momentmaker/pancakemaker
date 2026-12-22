@@ -22,6 +22,7 @@ import {
   type MonthlyTotal,
   type ExpenseRow as Expense,
 } from '../db/queries'
+import { removeReceiptsIn } from '../db/receipts'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Badge } from '../components/Badge'
 import { Button } from '../components/Button'
@@ -286,7 +287,10 @@ export function PanelDetail() {
           await deletePanel(db, panel.id, target.id)
         }
       } else {
-        await deletePanel(db, panel.id)
+        await db.transaction(async (tx) => {
+          await removeReceiptsIn(tx, userId, 'panel_id', panel.id)
+          await deletePanel(tx, panel.id)
+        })
       }
       await logSyncEntry(db, userId, 'panels', panel.id, 'delete', { id: panel.id })
       setShowDeleteModal(false)

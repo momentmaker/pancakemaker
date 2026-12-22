@@ -8,6 +8,7 @@ import {
   logSyncEntry,
   type CategoryRow,
 } from '../db/queries.js'
+import { removeReceiptsIn } from '../db/receipts.js'
 import { useAppState } from './useAppState.js'
 import { useSync } from '../sync/SyncContext.js'
 
@@ -76,7 +77,10 @@ export function useCategories(routeId: string) {
 
   const remove = useCallback(
     async (id: string, reassignToCategoryId?: string) => {
-      await deleteCategory(db, id, reassignToCategoryId)
+      await db.transaction(async (tx) => {
+        if (!reassignToCategoryId) await removeReceiptsIn(tx, userId, 'category_id', id)
+        await deleteCategory(tx, id, reassignToCategoryId)
+      })
       setCategories((prev) => prev.filter((c) => c.id !== id))
       await logSyncEntry(db, userId, 'categories', id, 'delete', { id, reassignToCategoryId })
       markPending()

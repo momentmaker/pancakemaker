@@ -1,0 +1,249 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { getTestDb, setupTestDb } from '../test-utils.js'
+import {
+  duplicateExpense,
+  editExpense,
+  getEditableExpense,
+  removeExpense,
+  removeRecurringSeries,
+} from './expense-actions.js'
+import { undoExpenseImport } from './expense-import.js'
+import { expenseOccurrenceKey } from './expense-key.js'
+import { createExpense, getUnsyncedEntries, softDeleteExpense, type ExpenseRow } from './queries.js'
+import {
+  changeReceipt,
+  createReceipt,
+  getExpenseReceipts,
+  getReceipt,
+  getUnlinkedReceipts,
+  removeReceiptsIn,
+} from './receipts.js'
+import { generateRecurringExpenses } from './recurring-generator.js'
+import { saveNewExpense } from './save-expense.js'
+
+const ID = '11111111-1111-4111-8111-111111111111'
+let expense: ExpenseRow
+
+async function addExpense(): Promise<ExpenseRow> {
+  const { db, state } = getTestDb()
+  const [panel] = await db.query<{ id: string }>(
+    'SELECT id FROM panels WHERE route_id = ? AND is_default = 1',
+    [state.businessRouteId],
+  )
+  const [category] = await db.query<{ id: string }>(
+    'SELECT id FROM categories WHERE route_id = ?',
+    [state.businessRouteId],
+  )
+  return saveNewExpense(db, state.userId, {
+    panelId: panel.id,
+    categoryId: category.id,
+    amount: 1250,
+    currency: 'USD',
+    date: '2026-01-05',
+  })
+}
+
+function attach(id: string, expenseKey: string | null): Promise<boolean> {
+  const { db, state } = getTestDb()
+  return createReceipt(db, state.userId, {
+    id,
+    expenseKey,
+    contentType: 'image/jpeg',
+    byteSize: 100,
+  })
+}
+
+beforeEach(async () => {
+  await setupTestDb()
+  expense = await addExpense()
+})
+
+describe('receipts', () => {
+  it('queues a new receipt for sync', async () => {
+    // #when
+    await attach(ID, expense.id)
+
+    // #then
+    const entry = (await getUnsyncedEntries(getTestDb().db)).at(-1)!
+    expect(entry).toMatchObject({ table_name: 'receipts', record_id: ID, action: 'create' })
+    expect(JSON.parse(entry.payload)).toMatchObject({ expense_key: expense.id, unclear: '[]' })
+  })
+
+  it('creates a receipt once when it is repeated', async () => {
+    // #when
+    const results = [await attach(ID, expense.id), await attach(ID, expense.id)]
+
+    // #then
+    expect(results).toEqual([true, false])
+    expect(await getExpenseReceipts(getTestDb().db, expense.id)).toHaveLength(1)
+  })
+
+  it('puts a receipt in the tray when its expense was removed while it waited', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await removeExpense(db, state.userId, (await getEditableExpense(db, state.userId, expense.id))!)
+
+    // #when
+    await attach(ID, expense.id)
+
+    // #then
+    expect((await getUnlinkedReceipts(db)).map((r) => r.id)).toEqual([ID])
+  })
+
+  it('leaves the expense unchanged when a receipt is attached', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const before = await getEditableExpense(db, state.userId, expense.id)
+    await attach(ID, null)
+
+    // #when
+    await changeReceipt(db, state.userId, ID, { expense_key: expense.id })
+
+    // #then
+    expect(await getEditableExpense(db, state.userId, expense.id)).toEqual(before)
+  })
+
+  it('removes receipts with their expense and restores them with Undo', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await attach(ID, expense.id)
+
+    // #when
+    const undo = await removeExpense(
+      db,
+      state.userId,
+      (await getEditableExpense(db, state.userId, expense.id))!,
+    )
+    const whileRemoved = await getExpenseReceipts(db, expense.id)
+    await undo.undo()
+
+    // #then
+    expect(whileRemoved).toEqual([])
+    expect(await getExpenseReceipts(db, expense.id)).toHaveLength(1)
+  })
+
+  it('does not bring back a receipt that was removed before the expense was', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await attach(ID, expense.id)
+    await changeReceipt(db, state.userId, ID, { deleted_at: '2026-01-06T00:00:00.000Z' })
+    const undo = await removeExpense(
+      db,
+      state.userId,
+      (await getEditableExpense(db, state.userId, expense.id))!,
+    )
+
+    // #when
+    await undo.undo()
+
+    // #then
+    expect(await getExpenseReceipts(db, expense.id)).toEqual([])
+  })
+
+  it('removes receipts when an import is undone', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await attach(ID, expense.id)
+
+    // #when
+    await undoExpenseImport(db, state.userId, [expense.id])
+
+    // #then
+    expect((await getReceipt(db, ID))?.deleted_at).not.toBeNull()
+  })
+
+  it('removes receipts when their category is deleted with its expenses', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await attach(ID, expense.id)
+
+    // #when
+    await removeReceiptsIn(db, state.userId, 'category_id', expense.category_id)
+
+    // #then
+    expect((await getReceipt(db, ID))?.deleted_at).not.toBeNull()
+  })
+
+  it('stays attached after the expense is edited', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await attach(ID, expense.id)
+
+    // #when
+    const editable = (await getEditableExpense(db, state.userId, expense.id))!
+    await editExpense(db, state.userId, editable, {
+      amount: 1300,
+      description: 'Lunch',
+      date: '2026-01-07',
+      panelId: expense.panel_id,
+      categoryId: expense.category_id,
+    })
+
+    // #then
+    expect(await getExpenseReceipts(db, expense.id)).toHaveLength(1)
+  })
+
+  it('ignores expenses that have no receipts', async () => {
+    // #given
+    const { db } = getTestDb()
+
+    // #when
+    await softDeleteExpense(db, expense.id)
+
+    // #then
+    expect(await getUnlinkedReceipts(db)).toEqual([])
+  })
+
+  it('removes a duplicate’s receipts when the duplication is undone', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const original = (await getEditableExpense(db, state.userId, expense.id))!
+    const duplicated = await duplicateExpense(db, state.userId, original, expense.panel_id)
+    const [copy] = await db.query<{ id: string }>('SELECT id FROM expenses WHERE id != ?', [
+      expense.id,
+    ])
+    await attach(ID, copy.id)
+
+    // #when
+    await duplicated.undo()
+
+    // #then
+    expect((await getReceipt(db, ID))?.deleted_at).not.toBeNull()
+  })
+
+  it('removes receipts of stopped charges and restores them with Undo', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [panel] = await db.query<{ id: string }>(
+      "SELECT id FROM panels WHERE route_id = ? AND recurrence_type = 'monthly'",
+      [state.businessRouteId],
+    )
+    await createExpense(db, {
+      panelId: panel.id,
+      categoryId: expense.category_id,
+      amount: 900,
+      currency: 'USD',
+      date: '2026-01-01',
+      recurrenceDay: 1,
+    })
+    await generateRecurringExpenses(db, '2026-03-15')
+    const [february] = await db.query<ExpenseRow>(
+      "SELECT * FROM expenses WHERE date = '2026-02-01'",
+    )
+    const key = expenseOccurrenceKey(february)
+    await attach(ID, key)
+
+    // #when
+    const undo = await removeRecurringSeries(
+      db,
+      state.userId,
+      (await getEditableExpense(db, state.userId, february.id))!,
+    )
+    const whileStopped = await getExpenseReceipts(db, key)
+    await undo.undo()
+
+    // #then
+    expect(whileStopped).toEqual([])
+    expect((await getExpenseReceipts(db, key)).map((r) => r.id)).toEqual([ID])
+  })
+})

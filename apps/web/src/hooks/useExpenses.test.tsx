@@ -10,6 +10,8 @@ import { seedDefaultData } from '../db/seed.js'
 import { getPanelsByRoute, getCategoriesByRoute, createExpense } from '../db/queries.js'
 import { generateRecurringExpenses } from '../db/recurring-generator.js'
 import { getTagsForExpenses } from '../db/lenses.js'
+import { createReceipt, getExpenseReceipts, getReceipt } from '../db/receipts.js'
+import { expenseOccurrenceKey } from '../db/expense-key.js'
 import { useExpenses } from './useExpenses.js'
 import type { Database } from '../db/interface.js'
 
@@ -26,6 +28,17 @@ function wrapper({ children }: { children: ReactNode }) {
       </AppStateContext.Provider>
     </DatabaseProvider>
   )
+}
+
+const RECEIPT_ID = '11111111-1111-4111-8111-111111111111'
+
+async function attachReceipt(expenseKey: string): Promise<void> {
+  await createReceipt(db, appState.userId, {
+    id: RECEIPT_ID,
+    expenseKey,
+    contentType: 'image/jpeg',
+    byteSize: 100,
+  })
 }
 
 beforeEach(async () => {
@@ -230,6 +243,68 @@ describe('useExpenses', () => {
       dates: result.current.expenses.map((e) => e.date).sort(),
       updateCount: updates.length,
     }).toEqual({ dates: ['2026-01-01', '2026-02-01', '2026-03-01'], updateCount: 4 })
+  })
+
+  it('removes receipts with a deleted expense and brings them back on restore', async () => {
+    // #given
+    const expense = await createExpense(db, {
+      panelId,
+      categoryId,
+      amount: 1500,
+      currency: 'USD',
+      date: '2026-01-15',
+    })
+    await attachReceipt(expense.id)
+    const { result } = renderHook(() => useExpenses(panelId), { wrapper })
+
+    // #when
+    await act(async () => {
+      await result.current.remove(expense.id)
+    })
+    const whileRemoved = await getReceipt(db, RECEIPT_ID)
+    await act(async () => {
+      await result.current.restore(expense.id)
+    })
+
+    // #then
+    expect(whileRemoved?.deleted_at).not.toBeNull()
+    expect(await getExpenseReceipts(db, expense.id)).toHaveLength(1)
+  })
+
+  it('removes receipts of a stopped series and brings them back on undo', async () => {
+    // #given
+    const panels = await getPanelsByRoute(db, appState.personalRouteId)
+    const monthlyPanelId = panels.find((p) => p.recurrence_type === 'monthly')!.id
+    await createExpense(db, {
+      panelId: monthlyPanelId,
+      categoryId,
+      amount: 150000,
+      currency: 'USD',
+      date: '2026-01-01',
+      recurrenceDay: 1,
+    })
+    await generateRecurringExpenses(db, '2026-03-15')
+    const { result } = renderHook(() => useExpenses({ panelId: monthlyPanelId }), { wrapper })
+    await act(async () => {
+      await result.current.load()
+    })
+    const february = result.current.expenses.find((e) => e.date === '2026-02-01')!
+    const key = expenseOccurrenceKey(february)
+    await attachReceipt(key)
+
+    // #when
+    let stopped: Awaited<ReturnType<typeof result.current.stopRecurring>> | undefined
+    await act(async () => {
+      stopped = await result.current.stopRecurring(february)
+    })
+    const whileStopped = await getReceipt(db, RECEIPT_ID)
+    await act(async () => {
+      await result.current.undoStopRecurring(stopped!)
+    })
+
+    // #then
+    expect(whileStopped?.deleted_at).not.toBeNull()
+    expect(await getExpenseReceipts(db, key)).toHaveLength(1)
   })
 
   it('turns +tags in a new note into tags and keeps the note clean', async () => {
