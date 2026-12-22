@@ -123,7 +123,7 @@ interface PullResult {
   has_more: boolean
 }
 
-type ApiResult<T> =
+export type ApiResult<T> =
   | { success: true; data: T }
   | { success: false; error: string; code?: string; status?: number }
 
@@ -135,12 +135,9 @@ function getApiUrl(): string {
   return API_URL
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<ApiResult<T>> {
+async function authorizedFetch(path: string, options: RequestInit): Promise<ApiResult<Response>> {
   const token = getStoredToken()
-  if (!token) {
-    return { success: false, error: 'Not authenticated' }
-  }
-
+  if (!token) return { success: false, error: 'Not authenticated' }
   try {
     const res = await fetch(`${getApiUrl()}${path}`, {
       ...options,
@@ -150,21 +147,39 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<A
         ...options.headers,
       },
     })
-
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      return {
-        success: false,
-        error: (body as { error?: string }).error ?? `HTTP ${res.status}`,
-        status: res.status,
-      }
+    if (res.ok) return { success: true, data: res }
+    const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string }
+    return {
+      success: false,
+      error: body.error ?? `HTTP ${res.status}`,
+      code: body.code,
+      status: res.status,
     }
-
-    const data = (await res.json()) as T
-    return { success: true, data }
   } catch {
     return { success: false, error: 'Network error' }
   }
+}
+
+async function readBody<T>(
+  path: string,
+  options: RequestInit,
+  read: (res: Response) => Promise<T>,
+): Promise<ApiResult<T>> {
+  const result = await authorizedFetch(path, options)
+  if (!result.success) return result
+  try {
+    return { success: true, data: await read(result.data) }
+  } catch {
+    return { success: false, error: 'Network error' }
+  }
+}
+
+export function apiRequest<T>(path: string, options: RequestInit = {}): Promise<ApiResult<T>> {
+  return readBody(path, options, (res) => res.json() as Promise<T>)
+}
+
+export function apiDownload(path: string): Promise<ApiResult<Blob>> {
+  return readBody(path, {}, (res) => res.blob())
 }
 
 export async function pushEntries(entries: SyncPushEntry[]): Promise<ApiResult<PushResult>> {

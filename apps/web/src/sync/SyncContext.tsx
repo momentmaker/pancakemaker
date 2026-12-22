@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 import { useDatabase } from '../db/DatabaseContext.js'
+import type { Database } from '../db/interface.js'
+import { uploadWaitingReceipts } from './receipt-upload.js'
 import { createSyncEngine, type SyncStatus, type SyncEngine } from './sync-engine.js'
 
 interface SyncState {
@@ -21,6 +23,11 @@ interface SyncState {
 }
 
 export const SyncContext = createContext<SyncState | null>(null)
+
+async function uploadAfterSync(db: Database): Promise<string[]> {
+  const [user] = await db.query<{ id: string }>('SELECT id FROM users LIMIT 1')
+  return user ? uploadWaitingReceipts(db, user.id) : []
+}
 
 export function SyncProvider({ children }: { children: ReactNode }) {
   const db = useDatabase()
@@ -47,11 +54,21 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     setStatus(engine.getStatus())
     const unsubStatus = engine.onStatusChange(setStatus)
     const unsubData = engine.onDataReceived(bumpVersions)
+    const unsubSynced = engine.onSynced(() => {
+      uploadAfterSync(db)
+        .then((uploaded) => {
+          if (uploaded.length === 0) return
+          bumpVersions(['receipts'])
+          return engine.sync()
+        })
+        .catch((error: unknown) => console.error('[sync] receipt upload failed', error))
+    })
     engine.start()
 
     return () => {
       unsubStatus()
       unsubData()
+      unsubSynced()
       engine.stop()
       engineRef.current = null
     }

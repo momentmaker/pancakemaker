@@ -23,6 +23,7 @@ import { createReceipt } from '../db/receipts.js'
 import { reconcileAfterAuth, AccountSwitchBlockedError } from './reconcile.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
 import { getStoredSyncCursor, storeToken } from './api-client.js'
+import { waitingReceipts } from './waiting-receipts.js'
 
 let db: Database
 
@@ -856,6 +857,28 @@ describe('reconcileAfterAuth switching accounts', () => {
 
     // #then
     await expect(result).rejects.toBeInstanceOf(AccountSwitchBlockedError)
+  })
+
+  it('refuses to switch while a receipt is waiting to upload', async () => {
+    // #given
+    installFakeSyncServer()
+    await deviceOfPreviousAccount()
+    const [user] = await db.query<UserRow>('SELECT * FROM users')
+    await waitingReceipts.put({
+      id: 'waiting-1',
+      userId: user.id,
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      bytes: new ArrayBuffer(1),
+      createdAt: '2026-01-05T00:00:00.000Z',
+    })
+
+    // #when
+    const result = reconcileAfterAuth(db, SERVER_USER)
+
+    // #then
+    await expect(result).rejects.toBeInstanceOf(AccountSwitchBlockedError)
+    await waitingReceipts.remove('waiting-1')
   })
 
   it("keeps the previous account's unsynced changes when it refuses to switch", async () => {

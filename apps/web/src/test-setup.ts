@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import '@testing-library/jest-dom/vitest'
 
 // Node >= 22 ships an experimental global Web Storage that is non-functional

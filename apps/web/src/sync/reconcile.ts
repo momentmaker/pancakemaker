@@ -9,6 +9,7 @@ import {
   RECOVERED_TABLES,
 } from './api-client.js'
 import { mergeIntoAccount, type ServerUser } from './merge.js'
+import { waitingReceipts } from './waiting-receipts.js'
 
 const RESET_TABLES = [
   'expense_tags',
@@ -27,7 +28,7 @@ const RESET_TABLES = [
 export class AccountSwitchBlockedError extends Error {
   constructor() {
     super(
-      'This device has changes from another account that have not synced yet. Sign in to that account first so they sync, then switch accounts.',
+      'This device has changes or receipts from another account that have not synced yet. Sign in to that account first so they sync, then switch accounts.',
     )
     this.name = 'AccountSwitchBlockedError'
   }
@@ -40,9 +41,10 @@ export async function reconcileAfterAuth(db: Database, serverUser: ServerUser): 
   if (localUser.id === serverUser.id) return
 
   const belongsToAnotherAccount = localUser.email !== LOCAL_USER_EMAIL
-  if (belongsToAnotherAccount && (await hasPendingChanges(db))) {
-    throw new AccountSwitchBlockedError()
-  }
+  const hasUnsentWork =
+    belongsToAnotherAccount &&
+    ((await hasPendingChanges(db)) || (await waitingReceipts.list(localUser.id)).length > 0)
+  if (hasUnsentWork) throw new AccountSwitchBlockedError()
 
   const history = await pullAllEntries()
   if (!history.success) {

@@ -32,6 +32,7 @@ export interface SyncEngine {
   stop(): void
   onStatusChange(listener: (status: SyncStatus) => void): () => void
   onDataReceived(listener: (tables: Set<string>) => void): () => void
+  onSynced(listener: () => void): () => void
 }
 
 const MAX_CONSECUTIVE_FAILURES = 3
@@ -70,6 +71,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   const listeners = new Set<(status: SyncStatus) => void>()
   const dataListeners = new Set<(tables: Set<string>) => void>()
+  const syncedListeners = new Set<() => void>()
 
   function setStatus(next: SyncStatus): void {
     if (next === status) return
@@ -253,6 +255,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     console.log('[sync] starting sync cycle')
 
     let cycleToken = storedToken
+    let completed = false
     try {
       cycleToken = await renewIfDue(cycleToken)
       const pushOk = await push()
@@ -274,6 +277,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       } else {
         consecutiveFailures = 0
         setStatus('synced')
+        completed = true
         scheduleRetry(SYNC_INTERVAL_MS)
       }
     } catch (err) {
@@ -296,6 +300,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     } finally {
       syncing = false
     }
+    if (completed) for (const fn of syncedListeners) fn()
   }
 
   function markSignedOut(): void {
@@ -361,6 +366,11 @@ export function createSyncEngine(db: Database): SyncEngine {
     return () => dataListeners.delete(listener)
   }
 
+  function onSynced(listener: () => void): () => void {
+    syncedListeners.add(listener)
+    return () => syncedListeners.delete(listener)
+  }
+
   return {
     getStatus: () => status,
     sync,
@@ -368,5 +378,6 @@ export function createSyncEngine(db: Database): SyncEngine {
     stop,
     onStatusChange,
     onDataReceived,
+    onSynced,
   }
 }

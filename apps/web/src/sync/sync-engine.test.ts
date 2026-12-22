@@ -135,6 +135,43 @@ describe('createSyncEngine', () => {
     engine.stop()
   })
 
+  it('tells listeners once a sync completes, when another sync can start', async () => {
+    // #given
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    const server = installFakeSyncServer()
+    storeToken('test-token')
+    const engine = createSyncEngine(db)
+    let next: Promise<void> | undefined
+    engine.onSynced(() => {
+      next ??= engine.sync()
+    })
+
+    // #when
+    await engine.sync()
+    await next
+
+    // #then
+    expect(server.pullCursors).toHaveLength(2)
+    engine.stop()
+  })
+
+  it('does not tell synced listeners when a sync fails', async () => {
+    // #given
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    installFakeSyncServer({ failPullNumber: 1 })
+    storeToken('test-token')
+    const engine = createSyncEngine(db)
+    const listener = vi.fn()
+    engine.onSynced(listener)
+
+    // #when
+    await engine.sync()
+
+    // #then
+    expect(listener).not.toHaveBeenCalled()
+    engine.stop()
+  })
+
   it('starts with pending status when authenticated', () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
