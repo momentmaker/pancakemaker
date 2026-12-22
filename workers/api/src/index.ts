@@ -3,7 +3,6 @@ import { cors } from 'hono/cors'
 import type { AppEnv } from './types.js'
 import { authRoutes } from './routes/auth.js'
 import { syncRoutes } from './routes/sync.js'
-import { currencyRoutes } from './routes/currency.js'
 import { receiptRoutes } from './routes/receipts.js'
 import { eraseDeletedReceipts } from './lib/receipt-cleanup.js'
 
@@ -32,7 +31,6 @@ app.get('/health', (c) => c.json({ status: 'ok', receipts: Boolean(c.env?.RECEIP
 
 app.route('/auth', authRoutes)
 app.route('/sync', syncRoutes)
-app.route('/currency', currencyRoutes)
 app.route('/receipts', receiptRoutes)
 
 async function scheduled(_event: ScheduledController, env: AppEnv['Bindings']): Promise<void> {

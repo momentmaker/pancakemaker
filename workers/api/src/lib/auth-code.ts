@@ -1,27 +1,61 @@
 import { generateAuthCode } from '@pancakemaker/shared'
 
+// Emailed codes stop first, so they can't use up the ones a signed-in device asks for.
+export const MAX_UNUSED_EMAILED = 5
+export const MAX_UNUSED = 10
+
 export interface CreatedAuthToken {
   token: string
   code: string
   expiresAt: string
 }
 
+/** Returns null when the address already has as many unused codes as it can hold. */
 export async function createAuthToken(
   db: D1Database,
   email: string,
   expiryMinutes: number,
-): Promise<CreatedAuthToken> {
-  const token = crypto.randomUUID()
-  const code = generateAuthCode()
+  maxUnused: number,
+  deliver: (created: CreatedAuthToken) => Promise<unknown> = async () => {},
+): Promise<CreatedAuthToken | null> {
   const now = new Date()
-  const expiresAt = new Date(now.getTime() + expiryMinutes * 60 * 1000).toISOString()
+  const created = {
+    token: crypto.randomUUID(),
+    code: generateAuthCode(),
+    expiresAt: new Date(now.getTime() + expiryMinutes * 60 * 1000).toISOString(),
+  }
 
-  await db
+  const row = await db
     .prepare(
-      'INSERT INTO auth_tokens (id, email, token, code, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO auth_tokens (id, email, token, expires_at, created_at)
+       SELECT ?, ?, ?, ?, ?
+       WHERE (
+         SELECT COUNT(*) FROM auth_tokens WHERE email = ? AND used_at IS NULL AND expires_at > ?
+       ) < ?
+       RETURNING id`,
     )
-    .bind(crypto.randomUUID(), email, token, code, expiresAt, now.toISOString())
-    .run()
+    .bind(
+      crypto.randomUUID(),
+      email,
+      created.token,
+      created.expiresAt,
+      now.toISOString(),
+      email,
+      now.toISOString(),
+      maxUnused,
+    )
+    .first<{ id: string }>()
+  if (!row) return null
 
-  return { token, code, expiresAt }
+  try {
+    await deliver(created)
+  } catch (error) {
+    await db.prepare('DELETE FROM auth_tokens WHERE id = ?').bind(row.id).run()
+    throw error
+  }
+
+  // The code only works once it has been delivered.
+  await db.prepare('UPDATE auth_tokens SET code = ? WHERE id = ?').bind(created.code, row.id).run()
+
+  return created
 }

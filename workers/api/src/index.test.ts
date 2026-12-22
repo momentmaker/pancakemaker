@@ -20,7 +20,7 @@ function createMockDb(stmtOverrides?: Record<string, unknown>) {
   const merged = { ...defaultStmt, ...stmtOverrides }
   return {
     prepare: vi.fn().mockReturnValue(merged),
-    batch: vi.fn().mockResolvedValue([]),
+    batch: vi.fn().mockResolvedValue([{ results: [] }]),
     dump: vi.fn(),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mock D1 exec signature
     exec: vi.fn().mockResolvedValue({ count: 0 } as any),
@@ -90,7 +90,7 @@ describe('POST /auth/magic-link', () => {
 
   it('stores token and sends email for valid email', async () => {
     // #given
-    const testEnv = env()
+    const testEnv = env({ first: vi.fn().mockResolvedValue({ id: 'token-id' }) })
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ id: 'email-id' }), { status: 200 }),
     )
@@ -112,10 +112,6 @@ describe('POST /auth/magic-link', () => {
     expect(testEnv.DB.prepare).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO auth_tokens'),
     )
-    const insertCall = testEnv.DB.prepare.mock.calls.find((call: string[]) =>
-      call[0].includes('INSERT INTO auth_tokens'),
-    )
-    expect(insertCall[0]).toContain('code')
   })
 })
 
@@ -386,83 +382,6 @@ describe('POST /auth/verify-code', () => {
     const body = await res.json()
     expect(body.token).toBeDefined()
     expect(body.user.email).toBe('test@example.com')
-  })
-})
-
-describe('GET /currency/rates', () => {
-  it('rejects unsupported currency', async () => {
-    // #given
-    const testEnv = env()
-
-    // #when
-    const res = await app.request('/currency/rates?base=XYZ', {}, testEnv)
-
-    // #then
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.error).toContain('Unsupported')
-  })
-
-  it('returns cached rates when available', async () => {
-    // #given
-    const testEnv = env({
-      all: vi.fn().mockResolvedValue({
-        results: [
-          { target_currency: 'EUR', rate: 0.85 },
-          { target_currency: 'GBP', rate: 0.73 },
-        ],
-      }),
-    })
-
-    // #when
-    const res = await app.request('/currency/rates?base=USD', {}, testEnv)
-
-    // #then
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.cached).toBe(true)
-    expect(body.rates.EUR).toBe(0.85)
-    expect(body.rates.GBP).toBe(0.73)
-  })
-
-  it('fetches from Frankfurter when not cached', async () => {
-    // #given
-    const allFn = vi.fn().mockResolvedValue({ results: [] })
-    const testEnv = env({ all: allFn })
-
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({ base: 'USD', date: '2026-02-26', rates: { EUR: 0.84, GBP: 0.72 } }),
-        { status: 200 },
-      ),
-    )
-
-    // #when
-    const res = await app.request('/currency/rates?base=USD', {}, testEnv)
-
-    // #then
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.cached).toBe(false)
-    expect(body.rates.EUR).toBe(0.84)
-    expect(testEnv.DB.batch).toHaveBeenCalled()
-  })
-
-  it('defaults to USD base currency', async () => {
-    // #given
-    const testEnv = env({
-      all: vi.fn().mockResolvedValue({
-        results: [{ target_currency: 'EUR', rate: 0.85 }],
-      }),
-    })
-
-    // #when
-    const res = await app.request('/currency/rates', {}, testEnv)
-
-    // #then
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.base).toBe('USD')
   })
 })
 

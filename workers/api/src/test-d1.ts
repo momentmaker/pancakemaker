@@ -35,7 +35,11 @@ export function createTestD1(): TestD1 {
         statement.run(...params)
         return { success: true }
       },
-      runNow: () => statement.run(...params),
+      runNow: () => {
+        if (statement.reader) return { results: statement.all(...params) }
+        statement.run(...params)
+        return { results: [] }
+      },
     }
   }
 
@@ -43,10 +47,8 @@ export function createTestD1(): TestD1 {
     prepare: (sql: string) => ({
       bind: (...params: unknown[]) => boundStatement(sql, params),
     }),
-    batch: async (statements: { runNow: () => unknown }[]) => {
-      sqlite.transaction(() => statements.forEach((statement) => statement.runNow()))()
-      return []
-    },
+    batch: async (statements: { runNow: () => unknown }[]) =>
+      sqlite.transaction(() => statements.map((statement) => statement.runNow()))(),
   } as unknown as D1Database
 
   const insertSync = sqlite.prepare(

@@ -26,7 +26,9 @@ const VALID_TABLES = new Set([
 
 const VALID_ACTIONS = new Set(['create', 'update', 'delete'])
 
-const RECOVERABLE_TABLES = new Set(['expense_reviews', 'receipts'])
+const MAX_ENTRY_CHARS = 64 * 1024
+
+const RECOVERABLE_TABLES = new Set(['expenses', 'expense_reviews', 'receipts'])
 
 // The server's clock starts the 30 days, so a device with a wrong clock can't erase a file early.
 function receiptDeletion(
@@ -39,8 +41,36 @@ function receiptDeletion(
   const payload = JSON.parse(entry.payload) as { deleted_at?: unknown }
   if (payload.deleted_at === undefined) return null
   return db
-    .prepare('UPDATE receipt_files SET deleted_at = ? WHERE id = ? AND user_id = ?')
-    .bind(payload.deleted_at === null ? null : now, entry.record_id, userId)
+    .prepare(
+      `UPDATE receipt_files SET deleted_at = ?
+       WHERE id = ? AND user_id = ? AND NOT EXISTS (SELECT 1 FROM sync_log WHERE id = ?)`,
+    )
+    .bind(payload.deleted_at === null ? null : now, entry.record_id, userId, entry.id)
+}
+
+// Devices ask for everything after the last (server_timestamp, id) they saw. Stamping inside the
+// batch, always later than the account's newest entry, means no entry can land behind that position.
+function stampNewEntries(db: D1Database, userId: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE sync_log SET server_timestamp = (
+         SELECT MAX(
+           strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+           COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', MAX(server_timestamp), '+0.001 seconds'), '')
+         ) FROM sync_log WHERE user_id = ?
+       )
+       WHERE user_id = ? AND server_timestamp IS NULL`,
+    )
+    .bind(userId, userId)
+}
+
+function savedTimestamp(db: D1Database, userId: string, entries: SyncEntry[]): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT MAX(server_timestamp) AS server_timestamp FROM sync_log
+       WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(userId, JSON.stringify(entries.map((entry) => entry.id)))
 }
 
 export const syncRoutes = new Hono<AppEnv>()
@@ -70,12 +100,19 @@ syncRoutes.post('/push', async (c) => {
     if (!VALID_ACTIONS.has(entry.action)) {
       return c.json({ error: `Invalid action: ${entry.action}` }, 400)
     }
+    if (JSON.stringify(entry).length > MAX_ENTRY_CHARS) {
+      return c.json({ error: 'Each entry can be up to 64 KB' }, 400)
+    }
+
+    const deletion = receiptDeletion(db, userId, entry, now)
+    if (deletion) statements.push(deletion)
 
     statements.push(
       db
         .prepare(
-          `INSERT OR REPLACE INTO sync_log (id, user_id, table_name, record_id, action, payload, local_timestamp, server_timestamp, synced_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO sync_log (id, user_id, table_name, record_id, action, payload, local_timestamp, synced_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO NOTHING`,
         )
         .bind(
           entry.id,
@@ -86,17 +123,18 @@ syncRoutes.post('/push', async (c) => {
           entry.payload,
           entry.local_timestamp,
           now,
-          now,
         ),
     )
-
-    const deletion = receiptDeletion(db, userId, entry, now)
-    if (deletion) statements.push(deletion)
   }
 
-  await db.batch(statements)
+  statements.push(stampNewEntries(db, userId), savedTimestamp(db, userId, body.entries))
+  const saved = (await db.batch<{ server_timestamp: string | null }>(statements)).at(-1)
 
-  return c.json({ ok: true, synced: body.entries.length, server_timestamp: now })
+  return c.json({
+    ok: true,
+    synced: body.entries.length,
+    server_timestamp: saved?.results[0]?.server_timestamp,
+  })
 })
 
 const PULL_PAGE_SIZE = 1000
@@ -141,7 +179,7 @@ function pullStatement(
   return db
     .prepare(
       `SELECT ${PULL_COLUMNS} FROM sync_log
-       WHERE user_id = ? AND (server_timestamp > ? OR (server_timestamp = ? AND id > ?))${tableClause}
+       WHERE user_id = ? AND server_timestamp >= ? AND (server_timestamp > ? OR id > ?)${tableClause}
        ORDER BY server_timestamp ASC, id ASC
        LIMIT ${PULL_PAGE_SIZE}`,
     )
