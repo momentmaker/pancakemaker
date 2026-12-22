@@ -2,6 +2,7 @@ import type { Database } from '../db/interface.js'
 import type { UserRow, RouteRow, CategoryRow, ExpenseRow, PanelRow, TagRow } from '../db/queries.js'
 import { logSyncEntry } from '../db/queries.js'
 import { logExpenseReview, type ExpenseReviewRecord } from '../db/expense-reviews.js'
+import { logTagLink } from '../db/lenses.js'
 import type { ReceiptRow } from '../db/receipts.js'
 import { applyEntries, applyRemoteEntry } from './apply-entries.js'
 import { cursorAfter, storeSyncCursor, type SyncPullEntry } from './api-client.js'
@@ -228,6 +229,13 @@ async function queueDeviceRows(db: Database, userId: string, device: DeviceRows)
   for (const expense of expenses) {
     const id = expense.id as string
     if (device.expenses.has(id)) await logSyncEntry(db, userId, 'expenses', id, 'create', expense)
+  }
+  for (const link of await db.query<{ expense_id: string; tag_id: string }>(
+    'SELECT expense_id, tag_id FROM expense_tags',
+  )) {
+    if (device.expenses.has(link.expense_id)) {
+      await logTagLink(db, userId, link.expense_id, link.tag_id)
+    }
   }
   for (const review of await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews')) {
     if (device.expenseReviews.has(review.id)) await logExpenseReview(db, userId, review)

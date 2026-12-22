@@ -168,6 +168,71 @@ describe('occurrences generated on two devices', () => {
     expect(await charges(phone)).toEqual(expected)
   })
 
+  it.each(['laptop', 'phone'])(
+    'agrees on the price when the %s generated a new month first',
+    async (first) => {
+      // #given
+      const { laptop } = await deviceWithSeries()
+      const phone = await signedInDevice()
+      const december = await occurrence(laptop, '2026-12-05')
+      await editExpense(laptop.db, USER.id, december, {
+        panelId: december.panel_id,
+        categoryId: december.category_id,
+        amount: 7300,
+        date: december.date,
+        description: 'power',
+      })
+      await sync(laptop)
+
+      // #when
+      const order = first === 'laptop' ? [laptop, phone] : [phone, laptop]
+      for (const device of order) {
+        await generateRecurringExpenses(device.db, '2027-01-22')
+        await nextMoment()
+      }
+      for (const device of [laptop, phone, laptop]) await sync(device)
+      const tablet = await signedInDevice()
+
+      // #then
+      const january = first === 'laptop' ? 7300 : 5000
+      const expected = [
+        '2026-10-05 5000',
+        '2026-11-05 5000',
+        '2026-12-05 7300',
+        `2027-01-05 ${january}`,
+      ]
+      expect(await charges(laptop)).toEqual(expected)
+      expect(await charges(phone)).toEqual(expected)
+      expect(await charges(tablet)).toEqual(expected)
+    },
+  )
+
+  it('repairs an occurrence that missed an edit on an older version', async () => {
+    // #given
+    const { laptop } = await deviceWithSeries()
+    const phone = await signedInDevice()
+    const november = await occurrence(laptop, '2026-11-05')
+    const later = new Date(Date.parse(november.created_at) + 1000).toISOString()
+    await laptop.db.execute('UPDATE expenses SET amount = 7300, updated_at = ? WHERE id = ?', [
+      later,
+      november.id,
+    ])
+    const [edited] = await laptop.db.query<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', [
+      november.id,
+    ])
+    await logSyncEntry(laptop.db, USER.id, 'expenses', november.id, 'create', {
+      ...edited,
+      generated: true,
+    })
+
+    // #when
+    await sync(laptop)
+    await sync(phone)
+
+    // #then
+    expect(await charges(phone)).toEqual(['2026-10-05 5000', '2026-11-05 7300', '2026-12-05 5000'])
+  })
+
   it('does not bring back a series deleted with its category', async () => {
     // #given
     const { laptop, bills } = await deviceWithSeries()

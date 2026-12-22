@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createTestDatabase } from './test-db.js'
 import { runMigrations } from './migrations.js'
-import { seedDefaultData } from './seed.js'
+import { deleteGroup } from './group-deletes.js'
+import { ensureStartingPanels, seedDefaultData } from './seed.js'
 import { getCategoriesByRoute, getPanelsByRoute, getUserById, getRoutesByUser } from './queries.js'
 import type { Database } from './interface.js'
 
@@ -54,5 +55,66 @@ describe('seedDefaultData', () => {
     expect(businessPanels).toHaveLength(3)
     expect(businessPanels[0].name).toBe('Daily')
     expect(businessPanels[0].is_default).toBe(1)
+  })
+})
+
+describe('ensureStartingPanels', () => {
+  let db: Database
+  let userId: string
+  let routeId: string
+
+  beforeEach(async () => {
+    db = createTestDatabase()
+    await runMigrations(db)
+    const seed = await seedDefaultData(db, 'test@example.com')
+    userId = seed.userId
+    routeId = seed.personalRouteId
+  })
+
+  const names = async (): Promise<string[]> =>
+    (await getPanelsByRoute(db, routeId, true)).map((panel) => panel.name)
+
+  it('sends the panels it adds to other devices', async () => {
+    // #given
+    await db.execute('DELETE FROM panels WHERE route_id = ? AND recurrence_type IS NOT NULL', [
+      routeId,
+    ])
+
+    // #when
+    await ensureStartingPanels(db, userId, routeId, 'USD')
+
+    // #then
+    const added = (await getPanelsByRoute(db, routeId, true)).filter((p) => p.name !== 'Daily')
+    const logged = await db.query<{ record_id: string; action: string }>(
+      "SELECT record_id, action FROM sync_log WHERE table_name = 'panels' ORDER BY id",
+    )
+    expect(added.map((p) => p.name)).toEqual(['Monthly', 'Annual'])
+    expect(logged).toEqual(added.map((p) => ({ record_id: p.id, action: 'create' })))
+  })
+
+  it('leaves out recurring panels that were deleted', async () => {
+    // #given
+    for (const panel of await getPanelsByRoute(db, routeId, true)) {
+      if (panel.recurrence_type) await deleteGroup(db, userId, 'panels', panel.id)
+    }
+
+    // #when
+    await ensureStartingPanels(db, userId, routeId, 'USD')
+
+    // #then
+    expect(await names()).toEqual(['Daily'])
+  })
+
+  it('adds a panel when every one was deleted', async () => {
+    // #given
+    for (const panel of await getPanelsByRoute(db, routeId, true)) {
+      await deleteGroup(db, userId, 'panels', panel.id)
+    }
+
+    // #when
+    await ensureStartingPanels(db, userId, routeId, 'USD')
+
+    // #then
+    expect(await names()).toEqual(['Daily'])
   })
 })

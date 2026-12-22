@@ -29,6 +29,18 @@ async function findTag(db: Database, userId: string, name: string): Promise<TagR
   return rows[0] ?? null
 }
 
+export async function logTagLink(
+  db: Database,
+  userId: string,
+  expenseId: string,
+  tagId: string,
+): Promise<void> {
+  await logSyncEntry(db, userId, 'expense_tags', `${expenseId}:${tagId}`, 'create', {
+    expense_id: expenseId,
+    tag_id: tagId,
+  })
+}
+
 export async function tagExpense(
   db: Database,
   userId: string,
@@ -52,10 +64,7 @@ export async function tagExpense(
       expenseId,
       tag.id,
     ])
-    await logSyncEntry(db, userId, 'expense_tags', `${expenseId}:${tag.id}`, 'create', {
-      expense_id: expenseId,
-      tag_id: tag.id,
-    })
+    await logTagLink(db, userId, expenseId, tag.id)
   }
 }
 

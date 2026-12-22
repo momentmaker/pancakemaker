@@ -53,7 +53,8 @@ export function BackupCard() {
           result.added +
           result.updated +
           (result.reviewsRestored ?? 0) +
-          (result.receiptsRestored ?? 0)
+          (result.receiptsRestored ?? 0) +
+          (result.tagsRestored ?? 0)
         if (changed > 0) {
           markPending()
           triggerSync()

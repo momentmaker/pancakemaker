@@ -1,4 +1,5 @@
 import type { Database } from './interface.js'
+import { logTagLink } from './lenses.js'
 import { logSyncEntry } from './queries.js'
 import {
   applyExpenseReview,
@@ -33,6 +34,7 @@ export interface RestoreSummary {
   unchanged: number
   reviewsRestored?: number
   receiptsRestored?: number
+  tagsRestored?: number
 }
 
 export class InvalidBackupError extends Error {
@@ -269,13 +271,22 @@ export async function restoreBackup(
       const row: Row = { ...tag, user_id: userId }
       if (await idExists(db, 'tags', tag.id)) row.id = crypto.randomUUID()
       await insertRow(db, 'tags', row, columns.tags)
+      await logSyncEntry(db, userId, 'tags', String(row.id), 'create', row)
       tagMap.set(tag.id, row.id)
     }
     for (const link of backup.expenseTags) {
-      await db.execute('INSERT OR IGNORE INTO expense_tags (expense_id, tag_id) VALUES (?, ?)', [
+      const tagId = String(tagMap.get(link.tag_id))
+      const existing = await db.query(
+        'SELECT 1 FROM expense_tags WHERE expense_id = ? AND tag_id = ?',
+        [link.expense_id, tagId],
+      )
+      if (existing.length > 0) continue
+      await db.execute('INSERT INTO expense_tags (expense_id, tag_id) VALUES (?, ?)', [
         link.expense_id,
-        tagMap.get(link.tag_id),
+        tagId,
       ])
+      await logTagLink(db, userId, String(link.expense_id), tagId)
+      summary.tagsRestored = (summary.tagsRestored ?? 0) + 1
     }
   })
 

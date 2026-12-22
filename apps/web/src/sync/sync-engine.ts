@@ -2,6 +2,7 @@ import { MAX_PUSH_ENTRIES } from '@pancakemaker/shared'
 import type { Database } from '../db/interface.js'
 import { getUnsyncedEntries, markEntriesSynced, pruneOldSyncEntries } from '../db/queries.js'
 import {
+  canSync,
   pushEntries,
   pullEntries,
   pullAllEntries,
@@ -33,6 +34,7 @@ export interface SyncEngine {
   onStatusChange(listener: (status: SyncStatus) => void): () => void
   onDataReceived(listener: (tables: Set<string>) => void): () => void
   onSynced(listener: () => void): () => void
+  onAttempted(listener: () => void): () => void
 }
 
 const MAX_CONSECUTIVE_FAILURES = 3
@@ -72,6 +74,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   const listeners = new Set<(status: SyncStatus) => void>()
   const dataListeners = new Set<(tables: Set<string>) => void>()
   const syncedListeners = new Set<() => void>()
+  const attemptedListeners = new Set<() => void>()
 
   function setStatus(next: SyncStatus): void {
     if (next === status) return
@@ -299,6 +302,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       }
     } finally {
       syncing = false
+      for (const fn of attemptedListeners) fn()
     }
     if (completed) for (const fn of syncedListeners) fn()
   }
@@ -346,7 +350,7 @@ export function createSyncEngine(db: Database): SyncEngine {
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     window.addEventListener('storage', handleStorageChange)
-    if (getStoredToken() && navigator.onLine) void sync()
+    if (canSync()) void sync()
   }
 
   function stop(): void {
@@ -371,6 +375,11 @@ export function createSyncEngine(db: Database): SyncEngine {
     return () => syncedListeners.delete(listener)
   }
 
+  function onAttempted(listener: () => void): () => void {
+    attemptedListeners.add(listener)
+    return () => attemptedListeners.delete(listener)
+  }
+
   return {
     getStatus: () => status,
     sync,
@@ -379,5 +388,6 @@ export function createSyncEngine(db: Database): SyncEngine {
     onStatusChange,
     onDataReceived,
     onSynced,
+    onAttempted,
   }
 }

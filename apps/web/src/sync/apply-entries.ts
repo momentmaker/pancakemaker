@@ -3,8 +3,8 @@ import { applyExpenseReview, type ExpenseReviewRecord } from '../db/expense-revi
 import { removeExpenseWithGroup } from '../db/group-deletes.js'
 import { clearOtherDefaultPanels } from '../db/panel-changes.js'
 import type { ExpenseRow } from '../db/queries.js'
-import { needsGeneratedExpense } from '../db/recurring-generator.js'
 import type { SyncPullEntry } from './api-client.js'
+import { applyGeneratedExpense } from './generated-expense.js'
 import {
   applyGroupDeleteEntry,
   ensureExpenseGroups,
@@ -47,7 +47,10 @@ export async function applyRemoteEntry(
     return
   }
 
-  if (generated && !(await needsGeneratedExpense(db, payload as unknown as ExpenseRow))) return
+  if (generated) {
+    await applyGeneratedExpense(db, payload as unknown as ExpenseRow)
+    return
+  }
 
   if (table === 'expenses' && entry.action !== 'delete') {
     await ensureExpenseGroups(db, entry, payload)

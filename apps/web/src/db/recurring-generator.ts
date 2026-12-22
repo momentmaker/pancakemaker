@@ -1,5 +1,6 @@
 import type { Database } from './interface.js'
 import { logSyncEntry, type ExpenseRow, type PanelRow } from './queries.js'
+import { localDateString } from '../lib/month.js'
 import { unlinkReceiptsFromExpenses } from './receipts.js'
 
 const MAX_STORED_RECURRENCE_DAY = 28
@@ -54,10 +55,6 @@ export function calculateMissingDates(
   return dates
 }
 
-function todayString(): string {
-  return new Date().toISOString().split('T')[0]
-}
-
 function dayBefore(date: string): string {
   const d = new Date(date + 'T00:00:00Z')
   d.setUTCDate(d.getUTCDate() - 1)
@@ -96,30 +93,9 @@ async function logGeneratedExpense(db: Database, userId: string, id: string): Pr
   await logSyncEntry(db, userId, 'expenses', id, 'create', { ...row, generated: true })
 }
 
-// Every device sends the occurrences it generated, so one that arrives must not replace a
-// row that may have been edited or deleted since. Rows from before deterministic ids have
-// another id for the same date.
-export async function needsGeneratedExpense(
-  db: Database,
-  occurrence: Pick<ExpenseRow, 'source_expense_id' | 'date'>,
-): Promise<boolean> {
-  const { source_expense_id: originalId, date } = occurrence
-  const [original] = await db.query<Pick<ExpenseRow, 'recurrence_end_date'>>(
-    'SELECT recurrence_end_date FROM expenses WHERE id = ?',
-    [originalId],
-  )
-  if (!original) return false
-  if (original.recurrence_end_date !== null && date > original.recurrence_end_date) return false
-  const existing = await db.query(
-    'SELECT id FROM expenses WHERE source_expense_id = ? AND date = ?',
-    [originalId, date],
-  )
-  return existing.length === 0
-}
-
 export async function generateRecurringExpenses(
   db: Database,
-  today: string = todayString(),
+  today: string = localDateString(),
 ): Promise<number> {
   const recurringPanels = await db.query<PanelRow>(
     'SELECT * FROM panels WHERE recurrence_type IS NOT NULL',

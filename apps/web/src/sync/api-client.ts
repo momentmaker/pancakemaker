@@ -7,6 +7,10 @@ export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
 }
 
+export function canSync(): boolean {
+  return getStoredToken() !== null && navigator.onLine
+}
+
 export function storeToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
   localStorage.setItem(TOKEN_STORED_AT_KEY, String(Date.now()))
