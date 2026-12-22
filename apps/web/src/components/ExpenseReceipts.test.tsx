@@ -28,7 +28,7 @@ let expenseId: string
 let config: unknown
 let fileStatus: number
 let uploadStatus: number
-let scanAnswer: () => Response
+let scanAnswer: () => Response | Promise<Response>
 
 beforeEach(async () => {
   localStorage.clear()
@@ -475,4 +475,154 @@ describe('receipts in the expense editor', () => {
       expect(paths.filter((path) => path.endsWith('/scan'))).toEqual([])
     },
   )
+
+  const scanned = (total: string): Response =>
+    new Response(
+      JSON.stringify({
+        status: 'done',
+        scan: {
+          vendor: 'Corner Cafe',
+          date: '2026-01-05',
+          total,
+          currency: 'USD',
+          sales_tax: null,
+          description: null,
+          category: null,
+          unclear: [],
+        },
+      }),
+    )
+  const noScans = (): Response =>
+    new Response(JSON.stringify({ error: 'No scans left this month', code: 'scan_limit' }), {
+      status: 429,
+    })
+  const scanRequests = (): number =>
+    vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/scan')).length
+  const settle = (): Promise<void> => act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+
+  function allowScans(choice: 'on' | 'off' = 'on'): void {
+    config = { ...CONFIG, scanning: true }
+    setScanChoice(getTestDb().state.userId, choice)
+  }
+
+  it('reports a different total after attaching an unscanned tray receipt', async () => {
+    // #given
+    allowScans()
+    scanAnswer = () => scanned('13.50')
+    await holdTrayReceipt()
+    show()
+    await configLoaded()
+
+    // #when
+    fireEvent.click(await openTray())
+
+    // #then
+    expect(await screen.findByText(/This receipt’s total is \$13\.50/)).toBeTruthy()
+  })
+
+  it('attaches and offers Undo while the scan is still running', async () => {
+    // #given
+    allowScans()
+    let release = (): void => {}
+    const held = new Promise<Response>((resolve) => (release = () => resolve(noScans())))
+    scanAnswer = () => held
+    await holdTrayReceipt()
+    show()
+    await configLoaded()
+
+    // #when
+    fireEvent.click(await openTray())
+    fireEvent.click(await screen.findByRole('button', { name: /undo/i }))
+
+    // #then
+    await waitFor(() => expect(scanRequests()).toBe(1))
+    await waitFor(async () => expect(await getUnlinkedReceipts(getTestDb().db)).toHaveLength(1))
+    // A scan left running would be joined by later tests with the same id.
+    release()
+    await settle()
+  })
+
+  it('keeps a tray receipt attached when its scan fails', async () => {
+    // #given
+    allowScans()
+    scanAnswer = noScans
+    await holdTrayReceipt()
+    show()
+    await configLoaded()
+
+    // #when
+    fireEvent.click(await openTray())
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toBe('No scans left this month')
+    expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /undo/i })).toBeTruthy()
+  })
+
+  it('scans an unscanned receipt only when asked', async () => {
+    // #given
+    allowScans()
+    scanAnswer = () => scanned('13.50')
+    await attachReceipt()
+    show()
+    await configLoaded()
+    const button = await screen.findByRole('button', { name: 'Scan' })
+    expect(screen.getByText('Not scanned')).toBeTruthy()
+    await settle()
+    const before = scanRequests()
+
+    // #when
+    fireEvent.click(button)
+
+    // #then
+    expect(await screen.findByText(/This receipt’s total is \$13\.50/)).toBeTruthy()
+    expect([before, scanRequests()]).toEqual([0, 1])
+    await waitFor(() => expect(screen.queryByText('Not scanned')).toBeNull())
+  })
+
+  it('offers no Scan button with scanning turned off', async () => {
+    // #given
+    allowScans('off')
+    await attachReceipt()
+
+    // #when
+    show()
+    await configLoaded()
+
+    // #then
+    expect(await screen.findByText('Not scanned')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Scan' })).toBeNull()
+  })
+
+  it('scans once when Scan is tapped twice, and says why it failed', async () => {
+    // #given
+    allowScans()
+    scanAnswer = noScans
+    await attachReceipt()
+    show()
+    await configLoaded()
+    const button = await screen.findByRole('button', { name: 'Scan' })
+
+    // #when
+    fireEvent.click(button)
+    fireEvent.click(button)
+    const busy = screen.getByRole<HTMLButtonElement>('button', { name: 'Scanning…' }).disabled
+
+    // #then
+    expect((await screen.findByRole('alert')).textContent).toBe('No scans left this month')
+    await settle()
+    expect([busy, scanRequests()]).toEqual([true, 1])
+  })
+
+  it('says when each tray receipt was added', async () => {
+    // #given
+    await holdTrayReceipt()
+    await getTestDb().db.execute('UPDATE receipts SET created_at = ?', ['2026-01-05T12:04:00.000Z'])
+
+    // #when
+    show()
+
+    // #then
+    expect((await openTray()).textContent).toMatch(/added Jan \d, \d{1,2}:\d{2}\s[AP]M/)
+  })
 })

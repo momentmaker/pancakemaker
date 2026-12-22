@@ -6,7 +6,8 @@ import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
 import { useUndo } from '../hooks/useUndo'
 import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
-import { formatCurrency } from '../lib/format'
+import { formatAdded, formatCurrency } from '../lib/format'
+import { useScanChoice } from '../lib/receipt-consent'
 import { receiptDescription } from '../lib/receipt-draft'
 import { scanIfChosen } from '../sync/receipt-scan'
 import { linkReceipt } from '../sync/receipt-upload'
@@ -35,6 +36,9 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
   const [removing, setRemoving] = useState<string[]>([])
   const [attaching, setAttaching] = useState(false)
   const claimed = useRef(false)
+  const [scanning, setScanning] = useState<string[]>([])
+  const scansRunning = useRef(new Set<string>())
+  const scanChoice = useScanChoice(app.userId)
 
   useEffect(() => {
     let active = true
@@ -59,6 +63,25 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
     void triggerSync()
   }
 
+  const canScan = receipts.signedIn && receipts.config?.scanning && scanChoice === 'on'
+
+  async function scan(id: string): Promise<string | null> {
+    scansRunning.current.add(id)
+    setScanning((ids) => [...ids, id])
+    const unscanned = await scanIfChosen(db, app, id)
+    changed()
+    scansRunning.current.delete(id)
+    setScanning((ids) => ids.filter((other) => other !== id))
+    return unscanned
+  }
+
+  async function scanAndReport(id: string): Promise<void> {
+    if (scansRunning.current.has(id)) return
+    setProblem('')
+    const unscanned = await scan(id)
+    if (unscanned) setProblem(unscanned)
+  }
+
   async function add(files: File[]): Promise<void> {
     setBusy(true)
     setProblem('')
@@ -68,9 +91,8 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
       if ('problem' in stored) {
         problems.add(stored.problem)
       } else if (receipts!.config?.scanning) {
-        const unscanned = await scanIfChosen(db, app, stored.id)
+        const unscanned = await scan(stored.id)
         if (unscanned) problems.add(unscanned)
-        changed()
       }
       setProblem([...problems].join(' · '))
     }
@@ -92,6 +114,8 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
       } else {
         await linkReceipt(db, app.userId, id, expenseKey)
         changed()
+        // Not awaited: the receipt is attached whether or not it can be read.
+        if (receipts!.config?.scanning && row.scan_status === 'none') void scanAndReport(id)
         undo?.offerUndo({
           message: 'Receipt attached',
           undo: async () => {
@@ -146,6 +170,22 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
               is.
             </p>
           )}
+          {row?.scan_status === 'none' && (
+            <div className="flex items-center gap-2">
+              <p className="text-xs text-text-muted">Not scanned</p>
+              {canScan && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-11"
+                  disabled={scanning.includes(id)}
+                  onClick={() => void scanAndReport(id)}
+                >
+                  {scanning.includes(id) ? 'Scanning…' : 'Scan'}
+                </Button>
+              )}
+            </div>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -188,6 +228,7 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
                   {row.total !== null &&
                     row.currency &&
                     ` · ${formatCurrency(row.total, row.currency)}`}
+                  {` · added ${formatAdded(row.created_at)}`}
                 </Button>
               </li>
             ))}

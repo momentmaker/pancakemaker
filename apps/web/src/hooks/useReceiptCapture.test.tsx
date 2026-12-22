@@ -1,7 +1,11 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AddReceiptButton } from '../components/AddReceiptButton.js'
+import { CaptureBar } from '../components/CaptureBar.js'
+import { QuickAdd } from '../components/QuickAdd.js'
+import { ReceiptSettingsCard } from '../components/ReceiptSettingsCard.js'
 import {
   changeReceipt,
   createReceipt,
@@ -40,7 +44,7 @@ const pdf = (name: string): File => new File(['%PDF-1.7'], name, { type: 'applic
 let config: unknown
 let upload: () => Response
 let scans: number
-let scanAnswer: () => Response
+let scanAnswer: () => Response | Promise<Response>
 const ID_A = '11111111-1111-4111-8111-111111111111'
 const ID_B = '22222222-2222-4222-8222-222222222222'
 const newReceipt = (id: string): NewReceipt => ({
@@ -82,12 +86,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function show(route = '/'): void {
+function show(route = '/', extra: ReactNode = null): void {
   renderWithProviders(
     <UndoProvider>
       <ReceiptsProvider>
         <ReceiptCaptureProvider>
           <AddReceiptButton />
+          {extra}
           <Routes>
             <Route path="/" element={null} />
             <Route path="/receipts" element={<Receipts />} />
@@ -100,7 +105,7 @@ function show(route = '/'): void {
 }
 
 async function choose(...files: File[]): Promise<void> {
-  await screen.findByRole('button', { name: 'Add receipt' })
+  await screen.findAllByRole('button', { name: 'Add receipt' })
   fireEvent.change(screen.getByLabelText('Choose receipts'), { target: { files } })
 }
 
@@ -289,7 +294,8 @@ describe('Add receipt', () => {
     await choose(pdf('one.pdf'), pdf('two.pdf'))
 
     // #then
-    expect(await screen.findByText('No scans left this month')).toBeTruthy()
+    expect(await screen.findByText('one.pdf: No scans left this month')).toBeTruthy()
+    expect(screen.getByText('two.pdf: No scans left this month')).toBeTruthy()
     await waitFor(() =>
       expect(screen.getAllByText('Not scanned', { selector: 'p' })).toHaveLength(2),
     )
@@ -330,5 +336,278 @@ describe('Add receipt', () => {
     // #then
     expect(await db.query('SELECT id FROM expenses')).toHaveLength(1)
     expect(screen.getByAltText('Receipt from Bravo Books')).toBeTruthy()
+  })
+})
+
+function Form({ onClose }: { onClose: () => void }): ReactNode {
+  const [open, setOpen] = useState(true)
+  return (
+    <QuickAdd
+      open={open}
+      onClose={() => {
+        setOpen(false)
+        onClose()
+      }}
+      categories={[]}
+      onAdd={async () => {}}
+    />
+  )
+}
+
+const inForm = (): HTMLElement =>
+  within(document.querySelector<HTMLElement>('dialog[aria-label="Add Expense"]')!).getByRole(
+    'button',
+    { name: 'Add receipt', hidden: true },
+  )
+
+const pick = (...files: File[]): boolean =>
+  fireEvent.change(screen.getByLabelText('Choose receipts'), { target: { files } })
+
+const heading = (): HTMLElement => screen.getByRole('heading', { name: 'Receipts to review' })
+
+async function storeTrayReceipt(id: string): Promise<void> {
+  const { db, state } = getTestDb()
+  await createReceipt(db, state.userId, newReceipt(id))
+}
+
+describe('the scanning switch', () => {
+  const toggle = () => screen.findByRole('switch', { name: 'Read receipts automatically' })
+
+  it('shows on once the question is answered while Settings is open', async () => {
+    // #given
+    show('/', <ReceiptSettingsCard />)
+    expect((await toggle()).getAttribute('aria-checked')).toBe('false')
+    await choose(pdf('bill.pdf'))
+    await screen.findByText(/sent to Anthropic/)
+
+    // #when
+    press('Read my receipts')
+
+    // #then
+    expect((await toggle()).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('follows a choice made in another tab', async () => {
+    // #given
+    show('/', <ReceiptSettingsCard />)
+    await toggle()
+
+    // #when
+    act(() => {
+      localStorage.setItem(`pancakemaker_receipt_scanning:${getTestDb().state.userId}`, 'on')
+      window.dispatchEvent(new StorageEvent('storage'))
+    })
+
+    // #then
+    expect((await toggle()).getAttribute('aria-checked')).toBe('true')
+  })
+})
+
+describe('a batch', () => {
+  it('stores every file before reading the first', async () => {
+    // #given
+    setScanChoice(getTestDb().state.userId, 'on')
+    let storedAtFirstScan: number | undefined
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    scanAnswer = async () => {
+      storedAtFirstScan ??= (await getUnlinkedReceipts(getTestDb().db)).length
+      await held
+      return new Response(JSON.stringify({ status: 'done', scan: SCAN }))
+    }
+    show()
+
+    // #when
+    await choose(pdf('one.pdf'), pdf('two.pdf'), pdf('three.pdf'))
+
+    // #then
+    expect(await screen.findByText('Reading receipt 1 of 3…')).toBeTruthy()
+    await waitFor(() => expect(storedAtFirstScan).toBe(3))
+    release()
+    await waitFor(() => expect(scans).toBe(3))
+  })
+
+  it('stops reading when scanning is turned off partway', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    setScanChoice(state.userId, 'on')
+    scanAnswer = () => {
+      setScanChoice(state.userId, 'off')
+      return new Response(JSON.stringify({ status: 'done', scan: SCAN }))
+    }
+    show()
+
+    // #when
+    await choose(pdf('one.pdf'), pdf('two.pdf'), pdf('three.pdf'))
+    await screen.findByText(/Corner Cafe/)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+
+    // #then
+    expect(scans).toBe(1)
+    expect(await getUnlinkedReceipts(db)).toHaveLength(3)
+  })
+})
+
+describe('adding a receipt from a form', () => {
+  beforeEach(() => setScanChoice(getTestDb().state.userId, 'off'))
+
+  it('keeps the form and its values when the picker is canceled', async () => {
+    // #given
+    const onClose = vi.fn()
+    const opened = vi.spyOn(HTMLInputElement.prototype, 'click')
+    show('/', <Form onClose={onClose} />)
+    await screen.findAllByRole('button', { name: 'Add receipt', hidden: true })
+    fireEvent.change(await amount(), { target: { value: '9.50' } })
+
+    // #when
+    fireEvent.click(inForm())
+
+    // #then
+    expect(opened).toHaveBeenCalledOnce()
+    expect(onClose).not.toHaveBeenCalled()
+    expect((await amount()).value).toBe('9.50')
+  })
+
+  it('closes the form once a file is chosen', async () => {
+    // #given
+    const onClose = vi.fn()
+    show('/', <Form onClose={onClose} />)
+    await screen.findAllByRole('button', { name: 'Add receipt', hidden: true })
+    fireEvent.click(inForm())
+
+    // #when
+    pick(pdf('bill.pdf'))
+
+    // #then
+    expect(onClose).toHaveBeenCalledOnce()
+    await amount()
+  })
+
+  it('doesn’t close the form for a file chosen elsewhere after a canceled pick', async () => {
+    // #given
+    const onClose = vi.fn()
+    show('/', <Form onClose={onClose} />)
+    await screen.findAllByRole('button', { name: 'Add receipt', hidden: true })
+    fireEvent.click(inForm())
+
+    // #when
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add receipt', hidden: true })[0])
+    pick(pdf('bill.pdf'))
+
+    // #then
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps the form behind the sign-in message', async () => {
+    // #given
+    clearToken()
+    const onClose = vi.fn()
+    show('/', <Form onClose={onClose} />)
+    await screen.findAllByRole('button', { name: 'Add receipt', hidden: true })
+
+    // #when
+    fireEvent.click(inForm())
+
+    // #then
+    expect(await screen.findByText(/Receipts need cloud sync/)).toBeTruthy()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('closes the capture bar only once a file is chosen', async () => {
+    // #given
+    const onClose = vi.fn()
+    show('/', <CaptureBar open routeLabel="Personal" onSubmit={() => {}} onClose={onClose} />)
+    const bar = (await screen.findByLabelText('Close capture')).parentElement!
+
+    // #when
+    fireEvent.click(await within(bar).findByRole('button', { name: 'Add receipt' }))
+    const closedOnTap = onClose.mock.calls.length
+    pick(pdf('bill.pdf'))
+
+    // #then
+    expect([closedOnTap, onClose.mock.calls.length]).toEqual([0, 1])
+  })
+})
+
+describe('focus after a receipt dialog', () => {
+  it('moves to the page heading when the notice closes and its opener is gone', async () => {
+    // #given
+    setScanChoice(getTestDb().state.userId, 'off')
+    show('/receipts')
+    await choose(new File(['x'], 'IMG_1.HEIC', { type: 'image/heic' }))
+    await screen.findByText(/Save this photo as a JPEG/)
+
+    // #when
+    press('Close')
+
+    // #then
+    await waitFor(() => expect(document.activeElement).toBe(heading()))
+  })
+
+  it('moves to the page heading when the question is closed', async () => {
+    // #given
+    show('/receipts')
+    await choose(pdf('bill.pdf'))
+    await screen.findByText(/sent to Anthropic/)
+
+    // #when
+    press('Close')
+
+    // #then
+    await waitFor(() => expect(document.activeElement).toBe(heading()))
+  })
+
+  it('moves to the page heading when the focused row is removed', async () => {
+    // #given
+    await storeTrayReceipt(ID_A)
+    show('/receipts')
+    const remove = await screen.findByRole('button', { name: 'Remove' })
+    remove.focus()
+
+    // #when
+    fireEvent.click(remove)
+
+    // #then
+    await waitFor(() => expect(document.activeElement).toBe(heading()))
+  })
+})
+
+describe('telling receipts apart', () => {
+  it('shows when each one in the tray was added, uploaded or not', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await storeTrayReceipt(ID_A)
+    await db.execute('UPDATE receipts SET created_at = ?', ['2026-01-05T12:04:00.000Z'])
+    upload = () => new Response('{}', { status: 500 })
+    await waitingReceipts.put({
+      id: ID_B,
+      userId: state.userId,
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      bytes: new Uint8Array([0xff, 0xd8, 0xff]).buffer,
+      createdAt: '2026-02-05T12:04:00.000Z',
+    })
+
+    // #when
+    show('/receipts')
+
+    // #then
+    expect(await screen.findByText(/^Added Jan \d, \d{1,2}:\d{2}\s[AP]M$/)).toBeTruthy()
+    expect(await screen.findByText(/^Added Feb \d, \d{1,2}:\d{2}\s[AP]M$/)).toBeTruthy()
+  })
+})
+
+describe('the category of a receipt', () => {
+  it('asks for one when nothing was suggested', async () => {
+    // #given
+    setScanChoice(getTestDb().state.userId, 'off')
+    show()
+
+    // #when
+    await choose(pdf('bill.pdf'))
+    await amount()
+
+    // #then
+    expect(screen.getByLabelText('Category').textContent).toBe('Choose a category')
   })
 })

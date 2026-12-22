@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { ToastHostContext } from '../hooks/useUndo'
 
 interface ModalProps {
@@ -25,6 +25,14 @@ export function Modal({ open, onClose, title, children, busy, wide }: ModalProps
     }
   }, [open])
 
+  // A dialog removed while open drops focus to the body. Closing it first returns focus.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    return () => {
+      if (dialog?.open && typeof dialog.close === 'function') dialog.close()
+    }
+  }, [])
+
   return (
     <dialog
       ref={dialogRef}
@@ -32,7 +40,10 @@ export function Modal({ open, onClose, title, children, busy, wide }: ModalProps
       onCancel={(event) => {
         if (busy) event.preventDefault()
       }}
-      onClose={onClose}
+      // The close event arrives late. By then the dialog may be gone or open again.
+      onClose={({ currentTarget }) => {
+        if (currentTarget.isConnected && !currentTarget.open) onClose()
+      }}
       className={`m-auto w-full ${wide ? 'max-w-3xl' : 'max-w-md'} rounded-lg border border-border-dim bg-bg-secondary p-0 text-text-primary backdrop:bg-black/60 backdrop:backdrop-blur-sm`}
     >
       <div className="flex items-center justify-between border-b border-border-dim px-5 py-4">

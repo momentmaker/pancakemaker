@@ -94,7 +94,7 @@ export function CaptureBar({
             {describeDestination?.(value) ?? `${routeLabel} · Today`}
           </p>
           <div className="flex">
-            <AddReceiptButton iconOnly onStart={onClose} />
+            <AddReceiptButton iconOnly onChosen={onClose} />
             <button
               type="button"
               onClick={onClose}

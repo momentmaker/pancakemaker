@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import { Button } from '../components/Button'
 import { Modal } from '../components/Modal'
 import { ReceiptForm } from '../components/ReceiptForm'
 import { useDatabase } from '../db/DatabaseContext'
+import { focusHeadingIfLost } from '../lib/focus'
 import { getScanChoice, setScanChoice, type ScanChoice } from '../lib/receipt-consent'
 import { RECEIPT_ACCEPT } from '../lib/receipt-image'
 import { scanIfChosen } from '../sync/receipt-scan'
@@ -20,7 +22,8 @@ import { useAppState } from './useAppState'
 import { useReceipts } from './useReceipts'
 
 export interface ReceiptCaptureValue {
-  addReceipt: () => void
+  // onChosen runs once files are chosen, never when the picker is canceled.
+  addReceipt: (onChosen?: () => void) => void
   openReceipt: (id: string) => void
   progress: string
 }
@@ -40,6 +43,8 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
   const receipts = useReceipts()
   const input = useRef<HTMLInputElement>(null)
   const storing = useRef(false)
+  const onChosen = useRef<(() => void) | undefined>(undefined)
+  const dialogWasShown = useRef(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [asking, setAsking] = useState<File[] | null>(null)
   const [signInShown, setSignInShown] = useState(false)
@@ -49,29 +54,42 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
   const signedIn = receipts?.signedIn ?? false
   const scanningOffered = receipts?.config?.scanning ?? false
 
+  const dialogShown = Boolean(openId || asking || notice || signInShown)
+  useEffect(() => {
+    if (dialogWasShown.current && !dialogShown) focusHeadingIfLost()
+    dialogWasShown.current = dialogShown
+  }, [dialogShown])
+
   async function store(files: File[]): Promise<void> {
     const failed: string[] = []
-    const unscanned = new Set<string>()
+    const added: { id: string; name: string }[] = []
+    const unscanned: { name: string; problem: string }[] = []
     const single = files.length === 1
     storing.current = true
     if (!single) navigate('/receipts')
     try {
+      // Every file is stored before any is read, so that none waits only in memory.
       for (const [i, file] of files.entries()) {
         setProgress(single ? 'Adding receipt…' : `Adding receipt ${i + 1} of ${files.length}…`)
         const stored = await receipts!.storeFile(file, null)
-        if ('problem' in stored) {
-          failed.push(`${file.name}: ${stored.problem}`)
-        } else if (single) {
-          // A receipt opened while this one uploaded stays; the new one waits in the tray.
-          setOpenId((current) => current ?? stored.id)
-        } else if (scanningOffered) {
-          const problem = await scanIfChosen(db, app, stored.id)
-          if (problem) unscanned.add(problem)
-          markPending()
-          notifyLocalChange(['receipts'])
-        }
+        if ('problem' in stored) failed.push(`${file.name}: ${stored.problem}`)
+        else added.push({ id: stored.id, name: file.name })
       }
       void triggerSync()
+      if (single) {
+        // A receipt opened while this one uploaded stays; the new one waits in the tray.
+        if (added.length > 0) setOpenId((current) => current ?? added[0].id)
+      } else if (scanningOffered) {
+        for (const [i, { id, name }] of added.entries()) {
+          if (getScanChoice(app.userId) !== 'on') break
+          setProgress(`Reading receipt ${i + 1} of ${added.length}…`)
+          const problem = await scanIfChosen(db, app, id)
+          if (problem) unscanned.push({ name, problem })
+          markPending()
+          notifyLocalChange(['receipts'])
+          void triggerSync()
+        }
+      }
     } catch (error) {
       console.error('Couldn’t add receipts', error)
       failed.push('Couldn’t add every receipt. Check Receipts to review.')
@@ -79,10 +97,10 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
       storing.current = false
       setProgress('')
       if (failed.length > 0) {
-        const notScanned = [...unscanned].map((problem) => `Not scanned: ${problem}`)
-        setNotice({ title: 'Not added', lines: [...new Set(failed), ...notScanned] })
-      } else if (unscanned.size > 0) {
-        setNotice({ title: 'Not scanned', lines: [...unscanned] })
+        const notScanned = unscanned.map((u) => `${u.name}: Not scanned: ${u.problem}`)
+        setNotice({ title: 'Not added', lines: [...failed, ...notScanned] })
+      } else if (unscanned.length > 0) {
+        setNotice({ title: 'Not scanned', lines: unscanned.map((u) => `${u.name}: ${u.problem}`) })
       }
     }
   }
@@ -99,11 +117,16 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
     void store(files)
   }
 
-  const addReceipt = useCallback(() => {
-    if (storing.current) return
-    if (signedIn) input.current?.click()
-    else setSignInShown(true)
-  }, [signedIn])
+  const addReceipt = useCallback(
+    (whenChosen?: () => void) => {
+      if (storing.current) return
+      // Replaced on every tap, so a canceled pick's callback can't run for a later one.
+      onChosen.current = whenChosen
+      if (signedIn) input.current?.click()
+      else setSignInShown(true)
+    },
+    [signedIn],
+  )
 
   const value = useMemo<ReceiptCaptureValue | null>(
     () => (available ? { addReceipt, openReceipt: setOpenId, progress } : null),
@@ -125,7 +148,10 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
         onChange={(event) => {
           const files = [...(event.target.files ?? [])]
           event.target.value = ''
-          if (files.length > 0) chosen(files)
+          if (files.length === 0) return
+          onChosen.current?.()
+          onChosen.current = undefined
+          chosen(files)
         }}
       />
       <div role="status">
@@ -162,8 +188,8 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
       {notice && (
         <Modal open title={notice.title} onClose={() => setNotice(null)}>
           <ul className="space-y-2 text-sm text-neon-amber">
-            {notice.lines.map((line) => (
-              <li key={line}>{line}</li>
+            {notice.lines.map((line, i) => (
+              <li key={i}>{line}</li>
             ))}
           </ul>
         </Modal>

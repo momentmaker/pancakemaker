@@ -40,14 +40,16 @@ export function scanReceipt(db: Database, app: AppState, id: string): Promise<st
   return current
 }
 
-// For a receipt that was just added. One still waiting to upload has no row and is left for later.
+// Skips a receipt that was already read, and one still waiting to upload, which has no row yet.
 export async function scanIfChosen(
   db: Database,
   app: AppState,
   id: string,
 ): Promise<string | null> {
   try {
-    if (getScanChoice(app.userId) !== 'on' || !(await getReceipt(db, id))) return null
+    if (getScanChoice(app.userId) !== 'on') return null
+    const row = await getReceipt(db, id)
+    if (row?.scan_status !== 'none' || row.deleted_at) return null
     return await scanReceipt(db, app, id)
   } catch (error) {
     console.error('Couldn’t scan the receipt', error)

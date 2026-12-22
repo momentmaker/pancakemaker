@@ -230,7 +230,9 @@ export function QuickAdd({
       <div className={receipt ? 'grid gap-4 sm:grid-cols-2' : ''}>
         {receipt && <aside className="space-y-3">{receipt.view}</aside>}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          {!receipt && !fixedPanelId && !lockedCategoryId && <AddReceiptButton onStart={onClose} />}
+          {!receipt && !fixedPanelId && !lockedCategoryId && (
+            <AddReceiptButton onChosen={onClose} />
+          )}
           <FormInput
             id={`${formId}-amount`}
             label={receipt && knownCurrency ? `Amount (${knownCurrency})` : 'Amount'}
@@ -272,6 +274,7 @@ export function QuickAdd({
               value={categoryId}
               onChange={changeCategory}
               options={categoryOptions}
+              placeholder={receipt && 'Choose a category'}
               autoFocus={autoFocusField === 'category'}
             />
           )}

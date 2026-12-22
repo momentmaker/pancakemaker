@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AddReceiptButton } from '../components/AddReceiptButton'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
@@ -6,7 +6,8 @@ import type { ReceiptRow } from '../db/receipts'
 import { useReceiptCapture } from '../hooks/useReceiptCapture'
 import { useReceipts } from '../hooks/useReceipts'
 import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
-import { formatCurrency } from '../lib/format'
+import { focusHeadingIfLost } from '../lib/focus'
+import { formatAdded, formatCurrency } from '../lib/format'
 
 function describe(row: ReceiptRow): string {
   const total = row.total !== null && row.currency ? formatCurrency(row.total, row.currency) : null
@@ -20,20 +21,32 @@ export function Receipts(): ReactNode {
   const capture = useReceiptCapture()
   const rows = useUnlinkedReceipts()
   const [problem, setProblem] = useState('')
+  const waiting = receipts?.waiting ?? []
+  const ids = [...withoutStored(waiting, rows), ...rows].map((item) => item.id).join()
+  const shownIds = useRef(ids)
+
+  useEffect(() => {
+    const removed = shownIds.current.split(',').some((id) => id && !ids.includes(id))
+    shownIds.current = ids
+    if (removed) focusHeadingIfLost()
+  }, [ids])
+
   if (!receipts || !capture) {
     return <p className="text-sm text-text-muted">Receipts aren’t available here.</p>
   }
-  const { waiting, removeReceipt, retryUploads } = receipts
+  const { removeReceipt, retryUploads } = receipts
   const items = [
     ...withoutStored(waiting, rows).map((file) => ({
       id: file.id,
       title: file.expenseKey ? 'Receipt for an expense' : 'New receipt',
+      addedAt: file.createdAt,
       note: file.problem ?? 'Waiting to upload',
       canReview: file.expenseKey === null,
     })),
     ...rows.map((row) => ({
       id: row.id,
       title: describe(row),
+      addedAt: row.created_at,
       note: SCAN_NOTES[row.scan_status],
       canReview: true,
     })),
@@ -81,6 +94,7 @@ export function Receipts(): ReactNode {
                 <p id={`receipt-${item.id}`} className="text-sm text-text-primary">
                   {item.title}
                 </p>
+                <p className="text-xs text-text-muted">Added {formatAdded(item.addedAt)}</p>
                 {item.note && <p className="text-xs text-text-muted">{item.note}</p>}
               </div>
               <div className="flex gap-2">

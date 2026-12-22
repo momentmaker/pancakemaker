@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
-import { getScanChoice, setScanChoice } from '../lib/receipt-consent'
+import { setScanChoice, useScanChoice } from '../lib/receipt-consent'
 import { Card } from './Card'
 import { Toggle } from './Toggle'
 
@@ -10,7 +10,7 @@ const megabytes = (bytes: number): string => Math.round(bytes / 1024 / 1024).toL
 export function ReceiptSettingsCard(): ReactNode {
   const { userId } = useAppState()
   const config = useReceipts()?.config
-  const [scanning, setScanning] = useState(() => getScanChoice(userId) === 'on')
+  const scanning = useScanChoice(userId) === 'on'
   if (!config) return null
   const { limits, usage } = config
   return (
@@ -24,10 +24,7 @@ export function ReceiptSettingsCard(): ReactNode {
           <Toggle
             label="Read receipts automatically"
             checked={scanning}
-            onChange={(next) => {
-              setScanChoice(userId, next ? 'on' : 'off')
-              setScanning(next)
-            }}
+            onChange={(next) => setScanChoice(userId, next ? 'on' : 'off')}
           />
           <p className="text-xs text-text-muted">
             Sends receipt images from this device to Anthropic to be read. {usage.scansThisMonth} of{' '}
