@@ -257,3 +257,34 @@ describe('ExpenseRow tags', () => {
     expect(screen.queryByRole('button', { name: /Remove tag/ })).toBeNull()
   })
 })
+
+describe('editing the amount in the list', () => {
+  function editTo(typed: string) {
+    const onUpdateAmount = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ExpenseRow expense={makeExpense()} onUpdateAmount={onUpdateAmount} onDelete={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByTitle('Click to edit amount'))
+    const input = screen.getByDisplayValue('15.00')
+    fireEvent.change(input, { target: { value: typed } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    return onUpdateAmount
+  }
+
+  it('reads thousands separators', () => {
+    expect(editTo('1,250.00')).toHaveBeenCalledWith('e1', 125000)
+  })
+
+  it('keeps the editor open and says why for an amount it can’t read', () => {
+    const onUpdateAmount = editTo('12,50')
+    expect(screen.getByRole('alert').textContent).toContain('1,234.56')
+    expect(screen.getByDisplayValue('12,50')).toBeTruthy()
+    expect(onUpdateAmount).not.toHaveBeenCalled()
+  })
+
+  it('leaves the amount alone when the field is emptied', () => {
+    const onUpdateAmount = editTo('')
+    expect(screen.getByTitle('Click to edit amount')).toBeTruthy()
+    expect(onUpdateAmount).not.toHaveBeenCalled()
+  })
+})

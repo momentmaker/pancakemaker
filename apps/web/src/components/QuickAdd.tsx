@@ -12,14 +12,20 @@ import { Button } from './Button'
 import { AddReceiptButton } from './AddReceiptButton'
 import { FormInput, FormSelect } from './FormInput'
 import { BuyAgainPicker } from './ExpenseReviewControls'
+import { AMOUNT_HELP, parseAmount } from '../lib/amount'
 import { pickDefaultPanel } from '../lib/default-panel'
 import { formatCostPerUse, parseUseCount, type BuyAgain } from '../lib/expense-review'
+import { isImportDate } from '../lib/import-values'
+import { localDateString } from '../lib/month'
 import type { CategoryRow, PanelRow } from '../db/queries'
 import type { NewExpenseInput } from '../db/save-expense'
 
 export interface QuickAddPrefill {
   amount?: string
+  amountHint?: string
+  currency?: string
   description?: string
+  categoryId?: string
   categoryHint?: string
 }
 
@@ -75,30 +81,33 @@ export function QuickAdd({
     : undefined
   const initialCategoryId = receipt
     ? receipt.categoryId
-    : (lockedCategoryId ?? rememberedCategoryId ?? categories[0]?.id ?? '')
+    : (lockedCategoryId ?? prefill?.categoryId ?? rememberedCategoryId ?? categories[0]?.id ?? '')
   const prefillAmount = prefill?.amount
   const prefillDescription = prefill?.description
   const categoryHint = prefill?.categoryHint
+  const wantedCurrency = receipt?.currency ?? prefill?.currency
 
   const [amount, setAmount] = useState('')
   // The currency the amount was typed or estimated in, and whether the user has left it alone.
   const [amountCurrency, setAmountCurrency] = useState<string | null>(null)
   const [untouched, setUntouched] = useState(true)
   const [categoryId, setCategoryId] = useState(initialCategoryId)
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(localDateString())
   const [description, setDescription] = useState('')
   const [buyAgain, setBuyAgain] = useState<BuyAgain | null>(null)
   const [planned, setPlanned] = useState('')
   const [showMore, setShowMore] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [amountChecked, setAmountChecked] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
 
   const panelFor = useCallback(
     (id: string) => {
       if (fixedPanelId) return panels?.find((p) => p.id === fixedPanelId)
       const category = categories.find((c) => c.id === id)
-      return category && pickDefaultPanel(panels, category.route_id, receipt?.currency)
+      return category && pickDefaultPanel(panels, category.route_id, wantedCurrency)
     },
-    [fixedPanelId, panels, categories, receipt?.currency],
+    [fixedPanelId, panels, categories, wantedCurrency],
   )
   // Null until a panel or the receipt says which currency it is.
   const knownCurrencyFor = useCallback(
@@ -120,11 +129,13 @@ export function QuickAdd({
       setAmountCurrency(currency)
       setUntouched(true)
       setCategoryId(initialCategoryId)
-      setDate(receipt?.date ?? new Date().toISOString().slice(0, 10))
+      setDate(receipt?.date ?? localDateString())
       setDescription(prefillDescription ?? '')
       setBuyAgain(null)
       setPlanned('')
       setShowMore(!!prefillDescription)
+      setAmountChecked(Boolean(prefillAmount))
+      setSaveFailed(false)
     }
     prevOpen.current = open
   }, [open, initialCategoryId, prefillAmount, prefillDescription, receipt, knownCurrencyFor])
@@ -133,6 +144,7 @@ export function QuickAdd({
     setAmount(value)
     setAmountCurrency(knownCurrency)
     setUntouched(false)
+    setAmountChecked(false)
   }
 
   // A number meant for one currency is wrong in another, so only an untouched estimate survives.
@@ -147,7 +159,10 @@ export function QuickAdd({
 
   const plannedUses = parseUseCount(planned, 1)
   const invalidPlan = planned !== '' && plannedUses === null
-  const amountInCents = Math.round(parseFloat(amount) * 100)
+  const amountInCents = parseAmount(amount) ?? 0
+  const amountError = amountChecked && amount.trim() !== '' && amountInCents <= 0
+  const invalidDate = !isImportDate(date)
+  const noOneTimePanel = Boolean(panels?.length && categoryId) && !resolvedPanelId
   const estimated = untouched && amount !== '' && Boolean(receipt?.amountIn)
 
   const showRouteMarkers = useMemo(() => {
@@ -159,7 +174,7 @@ export function QuickAdd({
   const reset = useCallback(() => {
     setAmount('')
     setCategoryId(lockedCategoryId ?? categories[0]?.id ?? '')
-    setDate(new Date().toISOString().slice(0, 10))
+    setDate(localDateString())
     setDescription('')
     setBuyAgain(null)
     setPlanned('')
@@ -169,16 +184,12 @@ export function QuickAdd({
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      if (
-        isNaN(amountInCents) ||
-        amountInCents <= 0 ||
-        !categoryId ||
-        !resolvedPanelId ||
-        invalidPlan
-      )
+      setAmountChecked(true)
+      if (amountInCents <= 0 || !categoryId || !resolvedPanelId || invalidDate || invalidPlan)
         return
 
       setSubmitting(true)
+      setSaveFailed(false)
       try {
         const saved = await onAdd({
           panelId: resolvedPanelId,
@@ -194,6 +205,9 @@ export function QuickAdd({
         if (saved === false) return
         reset()
         onClose()
+      } catch (error) {
+        console.error('Couldn’t save the expense', error)
+        setSaveFailed(true)
       } finally {
         setSubmitting(false)
       }
@@ -207,6 +221,7 @@ export function QuickAdd({
       description,
       buyAgain,
       plannedUses,
+      invalidDate,
       invalidPlan,
       onAdd,
       onClose,
@@ -240,12 +255,15 @@ export function QuickAdd({
             inputMode="decimal"
             value={amount}
             onChange={(e) => typeAmount(e.target.value)}
+            onBlur={() => setAmountChecked(true)}
             placeholder="0.00"
             mono
             autoFocus={autoFocusField !== 'category'}
-            aria-invalid={receipt?.unclear.has('amount')}
-            className={receipt?.unclear.has('amount') ? 'border-neon-amber' : ''}
+            aria-invalid={amountError || receipt?.unclear.has('amount')}
+            className={amountError || receipt?.unclear.has('amount') ? 'border-neon-amber' : ''}
           />
+          {amountError && <Hint alert>{AMOUNT_HELP}</Hint>}
+          {prefill?.amountHint && <Hint>{prefill.amountHint}</Hint>}
           {receipt?.unclear.has('amount') && <Hint>Check the amount. It was hard to read.</Hint>}
           {receipt?.currency && receipt.currency !== resolvedCurrency && (
             <Hint>
@@ -278,6 +296,12 @@ export function QuickAdd({
               autoFocus={autoFocusField === 'category'}
             />
           )}
+          {noOneTimePanel && (
+            <Hint>
+              Create or unarchive a one-time panel first. Monthly and annual panels repeat their
+              expenses.
+            </Hint>
+          )}
 
           <FormInput
             id={`${formId}-date`}
@@ -285,9 +309,10 @@ export function QuickAdd({
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            aria-invalid={receipt?.unclear.has('date')}
-            className={receipt?.unclear.has('date') ? 'border-neon-amber' : ''}
+            aria-invalid={invalidDate || receipt?.unclear.has('date')}
+            className={invalidDate || receipt?.unclear.has('date') ? 'border-neon-amber' : ''}
           />
+          {invalidDate && <Hint>Choose a date.</Hint>}
           {receipt?.unclear.has('date') && <Hint>Check the date. It was hard to read.</Hint>}
 
           {!showMore && (
@@ -328,7 +353,7 @@ export function QuickAdd({
                 {invalidPlan && (
                   <p className="text-xs text-neon-amber">Enter a whole number above zero.</p>
                 )}
-                {plannedUses !== null && amountInCents > 0 && Number.isFinite(amountInCents) && (
+                {plannedUses !== null && amountInCents > 0 && (
                   <p className="font-mono text-xs text-neon-cyan">
                     {formatCostPerUse(amountInCents, resolvedCurrency, plannedUses)} if you use it{' '}
                     {plannedUses} {plannedUses === 1 ? 'time' : 'times'}
@@ -338,6 +363,7 @@ export function QuickAdd({
             </>
           )}
 
+          {saveFailed && <Hint alert>Couldn’t save this expense. Try again.</Hint>}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" type="button" onClick={onClose}>
               Cancel
@@ -350,6 +376,7 @@ export function QuickAdd({
                 !amount ||
                 !categoryId ||
                 !resolvedPanelId ||
+                invalidDate ||
                 invalidPlan
               }
             >
@@ -362,6 +389,10 @@ export function QuickAdd({
   )
 }
 
-function Hint({ children }: { children: ReactNode }) {
-  return <p className="text-xs text-neon-amber">{children}</p>
+function Hint({ alert = false, children }: { alert?: boolean; children: ReactNode }) {
+  return (
+    <p role={alert ? 'alert' : undefined} className="text-xs text-neon-amber">
+      {children}
+    </p>
+  )
 }

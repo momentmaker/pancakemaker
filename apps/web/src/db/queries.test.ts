@@ -34,6 +34,7 @@ import {
   getExpensesByCategory,
   getCategoryTotals,
   getDefaultPanelByRoute,
+  getPanelMonthlyTrend,
   healOrphanedExpenses,
 } from './queries.js'
 import type { Database } from './interface.js'
@@ -950,6 +951,41 @@ describe('getDefaultPanelByRoute', () => {
     expect(result?.id).toBe(first.id)
   })
 
+  it('passes over a recurring panel for a one-time one', async () => {
+    // #given
+    await createPanel(db, routeId, 'Monthly', 'USD', 0, 'monthly', true)
+    const trip = await createPanel(db, routeId, 'Trip', 'USD', 1)
+
+    // #when
+    const result = await getDefaultPanelByRoute(db, routeId)
+
+    // #then
+    expect(result?.id).toBe(trip.id)
+  })
+
+  it('prefers a panel in the given currency', async () => {
+    // #given
+    await createPanel(db, routeId, 'Daily', 'USD', 0, null, true)
+    const yen = await createPanel(db, routeId, 'Trip', 'JPY', 1)
+
+    // #when
+    const result = await getDefaultPanelByRoute(db, routeId, 'JPY')
+
+    // #then
+    expect(result?.id).toBe(yen.id)
+  })
+
+  it('still finds a panel when all of them are recurring', async () => {
+    // #given
+    const monthly = await createPanel(db, routeId, 'Monthly', 'USD', 0, 'monthly')
+
+    // #when
+    const result = await getDefaultPanelByRoute(db, routeId)
+
+    // #then
+    expect(result?.id).toBe(monthly.id)
+  })
+
   it('returns null when no panels exist for the route', async () => {
     // #when
     const result = await getDefaultPanelByRoute(db, routeId)
@@ -984,6 +1020,34 @@ describe('healOrphanedExpenses', () => {
       [orphan.id],
     )
     expect(rows[0].panel_id).toBe(personalDefault.id)
+  })
+
+  it('moves each expense to a panel in its own currency', async () => {
+    // #given
+    const businessRoute = await createRoute(db, userId, 'business')
+    const personalCat = await createCategory(db, routeId, 'Travel', '#fbbf24', 0)
+    await createPanel(db, routeId, 'Daily', 'USD', 0, null, true)
+    await createPanel(db, routeId, 'Trip', 'JPY', 1)
+    const businessPanel = await createPanel(db, businessRoute.id, 'Daily', 'USD', 0, null, true)
+    for (const currency of ['USD', 'JPY']) {
+      await createExpense(db, {
+        panelId: businessPanel.id,
+        categoryId: personalCat.id,
+        amount: 1100,
+        currency,
+        date: '2026-04-15',
+      })
+    }
+
+    // #when
+    await healOrphanedExpenses(db, userId)
+
+    // #then
+    const rows = await db.query<{ expense: string; panel: string }>(
+      `SELECT e.currency AS expense, p.currency AS panel
+       FROM expenses e JOIN panels p ON p.id = e.panel_id`,
+    )
+    expect(rows.every((row) => row.expense === row.panel)).toBe(true)
   })
 
   it('reassigns expenses whose panel no longer exists', async () => {
@@ -1084,5 +1148,30 @@ describe('healOrphanedExpenses', () => {
       [orphan.id],
     )
     expect(rows[0].panel_id).toBe(personalPanel.id)
+  })
+})
+
+describe('getPanelMonthlyTrend', () => {
+  it('converts each currency before adding them', async () => {
+    // #given
+    const panel = await createPanel(db, routeId, 'Trip', 'JPY', 0)
+    const category = await createCategory(db, routeId, 'Travel', '#fbbf24', 0)
+    for (const currency of ['USD', 'JPY']) {
+      await createExpense(db, {
+        panelId: panel.id,
+        categoryId: category.id,
+        amount: 1000,
+        currency,
+        date: '2026-04-15',
+      })
+    }
+
+    // #when
+    const trend = await getPanelMonthlyTrend(db, panel.id, '2026-04', (amount, currency) =>
+      currency === 'USD' ? amount * 100 : amount,
+    )
+
+    // #then
+    expect(trend.at(-1)).toEqual({ month: '2026-04', total: 101000 })
   })
 })

@@ -125,7 +125,9 @@ export function useExpenses(params: UseExpensesParams | string) {
   const add = useCallback(
     async (input: NewExpenseInput) => {
       const expense = await saveNewExpense(db, userId, input)
-      setExpenses((prev) => [expense, ...prev])
+      if (!normalized.month || expense.date.startsWith(normalized.month)) {
+        setExpenses((prev) => [expense, ...prev])
+      }
       const fresh = await getTagsForExpenses(db, [expense.id])
       if (fresh.has(expense.id)) {
         setTagsByExpense((prev) => new Map(prev).set(expense.id, fresh.get(expense.id)!))
@@ -134,7 +136,7 @@ export function useExpenses(params: UseExpensesParams | string) {
       triggerSync()
       return expense
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, normalized.month, markPending, triggerSync],
   )
 
   const update = useCallback(

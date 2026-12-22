@@ -17,8 +17,9 @@ import { useSync } from '../sync/SyncContext'
 import {
   getCategoryTotalsByCurrency,
   getPanelsByRoute,
+  getPanelTotalsByCurrency,
   type CategoryCurrencyTotal,
-  type ExpenseRow,
+  type PanelCurrencyTotal,
   type PanelRow,
 } from '../db/queries'
 import { PanelCard } from '../components/PanelCard'
@@ -42,7 +43,7 @@ export function RouteView({ type }: RouteViewProps) {
   const { userId, personalRouteId, businessRouteId, baseCurrency } = useAppState()
   const routeId = type === 'personal' ? personalRouteId : businessRouteId
   const db = useDatabase()
-  const { dataVersion, triggerSync, markPending } = useSync()
+  const { dataVersion, triggerSync, markPending, notifyLocalChange } = useSync()
 
   const [activeTab, setActiveTab] = useState<'categories' | 'panels'>('categories')
   const { month, setMonth } = useBrowsingMonth()
@@ -60,9 +61,7 @@ export function RouteView({ type }: RouteViewProps) {
   } = usePanels(routeId, showArchived)
   const { categories, loading: categoriesLoading, load: loadCategories } = useCategories(routeId)
   const [categoryTotals, setCategoryTotals] = useState<CategoryCurrencyTotal[]>([])
-  const [panelTotals, setPanelTotals] = useState<Record<string, { count: number; total: number }>>(
-    {},
-  )
+  const [panelTotals, setPanelTotals] = useState<PanelCurrencyTotal[]>([])
 
   const [allPanels, setAllPanels] = useState<PanelRow[]>([])
   const [showAdd, setShowAdd] = useState(false)
@@ -97,33 +96,22 @@ export function RouteView({ type }: RouteViewProps) {
   }, [db, routeId, month, dataVersion])
 
   useEffect(() => {
-    async function loadPanelTotals() {
-      const totals: Record<string, { count: number; total: number }> = {}
-      for (const panel of panels) {
-        const rows = await db.query<ExpenseRow>(
-          'SELECT amount FROM expenses WHERE panel_id = ? AND deleted_at IS NULL',
-          [panel.id],
-        )
-        totals[panel.id] = {
-          count: rows.length,
-          total: rows.reduce((sum, r) => sum + r.amount, 0),
-        }
-      }
-      setPanelTotals(totals)
-    }
-    if (panels.length > 0) loadPanelTotals()
-  }, [panels, db])
+    getPanelTotalsByCurrency(db, routeId).then(setPanelTotals)
+  }, [db, routeId, dataVersion])
+
+  const unconvertedPanelTotals = panelTotals.filter((t) => {
+    const panel = panels.find((p) => p.id === t.panel_id)
+    return panel && !canConvert(t.currency, panel.currency)
+  })
 
   const handleAddExpense = useCallback(
     async (input: NewExpenseInput) => {
-      await saveNewExpense(db, userId, input, { parseTags: false })
+      await saveNewExpense(db, userId, input)
       markPending()
       triggerSync()
-      const totals = await getCategoryTotalsByCurrency(db, routeId, month)
-      setCategoryTotals(totals)
-      setShowQuickAdd(false)
+      notifyLocalChange(['expenses', 'tags', 'expense_tags'])
     },
-    [db, userId, routeId, month, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   const handleAddPanel = useCallback(async () => {
@@ -235,6 +223,7 @@ export function RouteView({ type }: RouteViewProps) {
               + New Panel
             </Button>
           </div>
+          <UnconvertedNote summary={summarizeUnconverted(unconvertedPanelTotals, () => false)} />
 
           {panels.length === 0 ? (
             <div className="mt-8">
@@ -246,21 +235,27 @@ export function RouteView({ type }: RouteViewProps) {
             </div>
           ) : (
             <div ref={gridRef} className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {panels.map((panel) => (
-                <PanelCard
-                  key={panel.id}
-                  id={panel.id}
-                  name={panel.name}
-                  currency={panel.currency}
-                  routeType={type}
-                  expenseCount={panelTotals[panel.id]?.count ?? 0}
-                  total={panelTotals[panel.id]?.total ?? 0}
-                  isDefault={panel.is_default === 1}
-                  isArchived={panel.is_archived === 1}
-                  recurrenceType={panel.recurrence_type}
-                  cursored={activeCardId === panel.id}
-                />
-              ))}
+              {panels.map((panel) => {
+                const rows = panelTotals.filter((t) => t.panel_id === panel.id)
+                return (
+                  <PanelCard
+                    key={panel.id}
+                    id={panel.id}
+                    name={panel.name}
+                    currency={panel.currency}
+                    routeType={type}
+                    expenseCount={rows.reduce((sum, r) => sum + r.count, 0)}
+                    total={rows.reduce(
+                      (sum, r) => sum + convert(r.total, r.currency, panel.currency),
+                      0,
+                    )}
+                    isDefault={panel.is_default === 1}
+                    isArchived={panel.is_archived === 1}
+                    recurrenceType={panel.recurrence_type}
+                    cursored={activeCardId === panel.id}
+                  />
+                )
+              })}
             </div>
           )}
         </div>

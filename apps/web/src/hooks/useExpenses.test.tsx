@@ -88,6 +88,18 @@ describe('useExpenses', () => {
     expect(result.current.expenses[0].amount).toBe(1500)
   })
 
+  it('leaves an expense from another month out of the month on screen', async () => {
+    const { result } = renderHook(() => useExpenses({ panelId, month: '2026-03' }), { wrapper })
+
+    await act(async () => {
+      for (const date of ['2026-03-31', '2026-04-01']) {
+        await result.current.add({ panelId, categoryId, amount: 1500, currency: 'USD', date })
+      }
+    })
+
+    expect(result.current.expenses.map((e) => e.date)).toEqual(['2026-03-31'])
+  })
+
   it('updates an expense', async () => {
     const { result } = renderHook(() => useExpenses(panelId), { wrapper })
 

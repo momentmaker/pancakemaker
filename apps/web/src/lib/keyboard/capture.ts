@@ -1,10 +1,13 @@
 import type { CategoryRow, PanelRow } from '../../db/queries'
+import { parseAmount } from '../amount.js'
 
 // Pure parser + resolver for the `:` command-line capture. No DOM/state — the
 // testable contract the capture bar builds on.
 
 export interface ParsedCapture {
   amount: number | null
+  // A leading number we can't read for certain, such as `4,50`.
+  invalidAmount?: string
   note: string
   categoryToken: string | null
   tags: string[]
@@ -15,11 +18,10 @@ export type CategoryResolution =
   | { status: 'none' }
   | { status: 'ambiguous' }
 
-function parseAmount(token: string): number | null {
-  const cleaned = token.replace(/^\$/, '').replace(/,/g, '')
-  const n = parseFloat(cleaned)
-  if (!Number.isFinite(n) || n <= 0) return null
-  return n
+function readAmount(token: string): Pick<ParsedCapture, 'amount' | 'invalidAmount'> {
+  const cents = parseAmount(token.replace(/^\$/, ''))
+  if (cents !== null) return { amount: cents > 0 ? cents / 100 : null }
+  return /^\$?\d[\d.,]*$/.test(token) ? { amount: null, invalidAmount: token } : { amount: null }
 }
 
 // Grammar: <amount> <note...> [+tag...] [#category]. `+tag` tokens may sit
@@ -59,11 +61,11 @@ export function parseCaptureLine(input: string): ParsedCapture {
     end = tokens.length - 1
   }
 
-  const amount = parseAmount(tokens[0])
-  const noteStart = amount !== null ? 1 : 0
+  const leading = readAmount(tokens[0])
+  const noteStart = leading.amount !== null || leading.invalidAmount ? 1 : 0
   const { text, tags } = splitTagTokens(tokens.slice(noteStart, end))
 
-  return { amount, note: text, categoryToken, tags }
+  return { ...leading, note: text, categoryToken, tags }
 }
 
 export function resolveCategory(token: string, categories: CategoryRow[]): CategoryResolution {
@@ -86,6 +88,8 @@ export type CaptureDecision =
   | {
       kind: 'prefill'
       amount: number | null
+      invalidAmount?: string
+      category?: CategoryRow
       note: string
       categoryToken: string | null
       tags: string[]
@@ -103,18 +107,6 @@ export function decideCapture(
   inferCategory?: (note: string) => CategoryRow | undefined,
 ): CaptureDecision {
   const parsed = parseCaptureLine(input)
-  const prefill: CaptureDecision = {
-    kind: 'prefill',
-    amount: parsed.amount,
-    note: parsed.note,
-    categoryToken: parsed.categoryToken,
-    tags: parsed.tags,
-  }
-
-  if (parsed.amount === null || !defaultPanel) return prefill
-  // A positive sub-cent amount (e.g. 0.004) would round to a $0.00 expense.
-  if (Math.round(parsed.amount * 100) <= 0) return prefill
-
   let category: CategoryRow | undefined
   if (parsed.categoryToken !== null) {
     const resolution = resolveCategory(parsed.categoryToken, categories)
@@ -122,7 +114,9 @@ export function decideCapture(
   } else {
     category = inferCategory?.(parsed.note)
   }
-  if (!category) return prefill
+  if (parsed.amount === null || !defaultPanel || !category) {
+    return { kind: 'prefill', ...parsed, category }
+  }
 
   return {
     kind: 'create',

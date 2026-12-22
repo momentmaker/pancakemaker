@@ -11,7 +11,7 @@ import { useExchangeRates } from '../hooks/useExchangeRates'
 import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
 import { useMonthScrub } from '../hooks/useMonthScrub'
 import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
-import { addMonths } from '../lib/month'
+import { addMonths, localDateString } from '../lib/month'
 import {
   getPanelsByRoute,
   getCategoryMonthlyTrend,
@@ -98,13 +98,13 @@ export function CategoryDetail() {
   const loadData = useCallback(async () => {
     load()
     const [trendData, allP] = await Promise.all([
-      getCategoryMonthlyTrend(db, categoryId!, month),
+      getCategoryMonthlyTrend(db, categoryId!, month, convert),
       getPanelsByRoute(db, routeId, true),
     ])
     setTrend(trendData)
     setAllPanels(allP)
     setPanels(allP.filter((p) => p.is_archived === 0))
-  }, [db, categoryId, month, routeId, load])
+  }, [db, categoryId, month, routeId, load, convert])
 
   useEffect(() => {
     loadCategories()
@@ -129,7 +129,12 @@ export function CategoryDetail() {
     }
     return Array.from(groups.entries()).map(([panelId, panelExpenses]) => {
       const panel = panelMap.get(panelId)
-      const subtotal = panelExpenses.reduce((sum, e) => sum + e.amount, 0)
+      const currency = panel?.currency ?? baseCurrency
+      const subtotal = panelExpenses.reduce(
+        (sum, e) => sum + convert(e.amount, e.currency, currency),
+        0,
+      )
+      const unconverted = summarizeUnconverted(panelExpenses, (from) => canConvert(from, currency))
       const dateGroups = new Map<string, typeof expenses>()
       for (const e of panelExpenses) {
         const existing = dateGroups.get(e.date) ?? []
@@ -137,9 +142,9 @@ export function CategoryDetail() {
         dateGroups.set(e.date, existing)
       }
       const sortedDates = Array.from(dateGroups.entries()).sort(([a], [b]) => b.localeCompare(a))
-      return { panelId, panel, panelExpenses, subtotal, sortedDates }
+      return { panelId, panel, currency, panelExpenses, subtotal, unconverted, sortedDates }
     })
-  }, [visibleExpenses, panelMap])
+  }, [visibleExpenses, panelMap, baseCurrency, convert, canConvert])
 
   const orderedExpenseIds = useMemo(
     () =>
@@ -172,8 +177,6 @@ export function CategoryDetail() {
     [trend],
   )
 
-  const defaultPanel = useMemo(() => panels.find((p) => p.is_default === 1) ?? panels[0], [panels])
-
   const togglePanel = useCallback((panelId: string) => {
     setCollapsedPanels((prev) => {
       const next = new Set(prev)
@@ -186,10 +189,10 @@ export function CategoryDetail() {
   const handleAdd = useCallback(
     async (data: Parameters<typeof add>[0]) => {
       await add(data)
-      const trendData = await getCategoryMonthlyTrend(db, categoryId!, month)
+      const trendData = await getCategoryMonthlyTrend(db, categoryId!, month, convert)
       setTrend(trendData)
     },
-    [add, db, categoryId, month],
+    [add, db, categoryId, month, convert],
   )
 
   const handleDuplicate = useCallback(
@@ -199,7 +202,7 @@ export function CategoryDetail() {
         categoryId: expense.category_id,
         amount: expense.amount,
         currency: expense.currency,
-        date: new Date().toISOString().slice(0, 10),
+        date: localDateString(),
         description: expense.description || undefined,
       })
     },
@@ -208,9 +211,9 @@ export function CategoryDetail() {
 
   const undo = useUndo()
   const refreshTrend = useCallback(async () => {
-    const trendData = await getCategoryMonthlyTrend(db, categoryId!, month)
+    const trendData = await getCategoryMonthlyTrend(db, categoryId!, month, convert)
     setTrend(trendData)
-  }, [db, categoryId, month])
+  }, [db, categoryId, month, convert])
 
   const handleRemove = useCallback(
     async (id: string) => {
@@ -258,10 +261,10 @@ export function CategoryDetail() {
   const handleUpdateAmount = useCallback(
     async (id: string, amount: number) => {
       await update(id, { amount })
-      const trendData = await getCategoryMonthlyTrend(db, categoryId!, month)
+      const trendData = await getCategoryMonthlyTrend(db, categoryId!, month, convert)
       setTrend(trendData)
     },
-    [update, db, categoryId, month],
+    [update, db, categoryId, month, convert],
   )
 
   const handleUpdateDescription = useCallback(
@@ -325,7 +328,7 @@ export function CategoryDetail() {
           <SparkBars
             data={sparkData}
             color={category.color}
-            currency={defaultPanel?.currency ?? 'USD'}
+            currency={baseCurrency}
             highlightLast
           />
         </div>
@@ -352,7 +355,8 @@ export function CategoryDetail() {
           />
         ) : (
           <div ref={containerRef} className="flex flex-col gap-6">
-            {panelGroups.map(({ panelId, panel, panelExpenses, subtotal, sortedDates }) => {
+            {panelGroups.map((group) => {
+              const { panelId, panel, panelExpenses, sortedDates } = group
               const collapsed = collapsedPanels.has(panelId)
               return (
                 <div
@@ -370,8 +374,8 @@ export function CategoryDetail() {
                       </span>
                       <span className="text-xs text-text-muted">
                         <AmountDisplay
-                          amount={subtotal}
-                          currency={panel?.currency ?? 'USD'}
+                          amount={group.subtotal}
+                          currency={group.currency}
                           size="sm"
                         />
                         {' · '}
@@ -380,6 +384,7 @@ export function CategoryDetail() {
                     </div>
                     <span className="text-xs text-text-muted">{collapsed ? '▸' : '▾'}</span>
                   </button>
+                  <UnconvertedNote summary={group.unconverted} />
 
                   {!collapsed && (
                     <div className="flex flex-col gap-4 pb-2">

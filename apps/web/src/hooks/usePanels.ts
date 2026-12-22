@@ -14,7 +14,7 @@ import { useSync } from '../sync/SyncContext.js'
 export function usePanels(routeId: string, includeArchived = false) {
   const db = useDatabase()
   const { userId } = useAppState()
-  const { triggerSync, markPending, tableVersions } = useSync()
+  const { triggerSync, markPending, notifyLocalChange, tableVersions } = useSync()
   const panelVersion = tableVersions['panels'] ?? 0
   const [panels, setPanels] = useState<PanelRow[]>([])
   const [loading, setLoading] = useState(false)
@@ -52,9 +52,10 @@ export function usePanels(routeId: string, includeArchived = false) {
       )
       markPending()
       triggerSync()
+      notifyLocalChange(['panels'])
       return panel
     },
-    [db, routeId, userId, markPending, triggerSync],
+    [db, routeId, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   const update = useCallback(
@@ -79,10 +80,11 @@ export function usePanels(routeId: string, includeArchived = false) {
         )
         markPending()
         triggerSync()
+        notifyLocalChange(['panels'])
       }
       return updated
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   const remove = useCallback(
@@ -91,8 +93,9 @@ export function usePanels(routeId: string, includeArchived = false) {
       setPanels((prev) => prev.filter((p) => p.id !== id))
       markPending()
       triggerSync()
+      notifyLocalChange(['panels', 'expenses'])
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   return { panels, loading, load, add, update, remove }

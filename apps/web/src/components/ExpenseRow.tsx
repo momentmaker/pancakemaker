@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react'
 import { Link } from 'react-router-dom'
 import { type ExpenseRow as ExpenseRowType, type CategoryRow } from '../db/queries'
+import { AMOUNT_HELP, parseAmount } from '../lib/amount'
 import { AmountDisplay } from './AmountDisplay'
 import { Badge } from './Badge'
 import { useExpenseEditor } from '../hooks/useExpenseEditor'
@@ -43,12 +44,6 @@ const reviewLabel = {
   no: 'Would skip next time',
 } as const
 
-function dollarsToCents(dollars: string): number | null {
-  const parsed = parseFloat(dollars)
-  if (isNaN(parsed) || parsed < 0) return null
-  return Math.round(parsed * 100)
-}
-
 export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function ExpenseRow(
   {
     expense,
@@ -76,6 +71,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
         : null
   const [editingAmount, setEditingAmount] = useState(false)
   const [editValue, setEditValue] = useState('')
+  const [amountError, setAmountError] = useState(false)
   const [editingDescription, setEditingDescription] = useState(false)
   const [editDescValue, setEditDescValue] = useState('')
   const [duplicating, setDuplicating] = useState(false)
@@ -88,14 +84,22 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
 
   const startEditing = useCallback(() => {
     setEditValue(centsToDollars(expense.amount))
+    setAmountError(false)
     setEditingAmount(true)
     requestAnimationFrame(() => inputRef.current?.select())
   }, [expense.amount])
 
   const saveAmount = useCallback(async () => {
+    const cents = parseAmount(editValue)
+    if (editValue.trim() === '' || cents === expense.amount) {
+      setEditingAmount(false)
+      return
+    }
+    if (cents === null || cents < 0) {
+      setAmountError(true)
+      return
+    }
     setEditingAmount(false)
-    const cents = dollarsToCents(editValue)
-    if (cents === null || cents === expense.amount) return
     await onUpdateAmount(expense.id, cents)
   }, [editValue, expense.id, expense.amount, onUpdateAmount])
 
@@ -279,19 +283,30 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
       </div>
       <div className="ml-2 flex shrink-0 items-center gap-2">
         {editingAmount ? (
-          <input
-            ref={inputRef}
-            type="text"
-            inputMode="decimal"
-            value={editValue}
-            onChange={(e) => setEditValue(e.target.value)}
-            onBlur={saveAmount}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') saveAmount()
-              if (e.key === 'Escape') setEditingAmount(false)
-            }}
-            className="w-24 border-b-2 border-neon-cyan bg-transparent text-right font-mono text-base font-semibold text-text-primary outline-none"
-          />
+          <div className="flex flex-col items-end">
+            <input
+              ref={inputRef}
+              type="text"
+              inputMode="decimal"
+              value={editValue}
+              onChange={(e) => {
+                setEditValue(e.target.value)
+                setAmountError(false)
+              }}
+              onBlur={saveAmount}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveAmount()
+                if (e.key === 'Escape') setEditingAmount(false)
+              }}
+              aria-invalid={amountError}
+              className={`w-24 border-b-2 bg-transparent text-right font-mono text-base font-semibold text-text-primary outline-none ${amountError ? 'border-neon-amber' : 'border-neon-cyan'}`}
+            />
+            {amountError && (
+              <p role="alert" className="mt-1 text-xs text-neon-amber">
+                {AMOUNT_HELP}
+              </p>
+            )}
+          </div>
         ) : (
           <button
             onClick={startEditing}

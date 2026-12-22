@@ -4,6 +4,7 @@ import { useAppState } from '../hooks/useAppState'
 import { useSync } from '../sync/SyncContext'
 import { createBackup, parseBackup, restoreBackup, InvalidBackupError } from '../db/backup'
 import { downloadFile } from '../lib/export'
+import { localDateString } from '../lib/month'
 import { Card } from './Card'
 import { Button } from './Button'
 
@@ -16,6 +17,16 @@ function readFileText(file: File): Promise<string> {
   })
 }
 
+const RESTORED_TABLES = [
+  'categories',
+  'panels',
+  'expenses',
+  'expense_reviews',
+  'tags',
+  'expense_tags',
+  'receipts',
+]
+
 type Status =
   | { kind: 'idle' }
   | { kind: 'ok'; message: string }
@@ -24,7 +35,7 @@ type Status =
 export function BackupCard() {
   const db = useDatabase()
   const { userId } = useAppState()
-  const { markPending, triggerSync } = useSync()
+  const { markPending, triggerSync, notifyLocalChange } = useSync()
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
 
@@ -32,7 +43,7 @@ export function BackupCard() {
     setBusy(true)
     try {
       const backup = await createBackup(db)
-      const date = new Date().toISOString().slice(0, 10)
+      const date = localDateString()
       downloadFile(JSON.stringify(backup), `pancakemaker-${date}.pancake`, 'application/json')
     } finally {
       setBusy(false)
@@ -59,6 +70,7 @@ export function BackupCard() {
           markPending()
           triggerSync()
         }
+        notifyLocalChange(RESTORED_TABLES)
         setStatus({
           kind: 'ok',
           message: `Restored: ${result.added} added, ${result.updated} updated, ${result.unchanged} already up to date.${
@@ -80,7 +92,7 @@ export function BackupCard() {
         setBusy(false)
       }
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, markPending, triggerSync, notifyLocalChange],
   )
 
   return (

@@ -8,11 +8,13 @@ export function convertAmount(
   fromCurrency: string,
   baseCurrency: string,
   rates: ReadonlyMap<string, number>,
+  toCurrency = baseCurrency,
 ): number | null {
-  if (fromCurrency === baseCurrency) return amount
-  const rate = rates.get(fromCurrency)
-  if (!rate) return null
-  return Math.round(amount / rate)
+  if (fromCurrency === toCurrency) return amount
+  const fromRate = fromCurrency === baseCurrency ? 1 : rates.get(fromCurrency)
+  const toRate = toCurrency === baseCurrency ? 1 : rates.get(toCurrency)
+  if (!fromRate || !toRate) return null
+  return Math.round((amount / fromRate) * toRate)
 }
 
 export function summarizeUnconverted(

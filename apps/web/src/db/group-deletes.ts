@@ -1,6 +1,7 @@
 import type { Database } from './interface.js'
 import { getPanelsByRoute, logSyncEntry, softDeleteExpense, type PanelRow } from './queries.js'
 import { removeReceiptsIn } from './receipts.js'
+import { pickDefaultPanel } from '../lib/default-panel.js'
 
 // Categories and panels are the two groups every expense belongs to.
 export const GROUPS = {
@@ -11,10 +12,23 @@ export const GROUPS = {
 export type GroupTable = keyof typeof GROUPS
 type Row = Record<string, unknown>
 
+type DeletedPanel = Pick<PanelRow, 'id' | 'route_id' | 'currency'>
+
+export async function getPanelForMovedExpenses(
+  db: Database,
+  panel: DeletedPanel,
+): Promise<PanelRow | undefined> {
+  const others = (await getPanelsByRoute(db, panel.route_id)).filter((p) => p.id !== panel.id)
+  return pickDefaultPanel(others, panel.route_id, panel.currency)
+}
+
+// For a delete that must keep its expenses, so any other panel is better than none.
 export async function getPanelForKeptExpenses(
   db: Database,
-  panel: Pick<PanelRow, 'id' | 'route_id'>,
+  panel: DeletedPanel,
 ): Promise<PanelRow | undefined> {
+  const target = await getPanelForMovedExpenses(db, panel)
+  if (target) return target
   const others = (await getPanelsByRoute(db, panel.route_id, true)).filter((p) => p.id !== panel.id)
   return others.find((p) => p.is_default === 1) ?? others[0]
 }
