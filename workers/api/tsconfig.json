@@ -3,10 +3,10 @@
   "compilerOptions": {
     "outDir": "./dist",
     "rootDir": "./src",
-    "types": ["@cloudflare/workers-types"],
+    "types": ["@cloudflare/workers-types", "node"],
     "lib": ["ES2022"]
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/test-d1.ts"],
+  "exclude": ["src/**/*.test.ts", "src/test-d1.ts", "src/test-r2.ts"],
   "references": [{ "path": "../../packages/shared" }]
 }

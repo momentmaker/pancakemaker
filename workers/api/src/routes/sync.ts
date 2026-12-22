@@ -21,9 +21,27 @@ const VALID_TABLES = new Set([
   'tags',
   'expense_tags',
   'expense_reviews',
+  'receipts',
 ])
 
 const VALID_ACTIONS = new Set(['create', 'update', 'delete'])
+
+const RECOVERABLE_TABLES = new Set(['expense_reviews', 'receipts'])
+
+// The server's clock starts the 30 days, so a device with a wrong clock can't erase a file early.
+function receiptDeletion(
+  db: D1Database,
+  userId: string,
+  entry: SyncEntry,
+  now: string,
+): D1PreparedStatement | null {
+  if (entry.table_name !== 'receipts') return null
+  const payload = JSON.parse(entry.payload) as { deleted_at?: unknown }
+  if (payload.deleted_at === undefined) return null
+  return db
+    .prepare('UPDATE receipt_files SET deleted_at = ? WHERE id = ? AND user_id = ?')
+    .bind(payload.deleted_at === null ? null : now, entry.record_id, userId)
+}
 
 export const syncRoutes = new Hono<AppEnv>()
 
@@ -71,11 +89,14 @@ syncRoutes.post('/push', async (c) => {
           now,
         ),
     )
+
+    const deletion = receiptDeletion(db, userId, entry, now)
+    if (deletion) statements.push(deletion)
   }
 
   await db.batch(statements)
 
-  return c.json({ ok: true, synced: statements.length, server_timestamp: now })
+  return c.json({ ok: true, synced: body.entries.length, server_timestamp: now })
 })
 
 const PULL_PAGE_SIZE = 1000
@@ -102,9 +123,9 @@ function pullStatement(
   userId: string,
   cursor: string | undefined,
   since: string,
-  reviewsOnly: boolean,
+  table: string | undefined,
 ): D1PreparedStatement {
-  const tableClause = reviewsOnly ? " AND table_name = 'expense_reviews'" : ''
+  const tableClause = table && RECOVERABLE_TABLES.has(table) ? ` AND table_name = '${table}'` : ''
   if (cursor === undefined) {
     return db
       .prepare(
@@ -133,7 +154,7 @@ syncRoutes.get('/pull', async (c) => {
     c.get('userId'),
     c.req.query('cursor'),
     c.req.query('since') ?? '1970-01-01T00:00:00.000Z',
-    c.req.query('table') === 'expense_reviews',
+    c.req.query('table'),
   )
   const { results } = await statement.all<PullRow>()
 
