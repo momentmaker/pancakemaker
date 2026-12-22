@@ -232,3 +232,43 @@ describe('quick capture after a panel changes', () => {
     })
   })
 })
+
+describe('the menu of a panel', () => {
+  it.each([
+    ['one-time', null, true],
+    ['monthly', 'monthly' as const, false],
+  ])('offers a %s panel as default: %s', async (_name, recurrence, offered) => {
+    const { db, state } = getTestDb()
+    const panel = await createPanel(db, state.personalRouteId, 'Extra', 'USD', 9, recurrence)
+    renderWithProviders(<App />, `/personal/panel/${panel.id}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }))
+    expect(screen.queryByText('Set as default') !== null).toBe(offered)
+  })
+})
+
+it('reads thousands separators in the expense editor', async () => {
+  // #given
+  const { db, state } = getTestDb()
+  const [panel] = await getPanelsByRoute(db, state.personalRouteId)
+  const [category] = await getCategoriesByRoute(db, state.personalRouteId)
+  const expense = await createExpense(db, {
+    panelId: panel.id,
+    categoryId: category.id,
+    amount: 1500,
+    currency: 'USD',
+    date: '2026-01-15',
+    description: 'Corner Cafe',
+  })
+  renderWithProviders(<App />, `/personal/panel/${panel.id}?month=2026-01`)
+  fireEvent.click(await screen.findByTitle('Open expense details'))
+
+  // #when
+  fireEvent.change(await screen.findByLabelText('Amount (USD)'), { target: { value: '1,250.00' } })
+  fireEvent.click(screen.getByText('Save changes'))
+
+  // #then
+  await waitFor(async () => {
+    const [saved] = await db.query('SELECT amount FROM expenses WHERE id = ?', [expense.id])
+    expect(saved).toEqual({ amount: 125000 })
+  })
+})

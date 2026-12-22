@@ -22,6 +22,7 @@ import { useAppState } from '../hooks/useAppState'
 import { useUndo, type UndoEntry } from '../hooks/useUndo'
 import { useSync } from '../sync/SyncContext'
 import { saveExpenseReview, type ExpenseReviewPatch } from '../db/expense-reviews'
+import { parseAmount } from '../lib/amount'
 import { formatMonth } from '../lib/month'
 import { Button } from './Button'
 import { ExpenseReceipts } from './ExpenseReceipts'
@@ -69,9 +70,7 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
     duplicates[0]
   const ownerRoute = panelChoices.find((panel) => panel.id === panelId)?.route_id
   const matchingCategories = categories.filter((category) => category.route_id === ownerRoute)
-  const cents = /^-?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount.trim())
-    ? Math.round(Number(amount) * 100)
-    : NaN
+  const cents = parseAmount(amount)
   const changed =
     cents !== expense.amount ||
     note.trim() !== (expense.description ?? '') ||
@@ -141,7 +140,7 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
         className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault()
-          if (changed && Number.isSafeInteger(cents) && categoryId && date) {
+          if (changed && cents !== null && categoryId && date) {
             void run(() =>
               editExpense(db, userId, expense, {
                 amount: cents,
@@ -177,7 +176,6 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
             id="expense-editor-note"
             label="Note"
             value={note}
-            maxLength={500}
             onChange={(event) => setNote(event.target.value)}
           />
           <ExpenseReviewControls
@@ -244,7 +242,7 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
           <Button
             className="min-h-11 w-full"
             type="submit"
-            disabled={!changed || !Number.isSafeInteger(cents) || !categoryId || !date}
+            disabled={!changed || cents === null || !categoryId || !date}
           >
             Save changes
           </Button>

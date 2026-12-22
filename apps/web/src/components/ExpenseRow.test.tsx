@@ -288,3 +288,16 @@ describe('editing the amount in the list', () => {
     expect(onUpdateAmount).not.toHaveBeenCalled()
   })
 })
+
+it('limits a note typed in the list', () => {
+  render(
+    <ExpenseRow
+      expense={makeExpense()}
+      onUpdateAmount={vi.fn()}
+      onUpdateDescription={vi.fn()}
+      onDelete={vi.fn()}
+    />,
+  )
+  fireEvent.click(screen.getByTitle('Click to edit description'))
+  expect((screen.getByPlaceholderText('add note') as HTMLInputElement).maxLength).toBe(500)
+})

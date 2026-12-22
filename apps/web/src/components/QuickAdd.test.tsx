@@ -127,6 +127,34 @@ describe('QuickAdd', () => {
     expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('5')
   })
 
+  it('stays open until the save finishes', async () => {
+    // #given
+    const onClose = vi.fn()
+    let finish = () => {}
+    const onAdd = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
+    render(
+      <QuickAdd
+        open
+        onClose={onClose}
+        categories={categories}
+        onAdd={onAdd}
+        panelId="p1"
+        currency="USD"
+      />,
+    )
+    type('Amount', '5')
+
+    // #when
+    submit()
+    fireEvent.click(screen.getByText('Cancel'))
+    fireEvent.click(screen.getByLabelText('Close'))
+
+    // #then
+    expect(onClose).not.toHaveBeenCalled()
+    finish()
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  })
+
   it.each([
     ['America/Los_Angeles', '2027-01-01T04:00:00Z', '2026-12-31'],
     ['Asia/Tokyo', '2026-12-31T23:00:00Z', '2027-01-01'],

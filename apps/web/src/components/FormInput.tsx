@@ -1,4 +1,5 @@
 import { type InputHTMLAttributes, useState, useRef, useEffect } from 'react'
+import { MAX_TEXT_LENGTH } from '../lib/text-limit'
 
 interface FormInputProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
@@ -15,6 +16,7 @@ export function FormInput({ label, mono = false, className = '', id, ...props }:
       </label>
       <input
         id={inputId}
+        maxLength={MAX_TEXT_LENGTH}
         className={`rounded-md border border-border-dim bg-bg-primary px-3 py-2 text-base text-text-primary placeholder:text-text-muted focus:border-neon-cyan focus:outline-none ${mono ? 'font-mono' : ''} ${className}`}
         {...props}
       />

@@ -100,6 +100,7 @@ export function QuickAdd({
   const [submitting, setSubmitting] = useState(false)
   const [amountChecked, setAmountChecked] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
+  const busy = submitting || Boolean(receipt?.busy)
 
   const panelFor = useCallback(
     (id: string) => {
@@ -240,6 +241,7 @@ export function QuickAdd({
       open={open}
       onClose={onClose}
       title={routeLabel ? `Add Expense · ${routeLabel}` : 'Add Expense'}
+      busy={busy}
       wide={Boolean(receipt)}
     >
       <div className={receipt ? 'grid gap-4 sm:grid-cols-2' : ''}>
@@ -365,19 +367,13 @@ export function QuickAdd({
 
           {saveFailed && <Hint alert>Couldn’t save this expense. Try again.</Hint>}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" type="button" onClick={onClose}>
+            <Button variant="ghost" type="button" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={
-                submitting ||
-                receipt?.busy ||
-                !amount ||
-                !categoryId ||
-                !resolvedPanelId ||
-                invalidDate ||
-                invalidPlan
+                busy || !amount || !categoryId || !resolvedPanelId || invalidDate || invalidPlan
               }
             >
               {submitting ? 'Adding...' : 'Add'}

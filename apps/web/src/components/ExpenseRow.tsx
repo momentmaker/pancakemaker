@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHand
 import { Link } from 'react-router-dom'
 import { type ExpenseRow as ExpenseRowType, type CategoryRow } from '../db/queries'
 import { AMOUNT_HELP, parseAmount } from '../lib/amount'
+import { MAX_TEXT_LENGTH } from '../lib/text-limit'
 import { AmountDisplay } from './AmountDisplay'
 import { Badge } from './Badge'
 import { useExpenseEditor } from '../hooks/useExpenseEditor'
@@ -215,6 +216,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
             ref={descInputRef}
             type="text"
             value={editDescValue}
+            maxLength={MAX_TEXT_LENGTH}
             onChange={(e) => setEditDescValue(e.target.value)}
             onBlur={saveDescription}
             onKeyDown={(e) => {

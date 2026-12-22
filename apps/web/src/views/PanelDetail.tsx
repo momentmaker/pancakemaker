@@ -13,6 +13,7 @@ import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
 import { useMonthScrub } from '../hooks/useMonthScrub'
 import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
 import { addMonths, localDateString } from '../lib/month'
+import { MAX_TEXT_LENGTH } from '../lib/text-limit'
 import {
   getPanelMonthlyTrend,
   type PanelRow,
@@ -331,6 +332,7 @@ export function PanelDetail() {
             <input
               ref={inputRef}
               value={editName}
+              maxLength={MAX_TEXT_LENGTH}
               onChange={(e) => setEditName(e.target.value)}
               onBlur={saveName}
               onKeyDown={(e) => {
@@ -377,7 +379,7 @@ export function PanelDetail() {
           </Button>
           <div className="relative">
             <PanelActions
-              isDefault={isDefault}
+              canBeDefault={!isDefault && !panel.recurrence_type}
               isArchived={isArchived}
               onSetDefault={handleSetDefault}
               onArchiveToggle={handleArchiveToggle}
@@ -497,13 +499,13 @@ export function PanelDetail() {
 }
 
 function PanelActions({
-  isDefault,
+  canBeDefault,
   isArchived,
   onSetDefault,
   onArchiveToggle,
   onDelete,
 }: {
-  isDefault: boolean
+  canBeDefault: boolean
   isArchived: boolean
   onSetDefault: () => void
   onArchiveToggle: () => void
@@ -539,7 +541,7 @@ function PanelActions({
           data-kbd-popover-open
           className="absolute right-0 top-full z-10 mt-1 min-w-[160px] rounded-md border border-border-dim bg-bg-card py-1 shadow-lg"
         >
-          {!isDefault && (
+          {canBeDefault && (
             <button
               onClick={() => {
                 onSetDefault()
