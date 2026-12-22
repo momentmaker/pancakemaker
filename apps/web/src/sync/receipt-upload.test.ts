@@ -322,4 +322,43 @@ describe('overlapping upload passes', () => {
     expect(await automatic).toEqual([SECOND])
     expect(await retried).toEqual([ID, SECOND])
   })
+  it('sends the file itself when the upload a retry joined fails', async () => {
+    // #given
+    const [, newer] = await waiting()
+    await waitingReceipts.put({ ...newer, problem: 'Receipt storage is full' })
+    const automatic = upload()
+    await vi.waitFor(() => expect(sent).toEqual([ID]))
+    const retried = upload({ retry: true })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    // #when
+    await answer(ID, new Response('{}', { status: 500 }))
+    await answer(SECOND)
+
+    // #then
+    expect(await retried).toEqual([ID, SECOND])
+    expect(await automatic).toEqual([])
+  })
+
+  it('makes one extra attempt when two retries join an upload that keeps failing', async () => {
+    // #given
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    vi.mocked(globalThis.fetch).mockImplementation(async (url) => {
+      sent.push(String(url).split('/').pop()!)
+      await released
+      return new Response('{}', { status: 500 })
+    })
+    const automatic = upload()
+    await vi.waitFor(() => expect(sent).toEqual([ID]))
+    const retries = [upload({ retry: true }), upload({ retry: true })]
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    // #when
+    release()
+    await Promise.all([automatic, ...retries])
+
+    // #then
+    expect(sent).toEqual([ID, ID])
+  })
 })

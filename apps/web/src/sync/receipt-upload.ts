@@ -90,7 +90,12 @@ export async function uploadWaitingReceipts(
     if (options.only && id !== options.only) continue
     // Read again: another pass may have recorded a problem since the list was made.
     if (!options.retry && (await waitingReceipts.get(id))?.problem) continue
-    const outcome = await sendOnce(db, userId, id)
+    const joined = inFlight.has(id)
+    let outcome = await sendOnce(db, userId, id)
+    // A retry must not inherit the failure of an upload that started before it.
+    if (options.retry && joined && outcome !== 'uploaded') {
+      outcome = await sendOnce(db, userId, id)
+    }
     if (outcome === 'uploaded') uploaded.push(id)
     if (outcome === 'stop') break
   }
