@@ -36,6 +36,8 @@ Continue if, on receipts a person can read:
 
 With 40 receipts, 95% allows two wrong totals. If it misses the bar, test other effort levels, then a larger model, and bring the cost back for a decision. Receipts and results stay out of the repo. The run also records tokens per scan, to replace the cost estimate below.
 
+**Result (2026-12-22, 41 receipts).** Only `high` effort passed: 95.1% of totals, 97.6% of dates, and one wrong value that wasn't marked unclear. `low` and `medium` both got 92.7% of totals. `high` passed by one receipt, so its margin is thin. The wrong totals left out a handwritten or ticked tip, and all of them were marked unclear.
+
 ## User flow
 
 ### Add from a receipt
@@ -171,7 +173,7 @@ Defaults on pancakemaker.com, set through Worker variables:
 
 Counts increase in one conditional SQL statement before the API call, so parallel requests can't pass the limit. A scan that fails on our side is given back.
 
-**Estimated cost.** A 2000 px receipt is up to about 4,800 input tokens. At $0.10 per million input tokens and $0.50 per million output, with up to 1,000 output tokens, a scan costs about $0.001. PDFs with several pages cost more, and the accuracy test measures how much. That is about 10 cents a month for someone who uses all 100, and about $15 a month if the site hits its daily limit every day. A spending limit in the Anthropic Console is the final backstop.
+**Measured cost.** The accuracy test scanned 41 receipts, photos and PDFs of up to several pages. At `high` effort a scan averaged 4,088 input and 618 output tokens, or about $0.0007 at $0.10 per million input tokens and $0.50 per million output. The longest answer was 1,014 tokens. That is about 7 cents a month for someone who uses all 100, and about $11 a month if the site hits its daily limit every day. A spending limit in the Anthropic Console is the final backstop.
 
 R2 includes 10 GB a month free. Extra storage costs $0.0185 per GB-month from 2027.
 

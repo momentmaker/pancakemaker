@@ -1338,7 +1338,7 @@ import { z } from 'zod/v4'
 export type ScanEffort = 'low' | 'medium' | 'high'
 
 const MODEL = 'claude-haiku-5-5'
-const SCAN_EFFORT: ScanEffort = 'medium'
+const SCAN_EFFORT: ScanEffort = 'high'
 const MAX_OUTPUT_TOKENS = 4096
 const MAX_PDF_TOKENS = 60_000
 const MAX_TEXT = 200
