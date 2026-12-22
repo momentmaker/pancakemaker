@@ -5,6 +5,7 @@ import { authRoutes } from './routes/auth.js'
 import { syncRoutes } from './routes/sync.js'
 import { currencyRoutes } from './routes/currency.js'
 import { receiptRoutes } from './routes/receipts.js'
+import { eraseDeletedReceipts } from './lib/receipt-cleanup.js'
 
 const app = new Hono<AppEnv>()
 
@@ -27,12 +28,16 @@ app.use(
   }),
 )
 
-app.get('/health', (c) => c.json({ status: 'ok' }))
+app.get('/health', (c) => c.json({ status: 'ok', receipts: Boolean(c.env?.RECEIPTS) }))
 
 app.route('/auth', authRoutes)
 app.route('/sync', syncRoutes)
 app.route('/currency', currencyRoutes)
 app.route('/receipts', receiptRoutes)
 
+async function scheduled(_event: ScheduledController, env: AppEnv['Bindings']): Promise<void> {
+  await eraseDeletedReceipts(env, new Date())
+}
+
 export type { AppEnv }
-export default app
+export default Object.assign(app, { scheduled })
