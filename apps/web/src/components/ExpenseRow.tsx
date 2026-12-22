@@ -17,6 +17,8 @@ interface ExpenseRowProps {
   onDuplicate?: (expense: ExpenseRowType) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onStopRecurring?: (expense: ExpenseRowType) => Promise<void>
+  // Deleting this one also stops the charges after it.
+  startsSeries?: boolean
   tags?: string[]
   tagLinkPrefix?: string
   onRemoveTag?: (expenseId: string, tag: string) => Promise<void>
@@ -54,6 +56,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
     onDuplicate,
     onDelete,
     onStopRecurring,
+    startsSeries = false,
     tags = [],
     tagLinkPrefix = '',
     onRemoveTag,
@@ -82,6 +85,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout>>(null)
   const confirmRef = useRef<HTMLDivElement>(null)
   const offersStopRecurring = Boolean(expense.source_expense_id && onStopRecurring)
+  const asksBeforeDelete = offersStopRecurring || startsSeries
 
   const startEditing = useCallback(() => {
     setEditValue(centsToDollars(expense.amount))
@@ -119,11 +123,8 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
 
   const startConfirm = useCallback(() => {
     setConfirming(true)
-    confirmTimerRef.current = setTimeout(
-      () => setConfirming(false),
-      offersStopRecurring ? 5000 : 3000,
-    )
-  }, [offersStopRecurring])
+    confirmTimerRef.current = setTimeout(() => setConfirming(false), asksBeforeDelete ? 5000 : 3000)
+  }, [asksBeforeDelete])
 
   const cancelConfirm = useCallback(() => {
     setConfirming(false)
@@ -345,7 +346,9 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
         )}
         {confirming ? (
           <div ref={confirmRef} className="flex items-center gap-1.5">
-            <span className="text-xs text-red-400">Delete?</span>
+            <span className="text-xs text-red-400">
+              {startsSeries ? 'Delete and stop repeating?' : 'Delete?'}
+            </span>
             <button
               onClick={confirmDelete}
               className="rounded px-1.5 py-0.5 text-xs font-medium text-red-400 transition-colors hover:bg-red-400/15"
@@ -379,7 +382,7 @@ export const ExpenseRow = forwardRef<ExpenseRowHandle, ExpenseRowProps>(function
           </button>
         ) : (
           <button
-            onClick={offersStopRecurring ? startConfirm : confirmDelete}
+            onClick={asksBeforeDelete ? startConfirm : confirmDelete}
             className="text-red-400/60 transition-colors hover:text-red-400"
             aria-label="Delete expense"
           >

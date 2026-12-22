@@ -178,6 +178,30 @@ describe('ExpenseRow delete button', () => {
     expect(onDelete).toHaveBeenCalledWith('e1')
   })
 
+  it('asks before deleting the first charge of a series, which stops the rest', async () => {
+    // #given
+    const onDelete = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ExpenseRow
+        expense={makeExpense()}
+        startsSeries
+        onUpdateAmount={vi.fn()}
+        onDelete={onDelete}
+      />,
+    )
+
+    // #when
+    fireEvent.click(screen.getByRole('button', { name: 'Delete expense' }))
+
+    // #then
+    expect(screen.getByText('Delete and stop repeating?')).toBeTruthy()
+    expect(onDelete).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(screen.getByText('Yes'))
+    })
+    expect(onDelete).toHaveBeenCalledWith('e1')
+  })
+
   it('asks a generated recurring month which deletion is meant before deleting', () => {
     // #given
     const onDelete = vi.fn()

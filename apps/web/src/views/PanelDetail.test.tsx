@@ -422,3 +422,39 @@ describe('an expense the page does not show', () => {
     await waitFor(() => expect(screen.getByText('1 expense')).toBeTruthy())
   })
 })
+
+describe('removing the first charge of a recurring series', () => {
+  async function openFirstCharge() {
+    const { db, state } = getTestDb()
+    const [, monthly] = await getPanelsByRoute(db, state.personalRouteId)
+    const [category] = await getCategoriesByRoute(db, state.personalRouteId)
+    await createExpense(db, {
+      panelId: monthly.id,
+      categoryId: category.id,
+      amount: 1500,
+      currency: 'USD',
+      date: '2026-01-05',
+      description: 'Corner Cafe',
+    })
+    renderWithProviders(<App />, `/personal/panel/${monthly.id}?month=2026-01`)
+    fireEvent.click(await screen.findByTitle('Open expense details'))
+    fireEvent.click(await screen.findByText('Remove expense'))
+  }
+
+  const live = () => getTestDb().db.query('SELECT id FROM expenses WHERE deleted_at IS NULL')
+
+  it('asks first, since no more charges are added after it', async () => {
+    await openFirstCharge()
+    expect(await screen.findByText(/no new charges will be added/)).toBeTruthy()
+    expect(await live()).toHaveLength(1)
+    fireEvent.click(screen.getByText('Remove and stop repeating'))
+    await waitFor(async () => expect(await live()).toHaveLength(0))
+  })
+
+  it('keeps it on second thought', async () => {
+    await openFirstCharge()
+    fireEvent.click(await screen.findByText('Keep it'))
+    expect(await live()).toHaveLength(1)
+    expect(screen.getByText('Remove expense')).toBeTruthy()
+  })
+})

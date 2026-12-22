@@ -3,6 +3,7 @@ import { useParams, useLocation, Link } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext'
 import { useAppState } from '../hooks/useAppState'
 import { useRoutePrefix } from '../demo/demo-context'
+import { startsSeries } from '../db/expense-actions'
 import { useAddExpense } from '../hooks/useAddExpense'
 import { useExpenses } from '../hooks/useExpenses'
 import { useUndo } from '../hooks/useUndo'
@@ -388,6 +389,7 @@ export function CategoryDetail() {
                                 onDuplicate={handleDuplicate}
                                 onDelete={handleRemove}
                                 onStopRecurring={handleStopRecurring}
+                                startsSeries={startsSeries(expense, panel?.recurrence_type)}
                                 tags={tagsByExpense.get(expense.id)}
                                 tagLinkPrefix={prefix}
                                 onRemoveTag={handleRemoveTag}

@@ -5,6 +5,7 @@ import {
   duplicateExpense,
   removeExpense,
   removeRecurringSeries,
+  startsSeries,
   getEditableExpense,
   belongsToSeries,
   type EditableExpense,
@@ -56,6 +57,8 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
   const [review, setReview] = useState(expense)
   const busyRef = useRef(false)
   const recurring = belongsToSeries(expense)
+  const isFirstOfSeries = startsSeries(expense, expense.panel_recurrence_type)
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false)
   const route = expense.route_id === personalRouteId ? 'personal' : 'business'
   const destinations = panels.filter(
     (panel) => !panel.is_archived && !panel.recurrence_type && panel.currency === expense.currency,
@@ -108,6 +111,10 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
       busyRef.current = false
       setBusy(false)
     }
+  }
+
+  function remove(): void {
+    void run(() => removeExpense(db, userId, expense))
   }
 
   async function updateReview(change: ExpenseReviewPatch | 'increment') {
@@ -258,38 +265,65 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
           >
             Save changes
           </Button>
-          <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border-dim pt-2">
-            {duplicatePanel && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="min-h-10 px-2"
-                onClick={() =>
-                  void run(() => duplicateExpense(db, userId, expense, duplicatePanel.id))
-                }
-              >
-                Duplicate for today
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-h-10 px-2 text-red-400"
-              onClick={() => void run(() => removeExpense(db, userId, expense))}
-            >
-              {expense.source_expense_id ? 'Remove this occurrence' : 'Remove expense'}
-            </Button>
-            {expense.source_expense_id && (
+          {confirmingRemoval ? (
+            <div className="space-y-2 border-t border-border-dim pt-3">
+              <p role="alert" className="text-xs text-text-secondary">
+                This is the first charge of its series. If you remove it, no new charges will be
+                added. The later ones already added stay.
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2"
+                  onClick={() => setConfirmingRemoval(false)}
+                >
+                  Keep it
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2 text-red-400"
+                  onClick={remove}
+                >
+                  Remove and stop repeating
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border-dim pt-2">
+              {duplicatePanel && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2"
+                  onClick={() =>
+                    void run(() => duplicateExpense(db, userId, expense, duplicatePanel.id))
+                  }
+                >
+                  Duplicate for today
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"
                 className="min-h-10 px-2 text-red-400"
-                onClick={() => void run(() => removeRecurringSeries(db, userId, expense))}
+                onClick={() => (isFirstOfSeries ? setConfirmingRemoval(true) : remove())}
               >
-                Remove this &amp; future
+                {expense.source_expense_id ? 'Remove this occurrence' : 'Remove expense'}
               </Button>
-            )}
-          </div>
+              {expense.source_expense_id && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-10 px-2 text-red-400"
+                  onClick={() => void run(() => removeRecurringSeries(db, userId, expense))}
+                >
+                  Remove this &amp; future
+                </Button>
+              )}
+            </div>
+          )}
           <Link
             to={`${prefix}/${route}/panel/${expense.panel_id}?month=${expense.date.slice(0, 7)}#expense-${expense.id}`}
             onClick={onClose}

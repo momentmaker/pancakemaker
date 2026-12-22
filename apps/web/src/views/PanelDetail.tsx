@@ -22,6 +22,7 @@ import {
   type MonthlyTotal,
   type ExpenseRow as Expense,
 } from '../db/queries'
+import { startsSeries } from '../db/expense-actions'
 import { changePanel, type PanelChanges } from '../db/panel-changes'
 import { deleteGroup, getPanelForMovedExpenses } from '../db/group-deletes'
 import { AmountDisplay } from '../components/AmountDisplay'
@@ -414,6 +415,7 @@ export function PanelDetail() {
                       onDuplicate={handleDuplicate}
                       onDelete={handleRemove}
                       onStopRecurring={handleStopRecurring}
+                      startsSeries={startsSeries(expense, panel.recurrence_type)}
                       tags={tagsByExpense.get(expense.id)}
                       tagLinkPrefix={prefix}
                       onRemoveTag={handleRemoveTag}
