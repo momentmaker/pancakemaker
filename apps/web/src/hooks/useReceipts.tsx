@@ -85,9 +85,9 @@ export function ReceiptsProvider({ children }: { children: ReactNode }): ReactNo
 
   const storeFile = useCallback(
     async (file: File, expenseKey: string | null): Promise<StoredFile> => {
+      const id = crypto.randomUUID()
       try {
         const prepared = await prepareReceiptFile(file)
-        const id = crypto.randomUUID()
         await waitingReceipts.put({
           id,
           userId,
@@ -95,16 +95,23 @@ export function ReceiptsProvider({ children }: { children: ReactNode }): ReactNo
           ...prepared,
           createdAt: new Date().toISOString(),
         })
-        await uploadWaitingReceipts(db, userId, { only: id })
-        await refresh()
-        return { id }
       } catch (error) {
         if (error instanceof ReceiptFileError) return { problem: error.message }
         console.error('Couldn’t store the receipt', error)
         return { problem: 'Couldn’t save this file on your device. Try again.' }
       }
+      // The file is saved now. Reporting a later failure would invite adding it twice.
+      const steps = [reloadWaiting, () => uploadWaitingReceipts(db, userId, { only: id }), refresh]
+      for (const step of steps) {
+        try {
+          await step()
+        } catch (error) {
+          console.error('The receipt is saved and waiting to upload', error)
+        }
+      }
+      return { id }
     },
-    [db, userId, refresh],
+    [db, userId, reloadWaiting, refresh],
   )
 
   const removeReceipt = useCallback(
