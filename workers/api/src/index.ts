@@ -4,6 +4,7 @@ import type { AppEnv } from './types.js'
 import { authRoutes } from './routes/auth.js'
 import { syncRoutes } from './routes/sync.js'
 import { currencyRoutes } from './routes/currency.js'
+import { receiptRoutes } from './routes/receipts.js'
 
 const app = new Hono<AppEnv>()
 
@@ -31,6 +32,7 @@ app.get('/health', (c) => c.json({ status: 'ok' }))
 app.route('/auth', authRoutes)
 app.route('/sync', syncRoutes)
 app.route('/currency', currencyRoutes)
+app.route('/receipts', receiptRoutes)
 
 export type { AppEnv }
 export default app

@@ -26,19 +26,26 @@ export function createTestD1(): TestD1 {
     if (file.endsWith('.sql')) sqlite.exec(readFileSync(new URL(file, migrationsDir), 'utf8'))
   }
 
+  const boundStatement = (sql: string, params: unknown[]) => {
+    const statement = sqlite.prepare(sql)
+    return {
+      all: async () => ({ results: statement.all(...params) }),
+      first: async () => statement.get(...params) ?? null,
+      run: async () => {
+        statement.run(...params)
+        return { success: true }
+      },
+      runNow: () => statement.run(...params),
+    }
+  }
+
   const db = {
-    prepare(sql: string) {
-      const statement = sqlite.prepare(sql)
-      return {
-        bind: (...params: unknown[]) => ({
-          all: async () => ({ results: statement.all(...params) }),
-          first: async () => statement.get(...params) ?? null,
-          run: async () => {
-            statement.run(...params)
-            return { success: true }
-          },
-        }),
-      }
+    prepare: (sql: string) => ({
+      bind: (...params: unknown[]) => boundStatement(sql, params),
+    }),
+    batch: async (statements: { runNow: () => unknown }[]) => {
+      sqlite.transaction(() => statements.forEach((statement) => statement.runNow()))()
+      return []
     },
   } as unknown as D1Database
 
