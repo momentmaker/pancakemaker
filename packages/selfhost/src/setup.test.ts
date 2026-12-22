@@ -161,6 +161,98 @@ describe('runSetup', () => {
     expect(memory.files.workerConfig).toContain('"APP_URL": "https://money.example.com"')
   })
 
+  describe('addresses on a later run', () => {
+    const NEW_APP = 'https://pancakemaker-new.pages.dev'
+    const NEW_API = 'https://pancakemaker-api.new.workers.dev'
+
+    async function installed(options: Partial<CliOptions> = {}) {
+      const wrangler = new FakeWrangler()
+      const memory = createMemoryFiles()
+      const builtFor: string[] = []
+      const deps = (on: FakeWrangler) =>
+        makeDeps(on, memory.api, { buildWeb: async (apiUrl) => void builtFor.push(apiUrl) })
+      await runSetup(deps(wrangler), { ...FIRST_RUN, ...options })
+      return { wrangler, memory, builtFor, deps }
+    }
+
+    function otherAccount(): FakeWrangler {
+      const wrangler = new FakeWrangler()
+      wrangler.accounts = [{ id: 'acc-2', name: 'Family' }]
+      wrangler.workersDevUrl = NEW_API
+      wrangler.createPagesProject = async (name) => {
+        wrangler.projects.push({ name, domains: ['pancakemaker-new.pages.dev'] })
+      }
+      return wrangler
+    }
+
+    it('come from the new account after moving to one', async () => {
+      // #given
+      const { memory, builtFor, deps } = await installed()
+
+      // #when
+      const result = await runSetup(deps(otherAccount()), { ...FIRST_RUN, accountId: 'acc-2' })
+
+      // #then
+      expect(result).toMatchObject({ appUrl: NEW_APP, apiUrl: NEW_API })
+      expect(builtFor.at(-1)).toBe(NEW_API)
+      expect(memory.files.workerConfig).toContain(`"APP_URL": "${NEW_APP}"`)
+    })
+
+    it('leave a custom domain behind after moving to another account', async () => {
+      // #given
+      const { deps } = await installed({
+        appUrl: 'https://money.example.com',
+        apiUrl: 'https://api.money.example.com',
+      })
+
+      // #when
+      const result = await runSetup(deps(otherAccount()), { ...FIRST_RUN, accountId: 'acc-2' })
+
+      // #then
+      expect(result).toMatchObject({ appUrl: NEW_APP, apiUrl: NEW_API })
+    })
+
+    it('follow a changed workers.dev or pages.dev address', async () => {
+      // #given
+      const { wrangler, deps } = await installed()
+      wrangler.workersDevUrl = NEW_API
+      wrangler.projects = [{ name: 'pancakemaker', domains: ['pancakemaker-new.pages.dev'] }]
+
+      // #when
+      const result = await runSetup(deps(wrangler), OPTIONS)
+
+      // #then
+      expect(result).toMatchObject({ appUrl: NEW_APP, apiUrl: NEW_API })
+    })
+
+    it('keep the saved API address when the deploy doesn’t report one', async () => {
+      // #given
+      const { wrangler, deps } = await installed()
+      wrangler.workersDevUrl = null
+
+      // #when
+      const result = await runSetup(deps(wrangler), OPTIONS)
+
+      // #then
+      expect(result.apiUrl).toBe('https://pancakemaker-api.me.workers.dev')
+    })
+
+    it('stay on custom domains', async () => {
+      // #given
+      const custom = {
+        appUrl: 'https://money.example.com',
+        apiUrl: 'https://api.money.example.com',
+      }
+      const { wrangler, deps } = await installed(custom)
+
+      // #when
+      const result = await runSetup(deps(wrangler), OPTIONS)
+
+      // #then
+      expect(result).toMatchObject(custom)
+    })
+  })
+
   it('needs the Resend key before changing anything when email is turned on', async () => {
     await expect(
       runSetup(makeDeps(new FakeWrangler()), {

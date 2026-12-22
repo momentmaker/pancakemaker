@@ -392,9 +392,17 @@ async function writeSettings(deps: SetupDeps, state: ReadySettings): Promise<voi
   await deps.files.saveState(state)
 }
 
-async function deployWorker(deps: SetupDeps, state: SelfhostState): Promise<string> {
+function customAddress(address: string | undefined, cloudflareDomain: string): string | undefined {
+  return address?.endsWith(cloudflareDomain) ? undefined : address
+}
+
+async function deployWorker(
+  deps: SetupDeps,
+  state: SelfhostState,
+  chosenUrl: string | undefined,
+): Promise<string> {
   const deployedUrl = await deps.wrangler.deployWorker()
-  const apiUrl = state.apiUrl ?? deployedUrl
+  const apiUrl = chosenUrl ?? deployedUrl ?? state.apiUrl
   if (!apiUrl) {
     throw new CliError(
       'Deployed, but couldn’t find the workers.dev address in wrangler’s output. Run setup again with --api-url and the Worker address shown above.',
@@ -524,9 +532,10 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     await runStep(deps, 'Receipt storage', () => ensureBucket(deps, receiptsBucket))
   }
 
-  const sameProject = saved?.pagesProject === names.pagesProject ? saved : null
-  const sameWorker = saved?.workerName === names.workerName ? saved : null
-  const appUrl = options.appUrl ?? sameProject?.appUrl ?? pagesUrl
+  const sameAccount = saved?.accountId === accountId ? saved : null
+  const sameProject = sameAccount?.pagesProject === names.pagesProject ? sameAccount : null
+  const sameWorker = sameAccount?.workerName === names.workerName ? sameAccount : null
+  const appUrl = options.appUrl ?? customAddress(sameProject?.appUrl, '.pages.dev') ?? pagesUrl
   const state: ReadySettings = {
     version: 1,
     accountId,
@@ -544,7 +553,9 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
   await runStep(deps, 'Database migrations', () =>
     deps.wrangler.applyMigrations(names.databaseName),
   )
-  const apiUrl = await runStep(deps, 'Worker deploy', () => deployWorker(deps, state))
+  const apiUrl = await runStep(deps, 'Worker deploy', () =>
+    deployWorker(deps, state, options.apiUrl ?? customAddress(sameWorker?.apiUrl, '.workers.dev')),
+  )
   await runStep(deps, 'Secrets', () =>
     ensureSecrets(deps, names.workerName, {
       RESEND_API_KEY: resendKey,
