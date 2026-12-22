@@ -5,6 +5,7 @@ import {
   logExpenseReview,
   type ExpenseReviewRecord,
 } from './expense-reviews.js'
+import { expenseOccurrenceKey, type ExpenseOccurrence } from './expense-key.js'
 import type { ReceiptRow } from './receipts.js'
 
 export const BACKUP_FORMAT = 'pancakemaker-backup'
@@ -197,6 +198,7 @@ export async function restoreBackup(
     const expenses = [...backup.expenses].sort(
       (a, b) => Number(a.source_expense_id != null) - Number(b.source_expense_id != null),
     )
+    const insertedKeys = new Set<string>()
     for (const expense of expenses) {
       const row: Row = {
         ...expense,
@@ -212,6 +214,9 @@ export async function restoreBackup(
         await insertRow(db, 'expenses', row, columns.expenses)
         await logSyncEntry(db, userId, 'expenses', String(row.id), 'create', row)
         summary.added++
+        if (row.deleted_at == null) {
+          insertedKeys.add(expenseOccurrenceKey(row as unknown as ExpenseOccurrence))
+        }
       } else if (String(expense.updated_at) > existing[0].updated_at) {
         await updateRow(db, 'expenses', row, columns.expenses)
         await logSyncEntry(db, userId, 'expenses', String(row.id), 'update', row)
@@ -234,11 +239,19 @@ export async function restoreBackup(
 
     for (const receipt of backup.receipts ?? []) {
       const row: Row = { ...receipt }
-      const [existing] = await db.query<{ updated_at: string }>(
-        'SELECT updated_at FROM receipts WHERE id = ?',
+      const [existing] = await db.query<{ updated_at: string; deleted_at: string | null }>(
+        'SELECT updated_at, deleted_at FROM receipts WHERE id = ?',
         [receipt.id],
       )
-      if (existing && existing.updated_at >= receipt.updated_at) continue
+      // Deleting a category or panel marks receipts removed after the backup was made,
+      // so they come back with their expense even though the local copy is newer.
+      const returnsWithExpense =
+        Boolean(existing?.deleted_at) &&
+        !receipt.deleted_at &&
+        receipt.expense_key !== null &&
+        insertedKeys.has(receipt.expense_key)
+      if (returnsWithExpense) row.updated_at = new Date().toISOString()
+      else if (existing && existing.updated_at >= receipt.updated_at) continue
       if (existing) await updateRow(db, 'receipts', row, columns.receipts)
       else await insertRow(db, 'receipts', row, columns.receipts)
       await logSyncEntry(db, userId, 'receipts', receipt.id, existing ? 'update' : 'create', row)
