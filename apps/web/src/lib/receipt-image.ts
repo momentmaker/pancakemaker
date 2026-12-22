@@ -46,17 +46,23 @@ const decodeInBrowser: DecodeImage = async (file) => {
       const canvas = document.createElement('canvas')
       canvas.width = width
       canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('This browser can’t resize photos')
-      context.fillStyle = '#fff'
-      context.fillRect(0, 0, width, height)
-      context.imageSmoothingQuality = 'high'
-      context.drawImage(bitmap, 0, 0, width, height)
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, 'image/jpeg', quality),
-      )
-      if (!blob) throw new Error('This browser can’t save photos as JPEG')
-      return readBytes(blob)
+      try {
+        const context = canvas.getContext('2d')
+        if (!context) throw new Error('This browser can’t resize photos')
+        context.fillStyle = '#fff'
+        context.fillRect(0, 0, width, height)
+        context.imageSmoothingQuality = 'high'
+        context.drawImage(bitmap, 0, 0, width, height)
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, 'image/jpeg', quality),
+        )
+        if (!blob) throw new Error('This browser can’t save photos as JPEG')
+        return readBytes(blob)
+      } finally {
+        // iPhones cap the memory of all canvases together, and don’t free it promptly.
+        canvas.width = 0
+        canvas.height = 0
+      }
     },
     close: () => bitmap.close(),
   }

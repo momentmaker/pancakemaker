@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Add a receipt by photo, image or PDF and save it as an expense. With automatic reading on, the form is filled in for you to check. A receipt in a currency none of your panels use gets an estimate at the exchange rate for its date, clearly marked.
+- Attach receipts to expenses you already have. If a receipt that was read matches one, Pancakemaker offers to attach it instead of adding a duplicate.
+- **Receipts to review** keeps receipts that aren't with an expense yet. Receipts added offline upload when you're back online.
+- Reading receipts automatically is off until you turn it on, and sends the receipt files to Anthropic. Attaching works without it.
+- Self-hosted copies can turn on receipts with `npm run setup -- --with-receipts`, and automatic reading with `--with-scanning` and your own Anthropic key.
+
 ## [1.13.0] - 2026-12-17
 
 ### Added

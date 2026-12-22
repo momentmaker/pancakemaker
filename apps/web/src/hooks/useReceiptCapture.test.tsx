@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AddReceiptButton } from '../components/AddReceiptButton.js'
 import { CaptureBar } from '../components/CaptureBar.js'
 import { QuickAdd } from '../components/QuickAdd.js'
+import { ExpenseReceipts } from '../components/ExpenseReceipts.js'
 import { ReceiptSettingsCard } from '../components/ReceiptSettingsCard.js'
 import {
   changeReceipt,
@@ -14,6 +15,7 @@ import {
   type NewReceipt,
 } from '../db/receipts.js'
 import type { ExpenseRow } from '../db/queries.js'
+import { saveNewExpense } from '../db/save-expense.js'
 import { getScanChoice, setScanChoice } from '../lib/receipt-consent.js'
 import { clearToken, storeToken } from '../sync/api-client.js'
 import { uploadWaitingReceipts } from '../sync/receipt-upload.js'
@@ -21,7 +23,7 @@ import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { Receipts } from '../views/Receipts.js'
 import { ReceiptCaptureProvider } from './useReceiptCapture.js'
-import { ReceiptsProvider } from './useReceipts.js'
+import { ReceiptsProvider, useReceipts, type StoredFile } from './useReceipts.js'
 import { UndoProvider } from './useUndo.js'
 
 const CONFIG = {
@@ -609,5 +611,230 @@ describe('the category of a receipt', () => {
 
     // #then
     expect(screen.getByLabelText('Category').textContent).toBe('Choose a category')
+  })
+})
+
+// Holds each upload until released, so a test can look while it is on its way.
+function holdUploads(): () => Promise<void> {
+  let release = (): void => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const answerOthers = vi.mocked(globalThis.fetch).getMockImplementation()!
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    if (init?.method === 'PUT') await held
+    return answerOthers(input, init)
+  })
+  return () =>
+    act(async () => {
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+}
+
+function mostShown(name: string): () => number {
+  let most = 0
+  const count = (): void => {
+    most = Math.max(most, screen.queryAllByRole('button', { name, hidden: true }).length)
+  }
+  new MutationObserver(count).observe(document.body, { childList: true, subtree: true })
+  return () => most
+}
+
+describe('storing a file', () => {
+  let stored: StoredFile | undefined
+  const waitingNow = () => waitingReceipts.list(getTestDb().state.userId)
+
+  function Store(): ReactNode {
+    const receipts = useReceipts()
+    async function store(): Promise<void> {
+      stored = await receipts!.storeFile(pdf('bill.pdf'), null)
+    }
+    return (
+      receipts && (
+        <>
+          <button onClick={() => void store()}>store</button>
+          <p>{receipts.waiting.length} waiting</p>
+        </>
+      )
+    )
+  }
+
+  async function store(): Promise<void> {
+    stored = undefined
+    show('/', <Store />)
+    fireEvent.click(await screen.findByRole('button', { name: 'store' }))
+  }
+
+  const failUpload = () =>
+    vi.spyOn(getTestDb().db, 'transaction').mockRejectedValue(new Error('database is locked'))
+
+  it('lists the file before its upload ends', async () => {
+    // #given
+    const release = holdUploads()
+
+    // #when
+    await store()
+
+    // #then
+    expect(await screen.findByText('1 waiting')).toBeTruthy()
+    await release()
+  })
+
+  it('says the file was saved when the upload throws', async () => {
+    // #given
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    failUpload()
+
+    // #when
+    await store()
+
+    // #then
+    await waitFor(async () => expect(stored).toEqual({ id: (await waitingNow())[0]?.id }))
+    expect(logged).toHaveBeenCalled()
+  })
+
+  it('says the file was saved when refreshing the lists throws', async () => {
+    // #given
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    upload = () => {
+      vi.spyOn(waitingReceipts, 'list').mockRejectedValue(new Error('storage closed'))
+      return new Response('{"ok":true}')
+    }
+
+    // #when
+    await store()
+
+    // #then
+    await waitFor(() => expect(stored).toHaveProperty('id'))
+    expect(logged).toHaveBeenCalled()
+  })
+
+  it('says the file wasn’t saved when the device can’t keep it', async () => {
+    // #given
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(waitingReceipts, 'put').mockRejectedValue(new Error('quota'))
+
+    // #when
+    await store()
+
+    // #then
+    await waitFor(() =>
+      expect(stored).toEqual({ problem: 'Couldn’t save this file on your device. Try again.' }),
+    )
+  })
+
+  it('keeps the server’s reason on a file it refuses', async () => {
+    // #given
+    upload = () =>
+      new Response(JSON.stringify({ error: 'Receipt storage is full', code: 'storage_full' }), {
+        status: 413,
+      })
+
+    // #when
+    await store()
+
+    // #then
+    await waitFor(() => expect(stored).toHaveProperty('id'))
+    expect((await waitingNow())[0].problem).toBe('Receipt storage is full')
+  })
+
+  it('opens the form, with no failure notice, when the upload throws', async () => {
+    // #given
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    setScanChoice(getTestDb().state.userId, 'off')
+    show()
+    await screen.findByRole('button', { name: 'Add receipt' })
+    failUpload()
+
+    // #when
+    await choose(pdf('bill.pdf'))
+
+    // #then
+    expect(await screen.findByText(/Waiting to upload/)).toBeTruthy()
+    expect(screen.queryByText('Not added')).toBeNull()
+  })
+
+  it('doesn’t reopen a form the person opened and closed during the upload', async () => {
+    // #given
+    setScanChoice(getTestDb().state.userId, 'off')
+    const release = holdUploads()
+    show('/receipts')
+    await choose(pdf('bill.pdf'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    await amount()
+    press('Cancel')
+
+    // #when
+    await release()
+
+    // #then
+    expect(screen.queryByLabelText(/^Amount/)).toBeNull()
+  })
+
+  it('doesn’t open a form for a receipt removed during its upload', async () => {
+    // #given
+    setScanChoice(getTestDb().state.userId, 'off')
+    const release = holdUploads()
+    show('/receipts')
+    await choose(pdf('bill.pdf'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    await waitFor(async () => expect(await waitingNow()).toEqual([]))
+
+    // #when
+    await release()
+
+    // #then
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull()
+  })
+
+  it('never lists a receipt twice while it goes from waiting to uploaded', async () => {
+    // #given
+    setScanChoice(getTestDb().state.userId, 'off')
+    const release = holdUploads()
+    show('/receipts')
+    const most = mostShown('Remove')
+    await choose(pdf('one.pdf'), pdf('two.pdf'))
+    await screen.findByRole('button', { name: 'Remove' })
+
+    // #when
+    await release()
+
+    // #then
+    await waitFor(async () => expect(await waitingNow()).toEqual([]))
+    expect(most()).toBe(2)
+  })
+
+  it('never shows an expense’s receipt twice while it uploads', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [panel] = await db.query<{ id: string }>(
+      'SELECT id FROM panels WHERE route_id = ? AND is_default = 1',
+      [state.businessRouteId],
+    )
+    const [category] = await db.query<{ id: string }>(
+      'SELECT id FROM categories WHERE route_id = ?',
+      [state.businessRouteId],
+    )
+    const expense = await saveNewExpense(db, state.userId, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 1250,
+      currency: 'USD',
+      date: '2026-01-05',
+    })
+    const release = holdUploads()
+    show('/', <ExpenseReceipts expenseKey={expense.id} amount={1250} currency="USD" />)
+    const most = mostShown('Remove receipt')
+    fireEvent.change(await screen.findByLabelText('Add receipt', { selector: 'input[multiple]' }), {
+      target: { files: [pdf('bill.pdf')] },
+    })
+    await screen.findByText('Waiting to upload')
+
+    // #when
+    await release()
+
+    // #then
+    await waitFor(() => expect(screen.queryByText('Waiting to upload')).toBeNull())
+    await screen.findByRole('button', { name: 'Remove receipt' })
+    expect(most()).toBe(1)
   })
 })

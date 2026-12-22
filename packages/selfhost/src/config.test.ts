@@ -34,6 +34,7 @@ describe('renderWorkerConfig', () => {
       name: 'pancakemaker-api',
       main: 'src/index.ts',
       compatibility_date: '2025-02-01',
+      compatibility_flags: ['nodejs_compat'],
       workers_dev: true,
       vars: { ENVIRONMENT: 'production', APP_URL: 'https://pancakemaker-abc.pages.dev' },
       d1_databases: [
@@ -58,5 +59,17 @@ describe('renderWorkerConfig', () => {
 
     // #then
     expect(config.vars.EMAIL_FROM).toBe('Ledger <signin@example.org>')
+  })
+
+  it('adds storage, the daily cleanup and limits when receipts are on', () => {
+    // #given
+    const input = { ...INPUT, receiptsBucket: 'my-receipts', scansPerMonth: 50 }
+
+    // #then
+    expect(parseConfig(renderWorkerConfig(input, '2025-02-01'))).toMatchObject({
+      r2_buckets: [{ binding: 'RECEIPTS', bucket_name: 'my-receipts' }],
+      triggers: { crons: ['17 3 * * *'] },
+      vars: { RECEIPT_SCANS_PER_USER_MONTH: '50' },
+    })
   })
 })

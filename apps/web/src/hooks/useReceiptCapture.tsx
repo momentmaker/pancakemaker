@@ -13,11 +13,13 @@ import { Button } from '../components/Button'
 import { Modal } from '../components/Modal'
 import { ReceiptForm } from '../components/ReceiptForm'
 import { useDatabase } from '../db/DatabaseContext'
+import { getReceipt } from '../db/receipts'
 import { focusHeadingIfLost } from '../lib/focus'
 import { getScanChoice, setScanChoice, type ScanChoice } from '../lib/receipt-consent'
 import { RECEIPT_ACCEPT } from '../lib/receipt-image'
 import { scanIfChosen } from '../sync/receipt-scan'
 import { useSync } from '../sync/SyncContext'
+import { waitingReceipts } from '../sync/waiting-receipts'
 import { useAppState } from './useAppState'
 import { useReceipts } from './useReceipts'
 
@@ -43,6 +45,7 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
   const receipts = useReceipts()
   const input = useRef<HTMLInputElement>(null)
   const storing = useRef(false)
+  const openedByUser = useRef(new Set<string>())
   const onChosen = useRef<(() => void) | undefined>(undefined)
   const dialogWasShown = useRef(false)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -59,6 +62,14 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
     if (dialogWasShown.current && !dialogShown) focusHeadingIfLost()
     dialogWasShown.current = dialogShown
   }, [dialogShown])
+
+  // A file is listed while it uploads, so it can be reviewed or removed before the upload ends.
+  async function stillNew(id: string): Promise<boolean> {
+    if (openedByUser.current.has(id)) return false
+    if (await waitingReceipts.get(id)) return true
+    const row = await getReceipt(db, id)
+    return row !== null && !row.deleted_at
+  }
 
   async function store(files: File[]): Promise<void> {
     const failed: string[] = []
@@ -78,7 +89,9 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
       void triggerSync()
       if (single) {
         // A receipt opened while this one uploaded stays; the new one waits in the tray.
-        if (added.length > 0) setOpenId((current) => current ?? added[0].id)
+        if (added.length > 0 && (await stillNew(added[0].id))) {
+          setOpenId((current) => current ?? added[0].id)
+        }
       } else if (scanningOffered) {
         for (const [i, { id, name }] of added.entries()) {
           if (getScanChoice(app.userId) !== 'on') break
@@ -128,9 +141,14 @@ export function ReceiptCaptureProvider({ children }: { children: ReactNode }): R
     [signedIn],
   )
 
+  const openReceipt = useCallback((id: string) => {
+    openedByUser.current.add(id)
+    setOpenId(id)
+  }, [])
+
   const value = useMemo<ReceiptCaptureValue | null>(
-    () => (available ? { addReceipt, openReceipt: setOpenId, progress } : null),
-    [available, addReceipt, progress],
+    () => (available ? { addReceipt, openReceipt, progress } : null),
+    [available, addReceipt, openReceipt, progress],
   )
 
   return (

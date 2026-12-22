@@ -4,7 +4,12 @@ import { readCompatibilityDate, renderWorkerConfig } from './config.js'
 import { CliError, MissingInputError } from './errors.js'
 import type { Prompter } from './prompts.js'
 import { createSignInLink, type SignInLink } from './sign-in.js'
-import { resolveNames, type ResourceNames, type SelfhostState } from './state.js'
+import {
+  resolveNames,
+  type ReceiptSettings,
+  type ResourceNames,
+  type SelfhostState,
+} from './state.js'
 import type { CloudflareAccount, Wrangler } from './wrangler.js'
 
 const REQUIRED_NODE_MAJOR = 22
@@ -12,6 +17,7 @@ const HEALTH_ATTEMPTS = 12
 const HEALTH_DELAY_MS = 5_000
 const LIST_ATTEMPTS = 12
 const LIST_DELAY_MS = 5_000
+const DEFAULT_BUCKET = 'pancakemaker-receipts'
 
 export interface SetupFiles {
   loadState(): Promise<SelfhostState | null>
@@ -91,10 +97,8 @@ async function askSecretOrFail(
   return answer
 }
 
-async function askToEnableEmail(prompter: Prompter): Promise<boolean> {
-  const answer = await prompter.ask(
-    'Turn on email sign-in? It needs your own domain and a Resend account. Most people skip it. (y/N) ',
-  )
+async function askYesNo(prompter: Prompter, question: string): Promise<boolean> {
+  const answer = await prompter.ask(question)
   return answer.toLowerCase().startsWith('y')
 }
 
@@ -139,7 +143,10 @@ async function collectAnswers(
       (unfinished &&
         deps.prompter.interactive &&
         !options.yes &&
-        (await askToEnableEmail(deps.prompter))))
+        (await askYesNo(
+          deps.prompter,
+          'Turn on email sign-in? It needs your own domain and a Resend account. Most people skip it. (y/N) ',
+        ))))
   if (!emailEnabled) {
     return { signInEmail, emailEnabled: false }
   }
@@ -156,17 +163,65 @@ async function collectAnswers(
   return { signInEmail, emailEnabled: true, emailFrom }
 }
 
-async function resolveResendKey(deps: SetupDeps, workerName: string): Promise<string | undefined> {
-  if (deps.env.RESEND_API_KEY) return deps.env.RESEND_API_KEY
+async function collectReceiptSettings(
+  deps: SetupDeps,
+  options: CliOptions,
+  saved: SelfhostState | null,
+  current: SelfhostState | null,
+): Promise<ReceiptSettings> {
+  const canAsk = !current?.setupComplete && deps.prompter.interactive && !options.yes
+  const receipts =
+    options.withReceipts ||
+    options.withScanning ||
+    saved?.receiptsBucket !== undefined ||
+    (canAsk &&
+      (await askYesNo(
+        deps.prompter,
+        'Keep receipts with your expenses? They’re stored in Cloudflare R2, which has a free allowance but has to be turned on in the dashboard and may ask for a payment method. (y/N) ',
+      )))
+  if (!receipts) return {}
+  const scanning =
+    options.withScanning ||
+    saved?.receiptScanning ||
+    (canAsk &&
+      (await askYesNo(
+        deps.prompter,
+        'Read receipts automatically with Claude? It needs your own Anthropic API key, which is billed for each scan. (y/N) ',
+      )))
+  return {
+    receiptsBucket: options.receiptsBucket ?? saved?.receiptsBucket ?? DEFAULT_BUCKET,
+    receiptScanning: scanning || undefined,
+    scansPerMonth: options.scansPerMonth ?? saved?.scansPerMonth,
+    receiptStorageMb: options.receiptStorageMb ?? saved?.receiptStorageMb,
+  }
+}
+
+interface ServiceKey {
+  secret: 'RESEND_API_KEY' | 'ANTHROPIC_API_KEY'
+  label: string
+}
+
+const RESEND: ServiceKey = { secret: 'RESEND_API_KEY', label: 'Resend API key' }
+const ANTHROPIC: ServiceKey = { secret: 'ANTHROPIC_API_KEY', label: 'Anthropic API key' }
+
+async function resolveKey(
+  deps: SetupDeps,
+  workerName: string,
+  key: ServiceKey,
+  envReplacesStored: boolean,
+): Promise<string | undefined> {
+  const provided = deps.env[key.secret]
+  if (provided && envReplacesStored) return provided
   const stored =
     (await deps.wrangler.workerExists(workerName)) &&
-    (await deps.wrangler.listSecrets(workerName)).includes('RESEND_API_KEY')
+    (await deps.wrangler.listSecrets(workerName)).includes(key.secret)
   if (stored) return undefined
+  if (provided) return provided
   return askSecretOrFail(
     deps.prompter,
-    'Resend API key (hidden): ',
-    'the Resend API key',
-    'Run setup in your own terminal without --yes so it can ask for the key, or set the RESEND_API_KEY environment variable.',
+    `${key.label} (hidden): `,
+    `the ${key.label}`,
+    `Run setup in your own terminal without --yes so it can ask for the key, or set the ${key.secret} environment variable.`,
   )
 }
 
@@ -243,6 +298,7 @@ async function refuseExistingResources(
   names: ResourceNames,
   saved: SelfhostState | null,
   accountId: string,
+  receiptsBucket: string | undefined,
 ): Promise<void> {
   const known = saved?.accountId === accountId ? saved : null
   const taken: string[] = []
@@ -250,20 +306,27 @@ async function refuseExistingResources(
     known?.pagesProject !== names.pagesProject &&
     (await wrangler.listPagesProjects()).some((p) => p.name === names.pagesProject)
   ) {
-    taken.push(`Pages project "${names.pagesProject}"`)
+    taken.push(`a Pages project "${names.pagesProject}"`)
   }
   if (
     known?.databaseName !== names.databaseName &&
     (await wrangler.listD1()).some((d) => d.name === names.databaseName)
   ) {
-    taken.push(`D1 database "${names.databaseName}"`)
+    taken.push(`a D1 database "${names.databaseName}"`)
   }
   if (known?.workerName !== names.workerName && (await wrangler.workerExists(names.workerName))) {
-    taken.push(`Worker "${names.workerName}"`)
+    taken.push(`a Worker "${names.workerName}"`)
+  }
+  if (
+    receiptsBucket &&
+    (await wrangler.bucketExists(receiptsBucket)) &&
+    known?.receiptsBucket !== receiptsBucket
+  ) {
+    taken.push(`an R2 bucket "${receiptsBucket}"`)
   }
   if (taken.length > 0) {
     throw new CliError(
-      `This Cloudflare account already has a ${taken.join(', ')}. If it’s from an earlier Pancakemaker setup, run setup again with --use-existing. Otherwise pick other names with --pages-project, --database-name and --worker-name.`,
+      `This Cloudflare account already has ${taken.join(', ')}. If it’s from an earlier Pancakemaker setup, run setup again with --use-existing. Otherwise pick other names with --pages-project, --database-name, --worker-name and --receipts-bucket.`,
     )
   }
 }
@@ -317,6 +380,12 @@ async function ensureDatabase(deps: SetupDeps, name: string): Promise<string> {
   return databaseId
 }
 
+async function ensureBucket(deps: SetupDeps, name: string): Promise<void> {
+  if (await deps.wrangler.bucketExists(name)) return
+  deps.log(`  Creating R2 bucket ${name}`)
+  await deps.wrangler.createBucket(name)
+}
+
 async function writeSettings(deps: SetupDeps, state: ReadySettings): Promise<void> {
   const compatibilityDate = readCompatibilityDate(await deps.files.readWranglerToml())
   await deps.files.writeWorkerConfig(renderWorkerConfig(state, compatibilityDate))
@@ -338,15 +407,19 @@ async function deployWorker(deps: SetupDeps, state: SelfhostState): Promise<stri
 async function ensureSecrets(
   deps: SetupDeps,
   workerName: string,
-  resendKey: string | undefined,
+  keys: Partial<Record<ServiceKey['secret'], string>>,
 ): Promise<void> {
   const existing = await deps.wrangler.listSecrets(workerName)
   if (!existing.includes('JWT_SECRET')) {
     deps.log('  Creating the sign-in secret')
     await deps.wrangler.putSecret(workerName, 'JWT_SECRET', deps.generateSecret())
   }
-  if (resendKey) {
-    await deps.wrangler.putSecret(workerName, 'RESEND_API_KEY', resendKey)
+  for (const [name, value] of Object.entries(keys)) {
+    if (!value) continue
+    await deps.wrangler.putSecret(workerName, name, value)
+    if (name === ANTHROPIC.secret && existing.includes(name)) {
+      deps.log(`  Replaced the stored ${ANTHROPIC.label}`)
+    }
   }
 }
 
@@ -408,30 +481,48 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
   const current = sameInstall(saved, names, options)
   const answers = await collectAnswers(deps, options, saved, current)
 
+  const receipts = await collectReceiptSettings(deps, options, saved, current)
+  const { receiptsBucket } = receipts
+
   const accountId = await runStep(deps, 'Cloudflare login', () =>
     connectAccount(deps, options, saved),
   )
   const resendKey = answers.emailEnabled
-    ? await runStep(deps, 'Email settings', () => resolveResendKey(deps, names.workerName))
+    ? await runStep(deps, 'Email settings', () => resolveKey(deps, names.workerName, RESEND, true))
+    : undefined
+  const anthropicKey = receipts.receiptScanning
+    ? await runStep(deps, 'Receipt scanning', () =>
+        resolveKey(deps, names.workerName, ANTHROPIC, options.withScanning === true),
+      )
     : undefined
   if (!options.useExisting) {
     await runStep(deps, 'Name check', () =>
-      refuseExistingResources(deps.wrangler, names, saved, accountId),
+      refuseExistingResources(deps.wrangler, names, saved, accountId, receiptsBucket),
     )
+  } else if (receiptsBucket) {
+    // Fails here, before anything is created, when R2 is off.
+    await runStep(deps, 'Receipt storage check', () => deps.wrangler.bucketExists(receiptsBucket))
   }
-  if (!current) {
-    await deps.files.saveState({
-      version: 1,
-      accountId,
-      ...names,
-      emailEnabled: answers.emailEnabled,
-      emailFrom: answers.emailFrom,
-    })
-  }
+  // Saved before anything is created, so a run that fails partway recognizes its own resources.
+  await deps.files.saveState(
+    current
+      ? { ...current, ...receipts }
+      : {
+          version: 1,
+          accountId,
+          ...names,
+          emailEnabled: answers.emailEnabled,
+          emailFrom: answers.emailFrom,
+          ...receipts,
+        },
+  )
   const pagesUrl = await runStep(deps, 'Frontend project', () =>
     ensurePagesProject(deps, names.pagesProject),
   )
   const databaseId = await runStep(deps, 'Database', () => ensureDatabase(deps, names.databaseName))
+  if (receiptsBucket) {
+    await runStep(deps, 'Receipt storage', () => ensureBucket(deps, receiptsBucket))
+  }
 
   const sameProject = saved?.pagesProject === names.pagesProject ? saved : null
   const sameWorker = saved?.workerName === names.workerName ? saved : null
@@ -445,6 +536,7 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     apiUrl: options.apiUrl ?? sameWorker?.apiUrl,
     emailEnabled: answers.emailEnabled,
     emailFrom: answers.emailFrom,
+    ...receipts,
     setupComplete: current?.setupComplete,
   }
 
@@ -453,7 +545,12 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     deps.wrangler.applyMigrations(names.databaseName),
   )
   const apiUrl = await runStep(deps, 'Worker deploy', () => deployWorker(deps, state))
-  await runStep(deps, 'Secrets', () => ensureSecrets(deps, names.workerName, resendKey))
+  await runStep(deps, 'Secrets', () =>
+    ensureSecrets(deps, names.workerName, {
+      RESEND_API_KEY: resendKey,
+      ANTHROPIC_API_KEY: anthropicKey,
+    }),
+  )
   await runStep(deps, 'Frontend deploy', async () => {
     await deps.buildWeb(apiUrl)
     await deps.wrangler.deployPages(names.pagesProject, deps.webDist)

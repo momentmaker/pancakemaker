@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { sign } from 'hono/jwt'
+import type { ReceiptsConfig } from '@pancakemaker/shared'
 import app from '../index.js'
 import { eraseDeletedReceipts } from '../lib/receipt-cleanup.js'
 import { createTestD1, type TestD1 } from '../test-d1.js'
@@ -36,7 +37,11 @@ async function call(path: string, init: RequestInit, user = 'user-1'): Promise<R
   )
 }
 
-function pushReceipt(change: Record<string, unknown>, user?: string): Promise<Response> {
+function pushReceipt(
+  change: Record<string, unknown>,
+  user?: string,
+  id: string = ID,
+): Promise<Response> {
   return call(
     '/sync/push',
     {
@@ -47,9 +52,9 @@ function pushReceipt(change: Record<string, unknown>, user?: string): Promise<Re
           {
             id: crypto.randomUUID(),
             table_name: 'receipts',
-            record_id: ID,
+            record_id: id,
             action: 'update',
-            payload: JSON.stringify({ id: ID, ...change }),
+            payload: JSON.stringify({ id, ...change }),
             local_timestamp: '2026-01-05T00:00:00.000Z',
           },
         ],
@@ -146,5 +151,121 @@ describe('receipt history', () => {
 
     // #then
     expect(entries.map((e) => e.table_name)).toEqual(['receipts'])
+  })
+})
+
+describe('the storage limit and removed files', () => {
+  const fileId = (n: number): string => `${n}0000000-0000-4000-8000-000000000000`
+
+  function setLimit(files: number): void {
+    env.RECEIPT_STORAGE_MB = String((files * JPEG.byteLength) / 1024 / 1024)
+  }
+
+  function upload(id: string): Promise<Response> {
+    return call(`/receipts/${id}`, {
+      method: 'PUT',
+      body: JPEG as BodyInit,
+      headers: { 'Content-Type': 'image/jpeg' },
+    })
+  }
+
+  const remove = (id: string): Promise<Response> =>
+    pushReceipt({ deleted_at: '2026-01-05T00:00:00.000Z' }, undefined, id)
+
+  const undo = (id: string): Promise<Response> => pushReceipt({ deleted_at: null }, undefined, id)
+
+  async function liveBytes(): Promise<number> {
+    const res = await call('/receipts/config', {})
+    return ((await res.json()) as ReceiptsConfig).usage.storageBytes
+  }
+
+  it('cannot be passed by removing, uploading again and undoing every removal', async () => {
+    // #given
+    setLimit(1)
+    const ids = [ID, fileId(2), fileId(3), fileId(4), fileId(5)]
+    for (const id of ids.slice(1)) {
+      await remove(ids[ids.indexOf(id) - 1])
+      await upload(id)
+    }
+
+    // #when
+    for (const id of ids) await undo(id)
+
+    // #then
+    expect(await liveBytes()).toBe(2 * JPEG.byteLength)
+  })
+
+  it('says that removed files count until they are erased', async () => {
+    // #given
+    setLimit(1)
+    await remove(ID)
+    await upload(fileId(2))
+    await remove(fileId(2))
+
+    // #when
+    const res = await upload(fileId(3))
+
+    // #then
+    expect(res.status).toBe(413)
+    expect(await res.json()).toMatchObject({
+      error:
+        'Receipt storage is full for now. Removed files count until they’re erased after 30 days',
+      code: 'storage_full',
+    })
+  })
+
+  it('lets only one of two uploads at the same moment take the last room', async () => {
+    // #given
+    setLimit(2)
+    await upload(fileId(2))
+    await remove(ID)
+    await remove(fileId(2))
+    await upload(fileId(3))
+    await remove(fileId(3))
+
+    // #when
+    const results = await Promise.all([upload(fileId(4)), upload(fileId(5))])
+
+    // #then
+    expect(results.map((res) => res.status).sort()).toEqual([200, 413])
+  })
+
+  it('has room for a replacement after a removal at the limit', async () => {
+    // #given
+    setLimit(1)
+    await remove(ID)
+
+    // #when
+    const res = await upload(fileId(2))
+
+    // #then
+    expect(res.status).toBe(200)
+  })
+
+  it('accepts Undo even when it goes over the limit', async () => {
+    // #given
+    setLimit(1)
+    await remove(ID)
+    await upload(fileId(2))
+
+    // #when
+    const res = await undo(ID)
+
+    // #then
+    expect(res.status).toBe(200)
+    expect(await liveBytes()).toBe(2 * JPEG.byteLength)
+  })
+
+  it('accepts the same file again when both limits are full', async () => {
+    // #given
+    setLimit(1)
+    await remove(ID)
+    await upload(fileId(2))
+
+    // #when
+    const res = await upload(fileId(2))
+
+    // #then
+    expect(res.status).toBe(200)
   })
 })

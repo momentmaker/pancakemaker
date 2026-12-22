@@ -70,4 +70,18 @@ describe('parseCliArgs', () => {
     // #then
     expect(signInLinkEmail(parsed)).toBe('you@example.com')
   })
+
+  it('reads the receipt flags', () => {
+    // #when
+    const { options } = parseCliArgs(['setup', '--with-scanning', '--scans-per-month', '50'])
+
+    // #then
+    expect(options).toMatchObject({ withScanning: true, scansPerMonth: 50 })
+  })
+
+  it.each(['0', '1.5', 'many'])('refuses %s as a limit', (value) => {
+    expect(() => parseCliArgs(['setup', '--receipt-storage-mb', value])).toThrow(
+      '--receipt-storage-mb',
+    )
+  })
 })

@@ -407,3 +407,368 @@ describe('runSetup', () => {
     ).rejects.toThrow('--email')
   })
 })
+
+describe('receipts', () => {
+  const SCANNING: CliOptions = { ...FIRST_RUN, withScanning: true }
+  const KEY_ENV = { env: { ANTHROPIC_API_KEY: 'test-key' } }
+
+  function createdBuckets(wrangler: FakeWrangler): string[] {
+    return wrangler.calls.filter((call) => call.startsWith('createBucket'))
+  }
+
+  function answering(answers: string[], questions: string[]) {
+    return {
+      interactive: true,
+      ask: async (question: string) => {
+        questions.push(question)
+        return answers.shift() ?? ''
+      },
+      askSecret: async (question: string) => {
+        questions.push(question)
+        return 'test-key'
+      },
+      close: () => {},
+    }
+  }
+
+  it('creates the bucket and stores the key when scanning is on', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api, KEY_ENV), SCANNING)
+
+    // #then
+    expect(wrangler.calls).toContain('createBucket pancakemaker-receipts')
+    expect(wrangler.calls).toContain('putSecret ANTHROPIC_API_KEY')
+    expect(memory.files.state).toMatchObject({
+      receiptsBucket: 'pancakemaker-receipts',
+      receiptScanning: true,
+    })
+    expect(JSON.stringify(memory.files)).not.toContain('test-key')
+  })
+
+  it('stays off unless asked for', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+
+    // #then
+    expect(createdBuckets(wrangler)).toEqual([])
+    expect(memory.files.workerConfig).not.toContain('r2_buckets')
+  })
+
+  it('stays on when an install is updated without the flag', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api), { ...FIRST_RUN, withReceipts: true })
+    wrangler.calls = []
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api), OPTIONS)
+
+    // #then
+    expect(memory.files.workerConfig).toContain('pancakemaker-receipts')
+    expect(createdBuckets(wrangler)).toEqual([])
+  })
+
+  it('stays on when an install moves to a new database', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api), { ...FIRST_RUN, withReceipts: true })
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api), { ...FIRST_RUN, databaseName: 'ledger-two' })
+
+    // #then
+    expect(memory.files.state?.receiptsBucket).toBe('pancakemaker-receipts')
+  })
+
+  it('creates nothing when R2 is off', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    wrangler.r2Enabled = false
+
+    // #when
+    const setup = runSetup(makeDeps(wrangler), { ...FIRST_RUN, withReceipts: true })
+
+    // #then
+    await expect(setup).rejects.toThrow('R2 isn’t turned on')
+    expect(wrangler.calls).toEqual(['useAccount acc-1'])
+  })
+
+  it('creates nothing when R2 is off, even with --use-existing', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    wrangler.r2Enabled = false
+
+    // #when
+    const setup = runSetup(makeDeps(wrangler), {
+      ...FIRST_RUN,
+      withReceipts: true,
+      useExisting: true,
+    })
+
+    // #then
+    await expect(setup).rejects.toThrow('R2 isn’t turned on')
+    expect(wrangler.calls).toEqual(['useAccount acc-1'])
+  })
+
+  it('refuses a bucket it didn’t create', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    wrangler.buckets.add('pancakemaker-receipts')
+
+    // #when
+    const setup = runSetup(makeDeps(wrangler), { ...FIRST_RUN, withReceipts: true })
+
+    // #then
+    await expect(setup).rejects.toThrow('an R2 bucket "pancakemaker-receipts"')
+    expect(wrangler.calls).toEqual(['useAccount acc-1'])
+  })
+
+  it('adopts an existing bucket with --use-existing', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    wrangler.buckets.add('pancakemaker-receipts')
+    const memory = createMemoryFiles()
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api), {
+      ...FIRST_RUN,
+      withReceipts: true,
+      useExisting: true,
+    })
+
+    // #then
+    expect(createdBuckets(wrangler)).toEqual([])
+    expect(memory.files.state?.receiptsBucket).toBe('pancakemaker-receipts')
+  })
+
+  it.each([
+    ['a first install', false],
+    ['an update that turns receipts on', true],
+  ])('recognizes its own bucket after %s fails right after creating it', async (_, installed) => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    if (installed) await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+    const create = wrangler.createBucket.bind(wrangler)
+    wrangler.createBucket = async (name) => {
+      await create(name)
+      throw new CliError('wrangler r2 bucket create failed.')
+    }
+    const withReceipts = { ...FIRST_RUN, withReceipts: true }
+    await expect(runSetup(makeDeps(wrangler, memory.api), withReceipts)).rejects.toThrow(
+      'Receipt storage failed',
+    )
+    wrangler.createBucket = create
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api), withReceipts)
+
+    // #then
+    expect(createdBuckets(wrangler)).toEqual(['createBucket pancakemaker-receipts'])
+    expect(memory.files.workerConfig).toContain('pancakemaker-receipts')
+  })
+
+  it('turns scanning on later for an existing install', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api), { ...FIRST_RUN, withReceipts: true })
+    wrangler.workers.add('pancakemaker-api')
+    wrangler.calls = []
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api, KEY_ENV), { ...OPTIONS, withScanning: true })
+
+    // #then
+    expect(wrangler.calls).toContain('putSecret ANTHROPIC_API_KEY')
+    expect(createdBuckets(wrangler)).toEqual([])
+    expect(memory.files.state?.receiptScanning).toBe(true)
+  })
+
+  it('needs the Anthropic key before changing anything when scanning is turned on', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+
+    // #when
+    const setup = runSetup(makeDeps(wrangler), SCANNING)
+
+    // #then
+    await expect(setup).rejects.toThrow('ANTHROPIC_API_KEY')
+    expect(wrangler.calls).toEqual(['useAccount acc-1'])
+  })
+
+  it('doesn’t ask for a key the Worker already has', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api, KEY_ENV), SCANNING)
+    wrangler.workers.add('pancakemaker-api')
+    wrangler.calls = []
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api), OPTIONS)
+
+    // #then
+    expect(wrangler.calls).not.toContain('putSecret ANTHROPIC_API_KEY')
+  })
+
+  describe('a later run with a different Anthropic key in the environment', () => {
+    const OTHER_KEY = 'other-key'
+
+    async function rerun(options: CliOptions) {
+      const wrangler = new FakeWrangler()
+      const memory = createMemoryFiles()
+      await runSetup(makeDeps(wrangler, memory.api, KEY_ENV), SCANNING)
+      wrangler.workers.add('pancakemaker-api')
+      wrangler.calls = []
+      const lines: string[] = []
+      await runSetup(
+        makeDeps(wrangler, memory.api, {
+          env: { ANTHROPIC_API_KEY: OTHER_KEY },
+          log: (line) => lines.push(line),
+        }),
+        options,
+      )
+      return { wrangler, output: lines.join('\n') }
+    }
+
+    it('keeps the stored key on a plain update', async () => {
+      // #when
+      const { wrangler } = await rerun(OPTIONS)
+
+      // #then
+      expect(wrangler.calls).not.toContain('putSecret ANTHROPIC_API_KEY')
+    })
+
+    it('replaces it with --with-scanning, and says so without showing it', async () => {
+      // #when
+      const { wrangler, output } = await rerun({ ...OPTIONS, withScanning: true })
+
+      // #then
+      expect(wrangler.calls).toContain('putSecret ANTHROPIC_API_KEY')
+      expect(output).toContain('Replaced the stored Anthropic API key')
+      expect(output).not.toContain(OTHER_KEY)
+    })
+  })
+
+  it('takes the key from the environment when the Worker has none', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api, KEY_ENV), SCANNING)
+    wrangler.workers.add('pancakemaker-api')
+    wrangler.secrets.get('pancakemaker-api')?.delete('ANTHROPIC_API_KEY')
+    wrangler.calls = []
+    const lines: string[] = []
+
+    // #when
+    await runSetup(
+      makeDeps(wrangler, memory.api, { ...KEY_ENV, log: (line) => lines.push(line) }),
+      OPTIONS,
+    )
+
+    // #then
+    expect(wrangler.calls).toContain('putSecret ANTHROPIC_API_KEY')
+    expect(lines.join('\n')).not.toContain('Replaced')
+  })
+
+  it('still updates the Resend key from the environment on a plain update', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    const env = { env: { RESEND_API_KEY: 're_test' } }
+    await runSetup(makeDeps(wrangler, memory.api, env), {
+      ...FIRST_RUN,
+      withEmail: true,
+      emailFrom: 'Ledger <signin@example.org>',
+    })
+    wrangler.workers.add('pancakemaker-api')
+    wrangler.calls = []
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api, env), OPTIONS)
+
+    // #then
+    expect(wrangler.calls).toContain('putSecret RESEND_API_KEY')
+  })
+
+  it('ignores a key in the environment when scanning is off', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+
+    // #when
+    await runSetup(makeDeps(wrangler, undefined, KEY_ENV), { ...FIRST_RUN, withReceipts: true })
+
+    // #then
+    expect(wrangler.calls).not.toContain('putSecret ANTHROPIC_API_KEY')
+  })
+
+  it('keeps the key out of logs and errors when storing it fails', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const lines: string[] = []
+    wrangler.putSecret = async () => {
+      throw new CliError('wrangler secret put failed.')
+    }
+
+    // #when
+    const error = await runSetup(
+      makeDeps(wrangler, undefined, { ...KEY_ENV, log: (line) => lines.push(line) }),
+      SCANNING,
+    ).catch((cause: unknown) => cause)
+
+    // #then
+    expect(error).toBeInstanceOf(CliError)
+    expect(`${String(error)} ${(error as CliError).hint} ${lines.join(' ')}`).not.toContain(
+      'test-key',
+    )
+  })
+
+  it('asks about receipts and scanning on a first install in a terminal', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    const questions: string[] = []
+    const prompter = answering(['n', 'y', 'y'], questions)
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api, { prompter }), {
+      ...FIRST_RUN,
+      yes: false,
+    })
+
+    // #then
+    expect(memory.files.state).toMatchObject({
+      receiptsBucket: 'pancakemaker-receipts',
+      receiptScanning: true,
+    })
+    expect(questions.at(-1)).toBe('Anthropic API key (hidden): ')
+  })
+
+  it('never asks about receipts again once an install is finished', async () => {
+    // #given
+    const wrangler = new FakeWrangler()
+    const memory = createMemoryFiles()
+    await runSetup(makeDeps(wrangler, memory.api), FIRST_RUN)
+    const questions: string[] = []
+
+    // #when
+    await runSetup(makeDeps(wrangler, memory.api, { prompter: answering([], questions) }), {
+      ...OPTIONS,
+      yes: false,
+    })
+
+    // #then
+    expect(questions).toEqual([])
+  })
+})

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prepareReceiptFile, type DecodeImage } from './receipt-image.js'
 
 interface Encoded {
@@ -100,5 +100,67 @@ describe('prepareReceiptFile', () => {
 
   it('refuses an empty file', async () => {
     await expect(prepareReceiptFile(new File([], 'empty.pdf'))).rejects.toThrow('empty')
+  })
+})
+
+describe('the browser’s decoder', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function browser(failure?: 'context' | 'draw' | 'save') {
+    const canvases: HTMLCanvasElement[] = []
+    const close = vi.fn()
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 3000, height: 4000, close }))
+    const context = {
+      fillRect: () => {},
+      drawImage: () => {
+        if (failure === 'draw') throw new Error('out of memory')
+      },
+    } as unknown as CanvasRenderingContext2D
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      canvases.push(this)
+      return failure === 'context' ? null : context
+    } as HTMLCanvasElement['getContext'])
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) =>
+      done(failure === 'save' ? null : new Blob([new Uint8Array(600_000)])),
+    )
+    const sizes = () => canvases.map((canvas) => [canvas.width, canvas.height])
+    return { sizes, close }
+  }
+
+  it('releases every canvas and the bitmap once the photo is shrunk', async () => {
+    // #given
+    const { sizes, close } = browser()
+
+    // #when
+    await prepareReceiptFile(photo)
+
+    // #then
+    expect(sizes()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ])
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['there is no drawing context', 'context'],
+    ['drawing fails', 'draw'],
+    ['the JPEG can’t be saved', 'save'],
+  ] as const)('releases the canvas and the bitmap when %s', async (_, failure) => {
+    // #given
+    const { sizes, close } = browser(failure)
+
+    // #when
+    await expect(prepareReceiptFile(photo)).rejects.toThrow()
+
+    // #then
+    expect(sizes()).toEqual([[0, 0]])
+    expect(close).toHaveBeenCalledOnce()
   })
 })

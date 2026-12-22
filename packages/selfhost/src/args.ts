@@ -15,6 +15,11 @@ export interface CliOptions {
   withEmail: boolean
   emailFrom?: string
   useExisting: boolean
+  withReceipts?: boolean
+  withScanning?: boolean
+  receiptsBucket?: string
+  scansPerMonth?: number
+  receiptStorageMb?: number
 }
 
 export interface ParsedCli {
@@ -50,6 +55,14 @@ function parseNameFlag(value: string | undefined, flag: string): string | undefi
   return value
 }
 
+function parseLimitFlag(value: string | undefined, flag: string): number | undefined {
+  if (value === undefined) return undefined
+  if (!/^[1-9]\d{0,8}$/.test(value)) {
+    throw new UsageError(`${flag} must be a whole number above zero.`)
+  }
+  return Number(value)
+}
+
 function readArgs(argv: string[]) {
   try {
     return parseArgs({
@@ -68,6 +81,11 @@ function readArgs(argv: string[]) {
         'with-email': { type: 'boolean', default: false },
         'email-from': { type: 'string' },
         'use-existing': { type: 'boolean', default: false },
+        'with-receipts': { type: 'boolean' },
+        'with-scanning': { type: 'boolean' },
+        'receipts-bucket': { type: 'string' },
+        'scans-per-month': { type: 'string' },
+        'receipt-storage-mb': { type: 'string' },
       },
     })
   } catch (error) {
@@ -101,6 +119,11 @@ export function parseCliArgs(argv: string[]): ParsedCli {
       withEmail: values['with-email'] ?? false,
       emailFrom: values['email-from'],
       useExisting: values['use-existing'] ?? false,
+      withReceipts: values['with-receipts'],
+      withScanning: values['with-scanning'],
+      receiptsBucket: parseNameFlag(values['receipts-bucket'], '--receipts-bucket'),
+      scansPerMonth: parseLimitFlag(values['scans-per-month'], '--scans-per-month'),
+      receiptStorageMb: parseLimitFlag(values['receipt-storage-mb'], '--receipt-storage-mb'),
     },
   }
 }

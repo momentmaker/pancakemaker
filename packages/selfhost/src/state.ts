@@ -2,7 +2,14 @@ import { readFile, writeFile } from 'node:fs/promises'
 import type { CliOptions } from './args.js'
 import { CliError } from './errors.js'
 
-export interface SelfhostState {
+export interface ReceiptSettings {
+  receiptsBucket?: string
+  receiptScanning?: boolean
+  scansPerMonth?: number
+  receiptStorageMb?: number
+}
+
+export interface SelfhostState extends ReceiptSettings {
   version: 1
   accountId: string
   workerName: string
@@ -31,7 +38,7 @@ export const DEFAULT_NAMES: ResourceNames = {
 function invalidState(reason: string): CliError {
   return new CliError(
     `.selfhost.json isn’t valid: ${reason}.`,
-    'Fix it, or delete it and run npm run setup again with --use-existing and the same --worker-name, --database-name and --pages-project you used before (and --app-url or --api-url if you use your own domain).',
+    'Fix it, or delete it and run npm run setup again with --use-existing and the same --worker-name, --database-name and --pages-project you used before (and --app-url or --api-url if you use your own domain, and --with-receipts or --with-scanning if you use receipts).',
   )
 }
 
@@ -46,6 +53,11 @@ function requireString(record: Record<string, unknown>, key: string): string {
 function optionalString(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key]
   return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function optionalNumber(record: Record<string, unknown>, key: string): number | undefined {
+  const value = record[key]
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
 }
 
 export function parseState(text: string): SelfhostState {
@@ -73,6 +85,10 @@ export function parseState(text: string): SelfhostState {
     apiUrl: optionalString(record, 'apiUrl'),
     emailEnabled: record.emailEnabled === true,
     emailFrom: optionalString(record, 'emailFrom'),
+    receiptsBucket: optionalString(record, 'receiptsBucket'),
+    receiptScanning: record.receiptScanning === true ? true : undefined,
+    scansPerMonth: optionalNumber(record, 'scansPerMonth'),
+    receiptStorageMb: optionalNumber(record, 'receiptStorageMb'),
     ...(record.setupComplete === true ? { setupComplete: true } : {}),
   }
 }
