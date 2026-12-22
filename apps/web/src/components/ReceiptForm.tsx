@@ -39,6 +39,22 @@ interface ReceiptFormProps {
   onClose: () => void
 }
 
+const LINKED = 'This receipt is already attached to an expense, so nothing was saved.'
+const REMOVED = 'This receipt was removed, so nothing was saved.'
+
+// The form holds the receipt as it was when opened. Another device may have used it since.
+async function recheck(
+  db: Database,
+  id: string,
+): Promise<{ row: ReceiptRow | null } | { problem: string }> {
+  // The file is read first: a finishing upload writes the row before it drops the file.
+  const file = await waitingReceipts.get(id)
+  const row = await getReceipt(db, id)
+  if (row?.deleted_at || (!row && !file)) return { problem: REMOVED }
+  if (row ? row.expense_key : file?.expenseKey) return { problem: LINKED }
+  return { row }
+}
+
 interface Draft {
   row: ReceiptRow | null
   file?: WaitingReceipt
@@ -62,11 +78,12 @@ async function loadDraft(
   const panels = (await Promise.all(routes.map((r) => getPanelsByRoute(db, r)))).flat()
   const file = await waitingReceipts.get(id)
   let row = await getReceipt(db, id)
-  let problem = file
-    ? (file.problem ?? 'Waiting to upload. You can add the expense now.')
-    : row?.scan_status === 'failed'
-      ? 'Couldn’t read this one'
-      : null
+  let problem: string | null = null
+  if (file) problem = file.problem ?? 'Waiting to upload. You can add the expense now.'
+  else if (row?.scan_status === 'failed') problem = 'Couldn’t read this one'
+  else if (row?.scan_status === 'none' && !scanning) {
+    problem = 'This receipt wasn’t scanned. Fill in the details.'
+  }
   if (row?.scan_status === 'none' && scanning) {
     problem = await scanReceipt(db, app, id)
     onScanned()
@@ -139,24 +156,36 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
 
   const { row, file, matches, rates } = draft
 
-  async function add(data: NewExpenseInput): Promise<void> {
+  function release(): void {
+    claimed.current = false
+    setAttaching(false)
+  }
+
+  async function add(data: NewExpenseInput): Promise<void | false> {
     claimed.current = true
+    setProblem('')
+    let current
     let expense
     try {
+      current = await recheck(db, id)
+      if ('problem' in current) {
+        setProblem(current.problem)
+        release()
+        return false
+      }
       expense = await saveNewExpense(db, app.userId, data)
     } catch (error) {
       claimed.current = false
       throw error
     }
     try {
-      const details = row ? confirmedDetails(row, data) : {}
+      const details = current.row ? confirmedDetails(current.row, data) : {}
       await linkReceipt(db, app.userId, id, expenseOccurrenceKey(expense), details)
     } catch (error) {
       // The expense is saved, so the form must close or a second tap would add it twice.
       console.error('Couldn’t attach the receipt', error)
       undo?.offerUndo({
         message: 'Expense added. Its receipt is still in Receipts to review.',
-        undo: () => linkReceipt(db, app.userId, id, null),
       })
     }
     changed(['expenses', 'receipts'])
@@ -168,12 +197,17 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
     setAttaching(true)
     setProblem('')
     try {
+      const current = await recheck(db, id)
+      if ('problem' in current) {
+        setProblem(current.problem)
+        release()
+        return
+      }
       await linkReceipt(db, app.userId, id, match.expense_key)
     } catch (error) {
       console.error('Couldn’t attach the receipt', error)
       setProblem('Couldn’t attach this receipt. Try again.')
-      claimed.current = false
-      setAttaching(false)
+      release()
       return
     }
     changed(['receipts'])
@@ -197,7 +231,9 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
         alt={`Receipt from ${row?.vendor ?? 'this purchase'}`}
       />
       {(problem || draft.problem) && (
-        <p className="text-xs text-neon-amber">{problem || draft.problem}</p>
+        <p role={problem ? 'alert' : undefined} className="text-xs text-neon-amber">
+          {problem || draft.problem}
+        </p>
       )}
       {knownTotal && (
         <p className="font-mono text-xs text-text-secondary">

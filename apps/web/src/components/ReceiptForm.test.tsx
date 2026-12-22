@@ -4,14 +4,21 @@ import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getEditableExpense } from '../db/expense-actions.js'
 import { createPanel, type ExpenseRow } from '../db/queries.js'
-import { createReceipt, getReceipt } from '../db/receipts.js'
+import { changeReceipt, createReceipt, getReceipt } from '../db/receipts.js'
 import { saveNewExpense } from '../db/save-expense.js'
 import { ReceiptsProvider } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
 import { useSync } from '../sync/SyncContext.js'
 import { storeToken } from '../sync/api-client.js'
+import { linkReceipt, uploadWaitingReceipts } from '../sync/receipt-upload.js'
+import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { ReceiptForm } from './ReceiptForm.js'
+
+vi.mock('../sync/receipt-upload.js', async (importActual) => {
+  const actual = await importActual<typeof import('../sync/receipt-upload.js')>()
+  return { ...actual, linkReceipt: vi.fn(actual.linkReceipt) }
+})
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const CONFIG = {
@@ -31,6 +38,7 @@ const SCAN: ReceiptScan = {
   unclear: [],
 }
 let scanResponse: () => Response
+let uploadResponse: () => Response
 let personal: string
 let business: string
 const onClose = vi.fn()
@@ -42,10 +50,13 @@ beforeEach(async () => {
   storeToken('test-token')
   URL.createObjectURL = vi.fn(() => 'blob:receipt')
   URL.revokeObjectURL = vi.fn()
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  await waitingReceipts.remove(ID)
+  uploadResponse = () => new Response('{"ok":true}')
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input))
     if (url.hostname === 'api.frankfurter.dev') return new Response('{"rates":{"USD":0.0065}}')
     if (url.pathname === '/receipts/config') return new Response(JSON.stringify(CONFIG))
+    if (init?.method === 'PUT') return uploadResponse()
     if (url.pathname.endsWith('/scan')) return scanResponse()
     if (url.pathname.endsWith('/file')) return new Response('file')
     if (url.pathname === '/sync/pull')
@@ -83,11 +94,11 @@ function ReceiptsVersion(): ReactNode {
   return <output>{useSync().tableVersions['receipts'] ?? 0}</output>
 }
 
-function Closable(): ReactNode {
+function Closable({ scanning }: { scanning: boolean }): ReactNode {
   const [open, setOpen] = useState(true)
   return (
     <>
-      {open && <ReceiptForm id={ID} scanning onClose={onClose} />}
+      {open && <ReceiptForm id={ID} scanning={scanning} onClose={onClose} />}
       <button onClick={() => setOpen(false)}>Leave</button>
     </>
   )
@@ -112,19 +123,19 @@ async function addMatchingExpense(): Promise<void> {
   })
 }
 
-function show(): void {
+function show(scanning = true): void {
   renderWithProviders(
     <UndoProvider>
       <ReceiptsProvider>
-        <Closable />
+        <Closable scanning={scanning} />
         <ReceiptsVersion />
       </ReceiptsProvider>
     </UndoProvider>,
   )
 }
 
-async function openForm(): Promise<HTMLInputElement> {
-  show()
+async function openForm(scanning = true): Promise<HTMLInputElement> {
+  show(scanning)
   return (await screen.findByLabelText(/^Amount/)) as HTMLInputElement
 }
 
@@ -138,6 +149,34 @@ function choose(name: string, routeMark: 'p' | 'b'): void {
 
 const add = (): boolean =>
   fireEvent.click(screen.getByRole('button', { name: 'Add', hidden: true }))
+
+const type = (field: HTMLInputElement, value: string): boolean =>
+  fireEvent.change(field, { target: { value } })
+
+const attach = (): boolean =>
+  fireEvent.click(screen.getByRole('button', { name: /Attach to this expense/, hidden: true }))
+
+async function leaveWaiting(): Promise<void> {
+  const { db, state } = getTestDb()
+  await db.execute('DELETE FROM receipts')
+  uploadResponse = () => {
+    throw new TypeError('offline')
+  }
+  await waitingReceipts.put({
+    id: ID,
+    userId: state.userId,
+    expenseKey: null,
+    contentType: 'image/jpeg',
+    bytes: new ArrayBuffer(4),
+    createdAt: new Date().toISOString(),
+  })
+}
+
+async function fillByHand(amount: HTMLInputElement): Promise<void> {
+  type(amount, '8.00')
+  choose(business, 'b')
+  add()
+}
 
 async function savedExpenses(): Promise<ExpenseRow[]> {
   return getTestDb().db.query<ExpenseRow>('SELECT * FROM expenses')
@@ -343,5 +382,220 @@ describe('ReceiptForm', () => {
     )
     await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('0'))
     expect(await savedExpenses()).toEqual([])
+  })
+
+  it('clears a typed amount when the currency changes', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await createPanel(db, state.businessRouteId, 'Japan', 'JPY', 5)
+    const amount = await open({
+      total: null,
+      currency: 'JPY',
+      category: `Business / ${business}`,
+    })
+    type(amount, '1200')
+
+    // #when
+    choose(personal, 'p')
+
+    // #then
+    expect(amount.value).toBe('')
+    expect(screen.getByLabelText('Amount (USD)')).toBeTruthy()
+    expect(screen.getByText('Enter what your card was charged.')).toBeTruthy()
+  })
+
+  it('doesn’t bring back a total the user corrected', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await createPanel(db, state.businessRouteId, 'Japan', 'JPY', 5)
+    const amount = await open({
+      total: '1200',
+      currency: 'JPY',
+      category: `Business / ${business}`,
+    })
+    type(amount, '1300')
+    choose(personal, 'p')
+    const afterFirstSwitch = amount.value
+
+    // #when
+    choose(business, 'b')
+
+    // #then
+    expect([afterFirstSwitch, amount.value]).toEqual(['', ''])
+  })
+
+  it('stops calling an amount estimated once it is edited', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await createPanel(db, state.businessRouteId, 'Japan', 'JPY', 5)
+    const amount = await open({
+      total: '1200',
+      currency: 'JPY',
+      category: `Business / ${business}`,
+    })
+    choose(personal, 'p')
+
+    // #when
+    type(amount, '8.10')
+
+    // #then
+    expect(screen.queryByText(/Estimated/)).toBeNull()
+    expect(screen.getByText('Enter what your card was charged.')).toBeTruthy()
+  })
+
+  it('names no currency until one is known, and keeps what was typed', async () => {
+    // #given
+    const amount = await open({ total: null, currency: null })
+    const label = screen.queryByLabelText('Amount')
+    type(amount, '8.00')
+
+    // #when
+    choose(business, 'b')
+
+    // #then
+    expect(label).toBe(amount)
+    expect(screen.getByLabelText('Amount (USD)')).toBe(amount)
+    expect(amount.value).toBe('8.00')
+  })
+
+  it('says the receipt wasn’t attached, with nothing to undo', async () => {
+    // #given
+    vi.mocked(linkReceipt).mockRejectedValueOnce(new Error('disk full'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await open({ category: `Business / ${business}` })
+
+    // #when
+    add()
+
+    // #then
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(
+      screen.getByText('Expense added. Its receipt is still in Receipts to review.'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Undo', hidden: true })).toBeNull()
+    expect(await savedExpenses()).toHaveLength(1)
+    expect(logged).toHaveBeenCalledTimes(1)
+  })
+
+  const ELSEWHERE = [
+    [
+      'attached',
+      { expense_key: 'other-expense' },
+      'This receipt is already attached to an expense, so nothing was saved.',
+    ],
+    [
+      'removed',
+      { deleted_at: '2026-01-06T00:00:00.000Z' },
+      'This receipt was removed, so nothing was saved.',
+    ],
+  ] as const
+
+  it.each(ELSEWHERE)(
+    'doesn’t add an expense for a receipt %s elsewhere meanwhile',
+    async (_how, change, message) => {
+      // #given
+      const { db, state } = getTestDb()
+      await open({ category: `Business / ${business}` })
+      await changeReceipt(db, state.userId, ID, change)
+      const before = await getReceipt(db, ID)
+
+      // #when
+      add()
+
+      // #then
+      expect(await screen.findByText(message)).toBeTruthy()
+      expect(await savedExpenses()).toEqual([])
+      expect(await getReceipt(db, ID)).toEqual(before)
+      expect(onClose).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(ELSEWHERE)(
+    'doesn’t attach a receipt %s elsewhere meanwhile',
+    async (_how, change, message) => {
+      // #given
+      const { db, state } = getTestDb()
+      await addMatchingExpense()
+      await open()
+      await changeReceipt(db, state.userId, ID, change)
+      const before = await getReceipt(db, ID)
+
+      // #when
+      attach()
+
+      // #then
+      expect(await screen.findByText(message)).toBeTruthy()
+      expect(await getReceipt(db, ID)).toEqual(before)
+      expect(screen.queryByText('Receipt attached')).toBeNull()
+      expect(onClose).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps details another device confirmed meanwhile', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await open({ unclear: ['date'], category: `Business / ${business}` })
+    await changeReceipt(db, state.userId, ID, { receipt_date: '2026-01-03', unclear: '[]' })
+
+    // #when
+    add()
+
+    // #then
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect((await getReceipt(db, ID))?.receipt_date).toBe('2026-01-03')
+  })
+
+  it('adds the expense while the file is still waiting', async () => {
+    // #given
+    await leaveWaiting()
+    const amount = await openForm()
+
+    // #when
+    await fillByHand(amount)
+
+    // #then
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    const [expense] = await savedExpenses()
+    expect((await waitingReceipts.get(ID))?.expenseKey).toBe(expense.id)
+  })
+
+  it('attaches and confirms a file that finished uploading meanwhile', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await leaveWaiting()
+    const amount = await openForm()
+    uploadResponse = () => new Response('{"ok":true}')
+    await uploadWaitingReceipts(db, state.userId)
+
+    // #when
+    await fillByHand(amount)
+
+    // #then
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    const [expense] = await savedExpenses()
+    expect(await getReceipt(db, ID)).toMatchObject({ expense_key: expense.id, total: 800 })
+  })
+
+  it('saves nothing for a waiting file that was removed meanwhile', async () => {
+    // #given
+    await leaveWaiting()
+    const amount = await openForm()
+    await waitingReceipts.remove(ID)
+
+    // #when
+    await fillByHand(amount)
+
+    // #then
+    expect(await screen.findByText('This receipt was removed, so nothing was saved.')).toBeTruthy()
+    expect(await savedExpenses()).toEqual([])
+  })
+
+  it('says why the form is empty when the receipt wasn’t scanned', async () => {
+    // #when
+    const amount = await openForm(false)
+
+    // #then
+    expect(amount.value).toBe('')
+    expect(screen.getByText('This receipt wasn’t scanned. Fill in the details.')).toBeTruthy()
   })
 })

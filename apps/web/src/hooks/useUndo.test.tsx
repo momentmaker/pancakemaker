@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { Modal } from '../components/Modal.js'
@@ -140,5 +141,32 @@ describe('UndoProvider', () => {
 
     // #then
     expect(screen.getByRole('status').textContent).toContain('Deleted Coffee')
+  })
+
+  it('shows a message with nothing to undo, and keeps it on undo', async () => {
+    // #given
+    function Notice(): ReactNode {
+      const ctx = useUndo()
+      return (
+        <>
+          <button onClick={() => ctx?.offerUndo({ message: 'Expense added' })}>notify</button>
+          <button onClick={() => void ctx?.undoLast()}>press-undo</button>
+        </>
+      )
+    }
+    render(
+      <UndoProvider>
+        <Notice />
+      </UndoProvider>,
+    )
+    fireEvent.click(screen.getByText('notify'))
+
+    // #when
+    await act(async () => {
+      fireEvent.click(screen.getByText('press-undo'))
+    })
+
+    // #then
+    expect(screen.getByRole('status').textContent).toBe('Expense added')
   })
 })

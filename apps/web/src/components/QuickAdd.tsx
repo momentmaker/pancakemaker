@@ -36,7 +36,8 @@ interface QuickAddProps {
   open: boolean
   onClose: () => void
   categories: CategoryRow[]
-  onAdd: (data: NewExpenseInput) => Promise<void>
+  // false: nothing was saved, so the form stays open.
+  onAdd: (data: NewExpenseInput) => Promise<void | false>
   panelId?: string
   currency?: string
   recurring?: boolean
@@ -79,6 +80,9 @@ export function QuickAdd({
   const categoryHint = prefill?.categoryHint
 
   const [amount, setAmount] = useState('')
+  // The currency the amount was typed or estimated in, and whether the user has left it alone.
+  const [amountCurrency, setAmountCurrency] = useState<string | null>(null)
+  const [untouched, setUntouched] = useState(true)
   const [categoryId, setCategoryId] = useState(initialCategoryId)
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
   const [description, setDescription] = useState('')
@@ -95,19 +99,25 @@ export function QuickAdd({
     },
     [fixedPanelId, panels, categories, receipt?.currency],
   )
-  const currencyFor = useCallback(
-    (id: string) => fixedCurrency ?? panelFor(id)?.currency ?? receipt?.currency ?? 'USD',
+  // Null until a panel or the receipt says which currency it is.
+  const knownCurrencyFor = useCallback(
+    (id: string) => fixedCurrency ?? panelFor(id)?.currency ?? receipt?.currency ?? null,
     [fixedCurrency, panelFor, receipt?.currency],
   )
   const derivedPanel = useMemo(() => panelFor(categoryId), [panelFor, categoryId])
   const resolvedPanelId = fixedPanelId ?? derivedPanel?.id ?? ''
-  const resolvedCurrency = currencyFor(categoryId)
+  const knownCurrency = knownCurrencyFor(categoryId)
+  const resolvedCurrency = knownCurrency ?? 'USD'
 
   // A layout effect, so a scanned receipt is never drawn with empty fields.
   const prevOpen = useRef(false)
   useLayoutEffect(() => {
     if (open && !prevOpen.current) {
-      setAmount(receipt?.amountIn?.(currencyFor(initialCategoryId)) ?? prefillAmount ?? '')
+      const currency = knownCurrencyFor(initialCategoryId)
+      const estimate = currency === null ? undefined : receipt?.amountIn?.(currency)
+      setAmount(estimate ?? prefillAmount ?? '')
+      setAmountCurrency(currency)
+      setUntouched(true)
       setCategoryId(initialCategoryId)
       setDate(receipt?.date ?? new Date().toISOString().slice(0, 10))
       setDescription(prefillDescription ?? '')
@@ -116,19 +126,28 @@ export function QuickAdd({
       setShowMore(!!prefillDescription)
     }
     prevOpen.current = open
-  }, [open, initialCategoryId, prefillAmount, prefillDescription, receipt, currencyFor])
+  }, [open, initialCategoryId, prefillAmount, prefillDescription, receipt, knownCurrencyFor])
 
-  // A number estimated for one currency is wrong in another, so it is worked out again.
+  function typeAmount(value: string): void {
+    setAmount(value)
+    setAmountCurrency(knownCurrency)
+    setUntouched(false)
+  }
+
+  // A number meant for one currency is wrong in another, so only an untouched estimate survives.
   function changeCategory(next: string): void {
     setCategoryId(next)
-    if (receipt?.amountIn && currencyFor(next) !== resolvedCurrency) {
-      setAmount(receipt.amountIn(currencyFor(next)))
-    }
+    const currency = knownCurrencyFor(next)
+    if (!receipt || currency === null || currency === amountCurrency) return
+    setAmountCurrency(currency)
+    if (amountCurrency === null) return
+    setAmount(untouched ? (receipt.amountIn?.(currency) ?? '') : '')
   }
 
   const plannedUses = parseUseCount(planned, 1)
   const invalidPlan = planned !== '' && plannedUses === null
   const amountInCents = Math.round(parseFloat(amount) * 100)
+  const estimated = untouched && amount !== '' && Boolean(receipt?.amountIn)
 
   const showRouteMarkers = useMemo(() => {
     if (!personalRouteId) return false
@@ -160,7 +179,7 @@ export function QuickAdd({
 
       setSubmitting(true)
       try {
-        await onAdd({
+        const saved = await onAdd({
           panelId: resolvedPanelId,
           categoryId,
           amount: amountInCents,
@@ -171,6 +190,7 @@ export function QuickAdd({
             ? {}
             : { review: { buy_again: buyAgain, planned_uses: plannedUses } }),
         })
+        if (saved === false) return
         reset()
         onClose()
       } finally {
@@ -211,11 +231,11 @@ export function QuickAdd({
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <FormInput
             id={`${formId}-amount`}
-            label={receipt ? `Amount (${resolvedCurrency})` : 'Amount'}
+            label={receipt && knownCurrency ? `Amount (${knownCurrency})` : 'Amount'}
             type="text"
             inputMode="decimal"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => typeAmount(e.target.value)}
             placeholder="0.00"
             mono
             autoFocus={autoFocusField !== 'category'}
@@ -223,9 +243,9 @@ export function QuickAdd({
             className={receipt?.unclear.has('amount') ? 'border-neon-amber' : ''}
           />
           {receipt?.unclear.has('amount') && <Hint>Check the amount. It was hard to read.</Hint>}
-          {receipt?.amountIn && receipt.currency !== resolvedCurrency && (
+          {receipt?.currency && receipt.currency !== resolvedCurrency && (
             <Hint>
-              {receipt.amountIn(resolvedCurrency)
+              {estimated
                 ? 'Estimated. Change it to what your card was charged.'
                 : 'Enter what your card was charged.'}
             </Hint>
