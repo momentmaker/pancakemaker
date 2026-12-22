@@ -3,6 +3,7 @@ import { useParams, useLocation, Link } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext'
 import { useAppState } from '../hooks/useAppState'
 import { useRoutePrefix } from '../demo/demo-context'
+import { useAddExpense } from '../hooks/useAddExpense'
 import { useExpenses } from '../hooks/useExpenses'
 import { useUndo } from '../hooks/useUndo'
 import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
@@ -11,7 +12,7 @@ import { useExchangeRates } from '../hooks/useExchangeRates'
 import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
 import { useMonthScrub } from '../hooks/useMonthScrub'
 import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
-import { addMonths, localDateString } from '../lib/month'
+import { addMonths } from '../lib/month'
 import {
   getPanelsByRoute,
   getCategoryMonthlyTrend,
@@ -48,7 +49,7 @@ export function CategoryDetail() {
   const { month, setMonth } = useBrowsingMonth()
   useMonthScrub((delta) => setMonth(addMonths(month, delta)))
   const [trend, setTrend] = useState<MonthlyTotal[]>([])
-  const [panels, setPanels] = useState<PanelRow[]>([])
+  const [panels, setPanels] = useState<PanelRow[]>()
   const [allPanels, setAllPanels] = useState<PanelRow[]>([])
   const [collapsedPanels, setCollapsedPanels] = useState<Set<string>>(new Set())
   const [showQuickAdd, setShowQuickAdd] = useState(false)
@@ -186,28 +187,7 @@ export function CategoryDetail() {
     })
   }, [])
 
-  const handleAdd = useCallback(
-    async (data: Parameters<typeof add>[0]) => {
-      await add(data)
-      const trendData = await getCategoryMonthlyTrend(db, categoryId!, month, convert)
-      setTrend(trendData)
-    },
-    [add, db, categoryId, month, convert],
-  )
-
-  const handleDuplicate = useCallback(
-    async (expense: Expense) => {
-      await handleAdd({
-        panelId: expense.panel_id,
-        categoryId: expense.category_id,
-        amount: expense.amount,
-        currency: expense.currency,
-        date: localDateString(),
-        description: expense.description || undefined,
-      })
-    },
-    [handleAdd],
-  )
+  const { handleAdd, handleDuplicate } = useAddExpense({ month, add, remove })
 
   const undo = useUndo()
   const refreshTrend = useCallback(async () => {

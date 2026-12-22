@@ -8,8 +8,11 @@ import {
   getCategoriesByRoute,
   getPanelsByRoute,
   upsertExchangeRates,
+  type PanelRow,
 } from '../db/queries'
 import { createReceipt, getReceipt } from '../db/receipts'
+import { generateRecurringExpenses } from '../db/recurring-generator'
+import { localDateString } from '../lib/month'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils'
 
 const ID = '11111111-1111-4111-8111-111111111111'
@@ -127,6 +130,26 @@ describe('deleting a panel from its page', () => {
     const [daily] = await getPanelsByRoute(db, state.personalRouteId)
     await openDialog(daily.id, '2026-01')
     expect(screen.queryByText(/Delete panel only/)).toBeNull()
+  })
+
+  it('says why expenses can’t be kept', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [daily] = await getPanelsByRoute(db, state.personalRouteId)
+    const [category] = await getCategoriesByRoute(db, state.personalRouteId)
+    await createExpense(db, {
+      panelId: daily.id,
+      categoryId: category.id,
+      amount: 1000,
+      currency: 'USD',
+      date: '2026-01-10',
+    })
+
+    // #when
+    await openDialog(daily.id, '2026-01')
+
+    // #then
+    expect(await screen.findByText(/To keep them, create a one-time panel first/)).toBeTruthy()
   })
 
   it('moves expenses to a panel in the same currency, by name', async () => {
@@ -262,13 +285,140 @@ it('reads thousands separators in the expense editor', async () => {
   renderWithProviders(<App />, `/personal/panel/${panel.id}?month=2026-01`)
   fireEvent.click(await screen.findByTitle('Open expense details'))
 
+  const amount = await screen.findByLabelText('Amount (USD)')
+  fireEvent.change(amount, { target: { value: '12,50' } })
+  fireEvent.blur(amount)
+  expect(screen.getByText(/1,234\.56/)).toBeTruthy()
+
   // #when
-  fireEvent.change(await screen.findByLabelText('Amount (USD)'), { target: { value: '1,250.00' } })
+  fireEvent.change(amount, { target: { value: '1,250.00' } })
   fireEvent.click(screen.getByText('Save changes'))
 
   // #then
   await waitFor(async () => {
     const [saved] = await db.query('SELECT amount FROM expenses WHERE id = ?', [expense.id])
     expect(saved).toEqual({ amount: 125000 })
+  })
+})
+
+describe('an expense the page does not show', () => {
+  async function openWithExpense(panel: PanelRow, date: string) {
+    const { db, state } = getTestDb()
+    const [category] = await getCategoriesByRoute(db, state.personalRouteId)
+    const expense = await createExpense(db, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 1500,
+      currency: 'USD',
+      date,
+      description: 'Corner Cafe',
+    })
+    if (panel.recurrence_type) await generateRecurringExpenses(db, '2026-02-10')
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    return expense
+  }
+
+  async function press(keys: string) {
+    await screen.findByTitle('Open expense details')
+    await waitFor(() => {
+      fireEvent.keyDown(document, { key: 'j' })
+      expect(document.querySelector('[aria-current=true]')).toBeTruthy()
+    })
+    for (const key of keys) fireEvent.keyDown(document, { key })
+  }
+
+  const live = () => getTestDb().db.query('SELECT id FROM expenses WHERE deleted_at IS NULL')
+
+  it('says when an expense was added to another month', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [daily] = await getPanelsByRoute(db, state.personalRouteId)
+    renderWithProviders(<App />, `/personal/panel/${daily.id}?month=2026-01`)
+    fireEvent.click(await screen.findByText('Add your first expense'))
+    const [form] = screen.getAllByLabelText('Amount').map((input) => input.closest('form')!)
+
+    // #when
+    fireEvent.change(form.querySelector('[inputmode=decimal]')!, { target: { value: '9' } })
+    fireEvent.change(form.querySelector('[type=date]')!, { target: { value: '2026-03-04' } })
+    fireEvent.submit(form)
+
+    // #then
+    expect(await screen.findByText('Added expense · $9.00 for Mar 4, 2026')).toBeTruthy()
+  })
+
+  it('says that a duplicate was added for today, and can undo it', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [daily] = await getPanelsByRoute(db, state.personalRouteId)
+    await openWithExpense(daily, '2026-01-15')
+    renderWithProviders(<App />, `/personal/panel/${daily.id}?month=2026-01`)
+
+    // #when
+    await press('yy')
+
+    // #then
+    expect(await screen.findByText('Expense duplicated for today.')).toBeTruthy()
+    expect(await live()).toHaveLength(2)
+    fireEvent.click(screen.getByText('Undo'))
+    await waitFor(async () => expect(await live()).toHaveLength(1))
+  })
+
+  it('duplicates a recurring charge into a one-time panel', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [daily, monthly] = await getPanelsByRoute(db, state.personalRouteId)
+    await openWithExpense(monthly, '2026-01-05')
+    renderWithProviders(<App />, `/personal/panel/${monthly.id}?month=2026-02`)
+
+    // #when
+    await press('yy')
+
+    // #then
+    await screen.findByText('Expense duplicated for today.')
+    const copies = await db.query('SELECT source_expense_id FROM expenses WHERE panel_id = ?', [
+      daily.id,
+    ])
+    expect(copies).toEqual([{ source_expense_id: null }])
+    expect(await generateRecurringExpenses(db, '2026-03-31')).toBe(1)
+  })
+
+  it('duplicates nothing when only recurring panels could take it', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [daily, monthly] = await getPanelsByRoute(db, state.personalRouteId)
+    await db.execute('UPDATE panels SET is_archived = 1 WHERE id = ?', [daily.id])
+    await openWithExpense(monthly, '2026-01-05')
+    renderWithProviders(<App />, `/personal/panel/${monthly.id}?month=2026-02`)
+    const before = await live()
+
+    // #when
+    await press('yy')
+
+    // #then
+    expect(await screen.findByText(/one-time panel in USD/)).toBeTruthy()
+    expect(await live()).toEqual(before)
+  })
+
+  it('updates the page opened before a delete is undone', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [daily] = await getPanelsByRoute(db, state.personalRouteId)
+    await openWithExpense(daily, localDateString())
+    renderWithProviders(<App />, `/personal/panel/${daily.id}`)
+    await press('dd')
+    const undo = await screen.findByText('Undo')
+    fireEvent.click(screen.getAllByText('Personal')[0])
+    fireEvent.click(await screen.findByText('Panels'))
+    await screen.findByText('Daily')
+
+    // #when
+    fireEvent.click(undo)
+
+    // #then
+    await waitFor(() => expect(screen.getByText('1 expense')).toBeTruthy())
   })
 })

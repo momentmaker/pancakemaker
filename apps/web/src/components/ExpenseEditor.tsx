@@ -22,7 +22,7 @@ import { useAppState } from '../hooks/useAppState'
 import { useUndo, type UndoEntry } from '../hooks/useUndo'
 import { useSync } from '../sync/SyncContext'
 import { saveExpenseReview, type ExpenseReviewPatch } from '../db/expense-reviews'
-import { parseAmount } from '../lib/amount'
+import { AMOUNT_HELP, parseAmount } from '../lib/amount'
 import { formatMonth } from '../lib/month'
 import { Button } from './Button'
 import { ExpenseReceipts } from './ExpenseReceipts'
@@ -70,7 +70,9 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
     duplicates[0]
   const ownerRoute = panelChoices.find((panel) => panel.id === panelId)?.route_id
   const matchingCategories = categories.filter((category) => category.route_id === ownerRoute)
+  const [amountChecked, setAmountChecked] = useState(false)
   const cents = parseAmount(amount)
+  const amountError = amountChecked && amount.trim() !== '' && cents === null
   const changed =
     cents !== expense.amount ||
     note.trim() !== (expense.description ?? '') ||
@@ -160,7 +162,12 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
               label={`Amount (${expense.currency})`}
               value={amount}
               inputMode="decimal"
-              onChange={(event) => setAmount(event.target.value)}
+              aria-invalid={amountError}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setAmountChecked(false)
+              }}
+              onBlur={() => setAmountChecked(true)}
             />
             <FormInput
               id="expense-editor-date"
@@ -172,6 +179,11 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
               onChange={(event) => setDate(event.target.value)}
             />
           </div>
+          {amountError && (
+            <p role="alert" className="text-xs text-neon-amber">
+              {AMOUNT_HELP}
+            </p>
+          )}
           <FormInput
             id="expense-editor-note"
             label="Note"

@@ -165,25 +165,24 @@ describe('QuickAdd', () => {
     expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe(today)
   })
 
-  it('explains when every panel repeats its expenses', () => {
-    const monthly = {
-      id: 'monthly',
-      route_id: 'r1',
-      currency: 'USD',
-      sort_order: 0,
-      is_default: 0,
-      is_archived: 0,
-      recurrence_type: 'monthly',
-    } as PanelRow
+  it.each([
+    ['every panel repeats its expenses', [{ route_id: 'r1', recurrence_type: 'monthly' }]],
+    ['there is no active panel', []],
+  ])('explains when %s', (_case, panels) => {
     render(
       <QuickAdd
         open
         onClose={vi.fn()}
         categories={categories}
         onAdd={vi.fn()}
-        panels={[monthly]}
+        panels={panels.map((panel) => ({ is_archived: 0, ...panel }) as PanelRow)}
       />,
     )
     expect(screen.getByText(/one-time panel/)).toBeTruthy()
+  })
+
+  it('does not ask for a panel while the panels are loading', () => {
+    render(<QuickAdd open onClose={vi.fn()} categories={categories} onAdd={vi.fn()} />)
+    expect(screen.queryByText(/one-time panel/)).toBeNull()
   })
 })

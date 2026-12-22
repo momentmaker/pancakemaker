@@ -20,10 +20,11 @@ describe('where the expenses of a deleted panel go', () => {
     expect(kept?.name).toBe('Monthly')
   })
 
-  it('prefers a one-time panel for a delete from an older version', async () => {
+  it('uses the default panel for a delete from an older version, as that version did', async () => {
     const { db, state } = getTestDb()
-    await createPanel(db, state.personalRouteId, 'Trip', 'USD', 5)
-    const kept = await getPanelForKeptExpenses(db, daily)
-    expect(kept?.name).toBe('Trip')
+    const trip = await createPanel(db, state.personalRouteId, 'Trip', 'JPY', 5)
+    await createPanel(db, state.personalRouteId, 'Old Trip', 'JPY', 6)
+    await db.execute('UPDATE panels SET is_archived = 1 WHERE id = ?', [daily.id])
+    expect((await getPanelForKeptExpenses(db, trip))?.name).toBe('Daily')
   })
 })

@@ -70,7 +70,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const targetRouteLabel = targetRouteType === 'business' ? 'Business' : 'Personal'
 
   const { categories, load: loadCategories } = useCategories(targetRouteId)
-  const { panels, load: loadPanels } = usePanels(targetRouteId, false)
+  const { panels, loading: panelsLoading, load: loadPanels } = usePanels(targetRouteId, false)
   useEffect(() => {
     loadCategories()
     loadPanels()
@@ -285,7 +285,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
         open={open}
         onClose={() => setOpen(false)}
         categories={categories}
-        panels={panels}
+        panels={panelsLoading ? undefined : panels}
         onAdd={handleAdd}
         personalRouteId={personalRouteId}
         routeLabel={targetRouteLabel}

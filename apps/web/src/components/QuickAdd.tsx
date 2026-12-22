@@ -48,6 +48,7 @@ interface QuickAddProps {
   panelId?: string
   currency?: string
   recurring?: boolean
+  // Undefined while they load.
   panels?: PanelRow[]
   lockedCategoryId?: string
   defaultCategoryId?: string
@@ -163,7 +164,7 @@ export function QuickAdd({
   const amountInCents = parseAmount(amount) ?? 0
   const amountError = amountChecked && amount.trim() !== '' && amountInCents <= 0
   const invalidDate = !isImportDate(date)
-  const noOneTimePanel = Boolean(panels?.length && categoryId) && !resolvedPanelId
+  const noOneTimePanel = Boolean(panels && categoryId) && !resolvedPanelId
   const estimated = untouched && amount !== '' && Boolean(receipt?.amountIn)
 
   const showRouteMarkers = useMemo(() => {

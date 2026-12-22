@@ -309,7 +309,7 @@ export function Dashboard() {
   useMonthScrub((delta) => setMonth(addMonths(month, delta)))
   const { stats, loading, error, reload, yearPreview } = useDashboardStats(month)
 
-  const [allPanels, setAllPanels] = useState<PanelRow[]>([])
+  const [allPanels, setAllPanels] = useState<PanelRow[]>()
   const [allCategories, setAllCategories] = useState<CategoryRow[]>([])
   const [showQuickAdd, setShowQuickAdd] = useState(false)
 

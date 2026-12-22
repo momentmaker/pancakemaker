@@ -63,7 +63,7 @@ export function RouteView({ type }: RouteViewProps) {
   const [categoryTotals, setCategoryTotals] = useState<CategoryCurrencyTotal[]>([])
   const [panelTotals, setPanelTotals] = useState<PanelCurrencyTotal[]>([])
 
-  const [allPanels, setAllPanels] = useState<PanelRow[]>([])
+  const [allPanels, setAllPanels] = useState<PanelRow[]>()
   const [showAdd, setShowAdd] = useState(false)
   const [showQuickAdd, setShowQuickAdd] = useState(false)
   const [newPanelName, setNewPanelName] = useState('')

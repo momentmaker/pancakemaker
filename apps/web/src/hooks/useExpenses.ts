@@ -21,6 +21,7 @@ import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from '../db/r
 import { saveNewExpense, type NewExpenseInput } from '../db/save-expense.js'
 import { splitTags } from '../lib/keyboard/capture.js'
 import { useAppState } from './useAppState.js'
+import { useExpensesChanged } from './useExpensesChanged.js'
 import { useSync } from '../sync/SyncContext.js'
 
 export interface UseExpensesParams {
@@ -34,7 +35,8 @@ export function useExpenses(params: UseExpensesParams | string) {
 
   const db = useDatabase()
   const { userId } = useAppState()
-  const { triggerSync, markPending, tableVersions } = useSync()
+  const { tableVersions } = useSync()
+  const changed = useExpensesChanged()
   const expenseVersion = (tableVersions['expenses'] ?? 0) + (tableVersions['expense_reviews'] ?? 0)
   const [expenses, setExpenses] = useState<ReviewedExpense[]>([])
   const [tagsByExpense, setTagsByExpense] = useState<Map<string, string[]>>(new Map())
@@ -106,20 +108,18 @@ export function useExpenses(params: UseExpensesParams | string) {
   const addTags = useCallback(
     async (expenseId: string, tags: string[]) => {
       await applyTags(expenseId, tags)
-      markPending()
-      triggerSync()
+      changed()
     },
-    [applyTags, markPending, triggerSync],
+    [applyTags, changed],
   )
 
   const removeTag = useCallback(
     async (expenseId: string, tag: string) => {
       await untagExpense(db, userId, expenseId, tag)
       await refreshTags(expenseId)
-      markPending()
-      triggerSync()
+      changed()
     },
-    [db, userId, refreshTags, markPending, triggerSync],
+    [db, userId, refreshTags, changed],
   )
 
   const add = useCallback(
@@ -132,11 +132,10 @@ export function useExpenses(params: UseExpensesParams | string) {
       if (fresh.has(expense.id)) {
         setTagsByExpense((prev) => new Map(prev).set(expense.id, fresh.get(expense.id)!))
       }
-      markPending()
-      triggerSync()
+      changed()
       return expense
     },
-    [db, userId, normalized.month, markPending, triggerSync],
+    [db, userId, normalized.month, changed],
   )
 
   const update = useCallback(
@@ -160,12 +159,11 @@ export function useExpenses(params: UseExpensesParams | string) {
           'update',
           updated as unknown as Record<string, unknown>,
         )
-        markPending()
-        triggerSync()
+        changed()
       }
       return updated
     },
-    [db, userId, markPending, triggerSync, applyTags],
+    [db, userId, changed, applyTags],
   )
 
   const remove = useCallback(
@@ -181,10 +179,9 @@ export function useExpenses(params: UseExpensesParams | string) {
         await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
       })
       setExpenses((prev) => prev.filter((e) => e.id !== id))
-      markPending()
-      triggerSync()
+      changed()
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, changed],
   )
 
   const restore = useCallback(
@@ -205,11 +202,10 @@ export function useExpenses(params: UseExpensesParams | string) {
         })
       })
       if (!restored) return
-      markPending()
-      triggerSync()
+      changed()
       await load()
     },
-    [db, userId, markPending, triggerSync, load],
+    [db, userId, changed, load],
   )
 
   const stopRecurring = useCallback(
@@ -230,11 +226,10 @@ export function useExpenses(params: UseExpensesParams | string) {
       })
       const deleted = new Set(stopped.deletedIds)
       setExpenses((prev) => prev.filter((e) => !deleted.has(e.id)))
-      markPending()
-      triggerSync()
+      changed()
       return stopped
     },
-    [db, userId, markPending, triggerSync],
+    [db, userId, changed],
   )
 
   const undoStopRecurring = useCallback(
@@ -255,11 +250,10 @@ export function useExpenses(params: UseExpensesParams | string) {
           })
         }
       })
-      markPending()
-      triggerSync()
+      changed()
       await load()
     },
-    [db, userId, markPending, triggerSync, load],
+    [db, userId, changed, load],
   )
 
   return {

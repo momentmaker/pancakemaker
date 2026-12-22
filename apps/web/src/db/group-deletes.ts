@@ -22,13 +22,12 @@ export async function getPanelForMovedExpenses(
   return pickDefaultPanel(others, panel.route_id, panel.currency)
 }
 
-// For a delete that must keep its expenses, so any other panel is better than none.
+// Older versions chose the panel this way and never sent the choice, so it can't change here:
+// every device has to find the same one again.
 export async function getPanelForKeptExpenses(
   db: Database,
   panel: DeletedPanel,
 ): Promise<PanelRow | undefined> {
-  const target = await getPanelForMovedExpenses(db, panel)
-  if (target) return target
   const others = (await getPanelsByRoute(db, panel.route_id, true)).filter((p) => p.id !== panel.id)
   return others.find((p) => p.is_default === 1) ?? others[0]
 }

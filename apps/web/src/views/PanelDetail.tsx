@@ -3,6 +3,7 @@ import { useParams, useLocation, Link, useNavigate } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext'
 import { useAppState } from '../hooks/useAppState'
 import { useRoutePrefix } from '../demo/demo-context'
+import { useAddExpense } from '../hooks/useAddExpense'
 import { useExpenses } from '../hooks/useExpenses'
 import { useUndo } from '../hooks/useUndo'
 import { useSync } from '../sync/SyncContext'
@@ -12,7 +13,7 @@ import { useExchangeRates } from '../hooks/useExchangeRates'
 import { useExpenseListCursor } from '../hooks/useExpenseListCursor'
 import { useMonthScrub } from '../hooks/useMonthScrub'
 import { useBrowsingMonth } from '../hooks/useBrowsingMonth'
-import { addMonths, localDateString } from '../lib/month'
+import { addMonths } from '../lib/month'
 import { MAX_TEXT_LENGTH } from '../lib/text-limit'
 import {
   getPanelMonthlyTrend,
@@ -160,13 +161,7 @@ export function PanelDetail() {
     [trend],
   )
 
-  const handleAdd = useCallback(
-    async (data: Parameters<typeof add>[0]) => {
-      await add(data)
-      refreshTrend()
-    },
-    [add, refreshTrend],
-  )
+  const { handleAdd, handleDuplicate } = useAddExpense({ month, add, remove })
 
   const handleUpdateAmount = useCallback(
     async (id: string, amount: number) => {
@@ -181,20 +176,6 @@ export function PanelDetail() {
       await update(id, { description: description || undefined })
     },
     [update],
-  )
-
-  const handleDuplicate = useCallback(
-    async (expense: Expense) => {
-      await handleAdd({
-        panelId: expense.panel_id,
-        categoryId: expense.category_id,
-        amount: expense.amount,
-        currency: expense.currency,
-        date: localDateString(),
-        description: expense.description || undefined,
-      })
-    },
-    [handleAdd],
   )
 
   const undo = useUndo()
@@ -473,7 +454,7 @@ export function PanelDetail() {
         {expenseCount > 0 && (
           <p className="mt-2 text-xs text-text-muted">
             This panel has {expenseCount} {expenseCount === 1 ? 'expense' : 'expenses'} across all
-            months.
+            months.{!moveTarget && ' To keep them, create a one-time panel first.'}
           </p>
         )}
         <div className="mt-5 flex flex-col gap-2">
