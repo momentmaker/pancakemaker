@@ -2,7 +2,6 @@ const TOKEN_KEY = 'pancakemaker_jwt'
 const TOKEN_STORED_AT_KEY = 'pancakemaker_jwt_stored_at'
 const TOKEN_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000
 const SYNC_CURSOR_KEY = 'pancakemaker_last_sync'
-const REVIEW_HISTORY_KEY = 'pancakemaker_review_history'
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
@@ -64,6 +63,14 @@ export function restoreSignIn(snapshot: SignInSnapshot): void {
   restoreItem(USER_EMAIL_KEY, snapshot.email)
 }
 
+export const RECOVERED_TABLES = ['expense_reviews', 'receipts'] as const
+export type RecoveredTable = (typeof RECOVERED_TABLES)[number]
+
+const HISTORY_KEYS: Record<RecoveredTable, string> = {
+  expense_reviews: 'pancakemaker_review_history',
+  receipts: 'pancakemaker_receipt_history',
+}
+
 export function getStoredSyncCursor(): string | null {
   return localStorage.getItem(SYNC_CURSOR_KEY)
 }
@@ -74,15 +81,15 @@ export function storeSyncCursor(timestamp: string): void {
 
 export function clearSyncCursor(): void {
   localStorage.removeItem(SYNC_CURSOR_KEY)
-  localStorage.removeItem(REVIEW_HISTORY_KEY)
+  for (const key of Object.values(HISTORY_KEYS)) localStorage.removeItem(key)
 }
 
-export function hasSyncedReviewHistory(userId: string): boolean {
-  return localStorage.getItem(REVIEW_HISTORY_KEY) === userId
+export function hasSyncedHistory(table: RecoveredTable, userId: string): boolean {
+  return localStorage.getItem(HISTORY_KEYS[table]) === userId
 }
 
-export function markReviewHistorySynced(userId: string): void {
-  localStorage.setItem(REVIEW_HISTORY_KEY, userId)
+export function markHistorySynced(table: RecoveredTable, userId: string): void {
+  localStorage.setItem(HISTORY_KEYS[table], userId)
 }
 
 export interface SyncPushEntry {
@@ -186,23 +193,23 @@ export function isAfterCursor(
 
 export async function pullEntries(
   cursor?: string | null,
-  reviewsOnly = false,
+  table?: RecoveredTable,
 ): Promise<ApiResult<PullResult>> {
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
-  if (reviewsOnly) params.set('table', 'expense_reviews')
+  if (table) params.set('table', table)
   const query = params.toString()
   return apiRequest<PullResult>(`/sync/pull${query ? `?${query}` : ''}`)
 }
 
-export async function pullAllEntries(options?: {
-  reviewHistoryThrough: string
+export async function pullAllEntries(history?: {
+  table: RecoveredTable
+  through: string
 }): Promise<ApiResult<SyncPullEntry[]>> {
   const entries: SyncPullEntry[] = []
-  const through = options?.reviewHistoryThrough
   let cursor: string | null = null
   for (;;) {
-    const result = await pullEntries(cursor, Boolean(through))
+    const result = await pullEntries(cursor, history?.table)
     if (!result.success) return result
 
     const page = result.data.entries
@@ -210,8 +217,8 @@ export async function pullAllEntries(options?: {
       return { success: false, error: 'Server returned entries at or before the cursor' }
     }
     for (const entry of page) {
-      if (through && isAfterCursor(entry, through)) return { success: true, data: entries }
-      if (!through || entry.table_name === 'expense_reviews') entries.push(entry)
+      if (history && isAfterCursor(entry, history.through)) return { success: true, data: entries }
+      if (!history || entry.table_name === history.table) entries.push(entry)
     }
 
     const lastEntry = page[page.length - 1]

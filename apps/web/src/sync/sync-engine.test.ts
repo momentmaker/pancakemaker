@@ -20,7 +20,8 @@ import {
   getStoredToken,
   getStoredUserEmail,
   clearToken,
-  markReviewHistorySynced,
+  markHistorySynced,
+  RECOVERED_TABLES,
   storeSyncCursor,
   storeToken,
   storeUserEmail,
@@ -41,7 +42,7 @@ beforeEach(async () => {
   routeId = route.id
 
   localStorage.clear()
-  markReviewHistorySynced(userId)
+  for (const table of RECOVERED_TABLES) markHistorySynced(table, userId)
   vi.restoreAllMocks()
 })
 

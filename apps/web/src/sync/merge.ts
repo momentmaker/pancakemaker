@@ -2,6 +2,7 @@ import type { Database } from '../db/interface.js'
 import type { UserRow, RouteRow, CategoryRow, PanelRow, TagRow } from '../db/queries.js'
 import { logSyncEntry } from '../db/queries.js'
 import { logExpenseReview, type ExpenseReviewRecord } from '../db/expense-reviews.js'
+import type { ReceiptRow } from '../db/receipts.js'
 import { applyEntries } from './apply-entries.js'
 import { cursorAfter, storeSyncCursor, type SyncPullEntry } from './api-client.js'
 
@@ -18,6 +19,7 @@ interface DeviceRows {
   tags: Set<string>
   expenses: Set<string>
   expenseReviews: Set<string>
+  receipts: Set<string>
   touched: Set<string>
 }
 
@@ -43,6 +45,7 @@ async function snapshotDeviceRows(db: Database): Promise<DeviceRows> {
     tags: await idsOf(db, 'tags'),
     expenses: await idsOf(db, 'expenses'),
     expenseReviews: await idsOf(db, 'expense_reviews'),
+    receipts: await idsOf(db, 'receipts'),
     touched: new Set(pending.map((r) => r.record_id)),
   }
 }
@@ -213,6 +216,11 @@ async function queueDeviceRows(db: Database, userId: string, device: DeviceRows)
   }
   for (const review of await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews')) {
     if (device.expenseReviews.has(review.id)) await logExpenseReview(db, userId, review)
+  }
+  for (const receipt of await db.query<ReceiptRow>('SELECT * FROM receipts')) {
+    if (device.receipts.has(receipt.id)) {
+      await logSyncEntry(db, userId, 'receipts', receipt.id, 'create', { ...receipt })
+    }
   }
 }
 

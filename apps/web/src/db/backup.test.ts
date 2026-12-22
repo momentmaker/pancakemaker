@@ -16,6 +16,7 @@ import {
 import { generateRecurringExpenses } from './recurring-generator.js'
 import { createBackup, parseBackup, restoreBackup, type PancakeBackup } from './backup.js'
 import type { Database } from './interface.js'
+import { createReceipt, getReceipt } from './receipts.js'
 
 interface Device {
   db: Database
@@ -222,7 +223,50 @@ describe('backup round trip', () => {
   })
 })
 
+describe('receipts in backups', () => {
+  it('restores receipt details and keeps the newer copy', async () => {
+    // #given
+    const { db, userId } = await newDevice()
+    const other = await newDevice()
+    await createReceipt(db, userId, {
+      id: 'receipt-1',
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+    const older = await createBackup(db)
+    await db.execute("UPDATE receipts SET updated_at = '2099-01-01', vendor = 'Corner Cafe'")
+    const newer = await createBackup(db)
+
+    // #when
+    await restoreBackup(db, userId, older)
+    await restoreBackup(other.db, other.userId, newer)
+
+    // #then
+    expect((await getReceipt(db, 'receipt-1'))?.vendor).toBe('Corner Cafe')
+    expect((await getReceipt(other.db, 'receipt-1'))?.vendor).toBe('Corner Cafe')
+  })
+
+  it('accepts a backup made before receipts existed', async () => {
+    // #given
+    const { db, userId } = await newDevice()
+    const { receipts: _receipts, ...older } = await createBackup(db)
+
+    // #then
+    await expect(restoreBackup(db, userId, older)).resolves.toBeDefined()
+  })
+})
+
 describe('parseBackup', () => {
+  it('rejects a backup whose receipts are not a list', async () => {
+    // #given
+    const device = await newDevice()
+    const broken = JSON.stringify({ ...(await createBackup(device.db)), receipts: {} })
+
+    // #then
+    expect(() => parseBackup(broken)).toThrow(/invalid receipts/i)
+  })
+
   it('rejects a file that is not a pancakemaker backup', () => {
     expect(() => parseBackup('{"hello": "world"}')).toThrow(/not a pancakemaker backup/i)
   })

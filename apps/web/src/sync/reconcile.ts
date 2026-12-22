@@ -2,12 +2,18 @@ import type { Database } from '../db/interface.js'
 import type { UserRow, CategoryRow, PanelRow, RouteRow } from '../db/queries.js'
 import { logSyncEntry } from '../db/queries.js'
 import { LOCAL_USER_EMAIL, seedDefaultData } from '../db/seed.js'
-import { clearSyncCursor, markReviewHistorySynced, pullAllEntries } from './api-client.js'
+import {
+  clearSyncCursor,
+  markHistorySynced,
+  pullAllEntries,
+  RECOVERED_TABLES,
+} from './api-client.js'
 import { mergeIntoAccount, type ServerUser } from './merge.js'
 
 const RESET_TABLES = [
   'expense_tags',
   'expense_reviews',
+  'receipts',
   'expenses',
   'recurring_templates',
   'categories',
@@ -55,7 +61,7 @@ export async function reconcileAfterAuth(db: Database, serverUser: ServerUser): 
     console.log('[reconcile] account has %d entries, merging this device', history.data.length)
     await mergeIntoAccount(db, localUser, serverUser, history.data)
   }
-  markReviewHistorySynced(serverUser.id)
+  for (const table of RECOVERED_TABLES) markHistorySynced(table, serverUser.id)
 }
 
 async function hasPendingChanges(db: Database): Promise<boolean> {

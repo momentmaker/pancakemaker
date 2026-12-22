@@ -14,6 +14,7 @@ export const TABLE_PRIORITY: Record<string, number> = {
   expenses: 6,
   expense_tags: 7,
   expense_reviews: 8,
+  receipts: 9,
 }
 
 export function yieldToMain(): Promise<void> {

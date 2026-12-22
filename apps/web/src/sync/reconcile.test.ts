@@ -19,6 +19,7 @@ import {
   type PanelRow,
 } from '../db/queries.js'
 import type { Database } from '../db/interface.js'
+import { createReceipt } from '../db/receipts.js'
 import { reconcileAfterAuth, AccountSwitchBlockedError } from './reconcile.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
 import { getStoredSyncCursor, storeToken } from './api-client.js'
@@ -301,6 +302,25 @@ describe('reconcileAfterAuth', () => {
     expect(users.map((u) => u.id)).toEqual([seed.userId])
   })
 
+  it('removes the receipts of another account when switching accounts', async () => {
+    // #given
+    const seed = await seedDefaultData(db, 'other@email.com', 'USD')
+    await createReceipt(db, seed.userId, {
+      id: 'receipt-1',
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+    await db.execute('UPDATE sync_log SET synced_at = ?', [ACCOUNT_TIMESTAMP])
+    mockEmptyAccount()
+
+    // #when
+    await reconcileAfterAuth(db, SERVER_USER)
+
+    // #then
+    expect(await idsIn(db, 'receipts')).toEqual([])
+  })
+
   it('no-ops when no local user exists', async () => {
     // #given — empty database, no seed
     const serverUser = { id: 'server-user-id', email: 'real@email.com', baseCurrency: 'USD' }
@@ -315,6 +335,25 @@ describe('reconcileAfterAuth', () => {
 })
 
 describe('reconcileAfterAuth merging into an account with data', () => {
+  it('queues a device receipt for the account', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    await createAccount(server)
+    const seed = await seedDefaultData(db, 'local@pancakemaker.app', 'USD')
+    await createReceipt(db, seed.userId, {
+      id: 'receipt-1',
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+
+    // #when
+    await reconcileAfterAuth(db, SERVER_USER)
+
+    // #then
+    expect(await pendingFor(db, 'receipt-1')).toEqual(['create'])
+  })
+
   it('ends with exactly the account routes, categories and panels for a seed-only device', async () => {
     // #given
     const server = installFakeSyncServer()

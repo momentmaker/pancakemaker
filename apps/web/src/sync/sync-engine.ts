@@ -15,8 +15,10 @@ import {
   storeSyncCursor,
   cursorAfter,
   isAfterCursor,
-  hasSyncedReviewHistory,
-  markReviewHistorySynced,
+  hasSyncedHistory,
+  markHistorySynced,
+  RECOVERED_TABLES,
+  type RecoveredTable,
   type SyncPullEntry,
 } from './api-client.js'
 import { applyEntries, applyRemoteEntry, yieldToMain } from './apply-entries.js'
@@ -125,31 +127,40 @@ export function createSyncEngine(db: Database): SyncEngine {
     return true
   }
 
+  async function recoverHistory(
+    table: RecoveredTable,
+    userId: string,
+    through: string,
+  ): Promise<boolean> {
+    const history = await pullAllEntries({ table, through })
+    if (!history.success) {
+      throwIfSignedOut(history)
+      console.log('[sync] %s history pull failed:', table, history.error)
+      return false
+    }
+    const appliedTables = new Set<string>()
+    if (history.data.length > 0) {
+      await db.transaction(async (tx) => {
+        await applyEntries(tx, history.data, appliedTables)
+        for (const entry of await getUnsyncedEntries(tx)) {
+          if (entry.table_name === table) await applyRemoteEntry(tx, entry)
+        }
+      })
+    }
+    markHistorySynced(table, userId)
+    if (appliedTables.size > 0) for (const fn of dataListeners) fn(appliedTables)
+    return true
+  }
+
   async function pull(): Promise<boolean> {
     let cursor = storedCompoundCursor()
     const initialCursor = cursor
     const [user] = await db.query<{ id: string }>('SELECT id FROM users LIMIT 1')
-    const recoverReviews = user && !hasSyncedReviewHistory(user.id)
-    if (cursor && recoverReviews) {
-      // Older clients advanced the ledger cursor past review entries they couldn't apply.
-      const history = await pullAllEntries({ reviewHistoryThrough: cursor })
-      if (!history.success) {
-        throwIfSignedOut(history)
-        console.log('[sync] review history pull failed:', history.error)
-        return false
-      }
-      const appliedTables = new Set<string>()
-      if (history.data.length > 0) {
-        await db.transaction(async (tx) => {
-          await applyEntries(tx, history.data, appliedTables)
-          for (const entry of await getUnsyncedEntries(tx)) {
-            if (entry.table_name === 'expense_reviews') await applyRemoteEntry(tx, entry)
-          }
-        })
-      }
-      markReviewHistorySynced(user.id)
-      if (appliedTables.size > 0) {
-        for (const fn of dataListeners) fn(appliedTables)
+    const behind = user ? RECOVERED_TABLES.filter((table) => !hasSyncedHistory(table, user.id)) : []
+    if (cursor) {
+      // Older clients advanced the ledger cursor past entries they couldn't apply.
+      for (const table of behind) {
+        if (!(await recoverHistory(table, user.id, cursor))) return false
       }
     }
     console.log('[sync] pull: cursor=%s', cursor)
@@ -194,7 +205,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       for (const fn of dataListeners) fn(appliedTables)
     }
 
-    if (!initialCursor && recoverReviews) markReviewHistorySynced(user.id)
+    if (!initialCursor) for (const table of behind) markHistorySynced(table, user.id)
     return true
   }
 

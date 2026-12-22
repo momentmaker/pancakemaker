@@ -5,6 +5,7 @@ import {
   logExpenseReview,
   type ExpenseReviewRecord,
 } from './expense-reviews.js'
+import type { ReceiptRow } from './receipts.js'
 
 export const BACKUP_FORMAT = 'pancakemaker-backup'
 export const BACKUP_VERSION = 1
@@ -22,6 +23,7 @@ export interface PancakeBackup {
   tags: Row[]
   expenseTags: Row[]
   expenseReviews?: ExpenseReviewRecord[]
+  receipts?: ReceiptRow[]
 }
 
 export interface RestoreSummary {
@@ -29,6 +31,7 @@ export interface RestoreSummary {
   updated: number
   unchanged: number
   reviewsRestored?: number
+  receiptsRestored?: number
 }
 
 export class InvalidBackupError extends Error {
@@ -52,6 +55,7 @@ export async function createBackup(db: Database): Promise<PancakeBackup> {
     tags: await db.query<Row>('SELECT * FROM tags'),
     expenseTags: await db.query<Row>('SELECT * FROM expense_tags'),
     expenseReviews: await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews'),
+    receipts: await db.query<ReceiptRow>('SELECT * FROM receipts'),
   }
 }
 
@@ -85,6 +89,9 @@ export function parseBackup(text: string): PancakeBackup {
   }
   if (backup.expenseReviews !== undefined && !Array.isArray(backup.expenseReviews)) {
     throw new InvalidBackupError('This backup contains invalid expense reviews.')
+  }
+  if (backup.receipts !== undefined && !Array.isArray(backup.receipts)) {
+    throw new InvalidBackupError('This backup contains invalid receipts.')
   }
   return backup as PancakeBackup
 }
@@ -132,6 +139,7 @@ export async function restoreBackup(
     panels: await columnsOf(db, 'panels'),
     expenses: await columnsOf(db, 'expenses'),
     tags: await columnsOf(db, 'tags'),
+    receipts: await columnsOf(db, 'receipts'),
   }
 
   await db.transaction(async (db) => {
@@ -222,6 +230,19 @@ export async function restoreBackup(
       await applyExpenseReview(db, review)
       await logExpenseReview(db, userId, review)
       summary.reviewsRestored = (summary.reviewsRestored ?? 0) + 1
+    }
+
+    for (const receipt of backup.receipts ?? []) {
+      const row: Row = { ...receipt }
+      const [existing] = await db.query<{ updated_at: string }>(
+        'SELECT updated_at FROM receipts WHERE id = ?',
+        [receipt.id],
+      )
+      if (existing && existing.updated_at >= receipt.updated_at) continue
+      if (existing) await updateRow(db, 'receipts', row, columns.receipts)
+      else await insertRow(db, 'receipts', row, columns.receipts)
+      await logSyncEntry(db, userId, 'receipts', receipt.id, existing ? 'update' : 'create', row)
+      summary.receiptsRestored = (summary.receiptsRestored ?? 0) + 1
     }
 
     const tagMap = new Map<unknown, unknown>()
