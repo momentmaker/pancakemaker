@@ -246,18 +246,37 @@ describe('searchExpenses', () => {
       },
     )
 
+    it.each(['éco-épicerie', 'Éco-épicerie', 'ÉCO-ÉPICERIE'])(
+      'finds an accented word with a hyphen in every usual case when asked for %s',
+      async (text) => {
+        // #given
+        await add({ description: 'Une éco-épicerie' })
+        await add({ description: 'Éco-épicerie du coin' })
+        await add({ description: 'Éco-Épicerie' })
+        await add({ description: 'ÉCO-ÉPICERIE' })
+
+        // #then
+        expect((await found({ text })).sort()).toEqual([
+          'Une éco-épicerie',
+          'ÉCO-ÉPICERIE',
+          'Éco-Épicerie',
+          'Éco-épicerie du coin',
+        ])
+      },
+    )
+
     it('takes only spaces as no text', async () => {
       expect(await found({ text: '   ' })).toHaveLength(8)
     })
 
-    it('takes 20 words together with every other filter', async () => {
+    it('takes 16 words together with every other filter', async () => {
       // #given
       const query = vi.spyOn(db, 'query')
-      const everyFormDiffers = 'éÉé'
+      const everyFormDiffers = 'éÉé-é'
 
       // #when
       const page = await searchExpenses(db, {
-        text: Array(20).fill(everyFormDiffers).join(' '),
+        text: Array(16).fill(everyFormDiffers).join(' '),
         from: '2026-01-01',
         to: '2026-12-31',
         minAmount: '1',
@@ -276,10 +295,10 @@ describe('searchExpenses', () => {
       expect(Math.max(...query.mock.calls.map(([, values]) => values?.length ?? 0))).toBe(92)
     })
 
-    it('refuses more than 20 words', async () => {
-      await expect(found({ text: Array(21).fill('a').join(' ') })).rejects.toMatchObject({
+    it('refuses more than 16 words', async () => {
+      await expect(found({ text: Array(17).fill('a').join(' ') })).rejects.toMatchObject({
         name: 'InvalidFilterError',
-        message: 'text can have at most 20 words',
+        message: 'text can have at most 16 words',
       })
     })
   })
