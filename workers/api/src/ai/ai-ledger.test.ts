@@ -22,7 +22,7 @@ import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
 import { AiLedger } from './ai-ledger.js'
 import { listBatches, listChanges } from './batches.js'
-import { addConnection, MAX_CHANGES_PER_DAY } from './connections.js'
+import { addConnection, disconnect, MAX_CHANGES_PER_DAY } from './connections.js'
 import type { EditOptions, EditResult, NewExpense } from './edits.js'
 import type { ExpenseView } from './reads.js'
 import {
@@ -225,11 +225,16 @@ describe('editing', () => {
     return expenses.find((expense) => expense.id === id)!
   }
 
-  async function everything(): Promise<Record<string, unknown>> {
+  async function savedInD1(): Promise<Record<string, unknown>> {
     const tables: Record<string, unknown> = {}
     for (const table of D1_TABLES) {
       tables[table] = (await d1.prepare(`SELECT * FROM ${table}`).bind().all()).results
     }
+    return tables
+  }
+
+  async function everything(): Promise<Record<string, unknown>> {
+    const tables = await savedInD1()
     const copied = storage.sql
       .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
       .toArray() as { name: string }[]
@@ -953,6 +958,67 @@ describe('editing', () => {
       })
       expect(saves).toBe(3)
       expect((await listBatches(d1, PERSON.id, { now: new Date() })).batches).toEqual([])
+    })
+  })
+
+  describe.each<[string, () => Promise<unknown>]>([
+    ['the person disconnects', () => disconnect(d1, PERSON.id, CONNECTION, new Date())],
+    [
+      'the connection may only read',
+      () => d1.prepare("UPDATE ai_connections SET access = 'read'").bind().run(),
+    ],
+  ])('once %s', (_name, end) => {
+    const ENDED = {
+      name: 'EditingEndedError',
+      message:
+        'This connection can’t edit any more, so nothing was saved. The person has to connect the app again in Pancakemaker, under Settings, before it can.',
+    }
+
+    it.each<[string, EditOptions]>([
+      ['saves nothing', SUMMARY],
+      ['previews nothing', { preview: true }],
+    ])('%s for a call that was already waiting', async (_what, options) => {
+      // #given
+      const before = await savedInD1()
+      let saves = 0
+      beforeSave = async () => void (saves += 1)
+      beforeRead = async () => void (await end())
+
+      // #then
+      await expect(add([coffee()], options)).rejects.toMatchObject(ENDED)
+      expect([await savedInD1(), saves]).toEqual([before, 0])
+    })
+
+    it.each<[string, () => Promise<EditOptions>]>([
+      ['a new batch', async () => SUMMARY],
+      ['an open batch', async () => ({ batch: (await add([coffee()])).batch! })],
+    ])('saves nothing that was about to be saved in %s', async (_what, optionsFor) => {
+      // #given
+      const options = await optionsFor()
+      let before: unknown
+      beforeSave = async () => {
+        await end()
+        before = await savedInD1()
+      }
+
+      // #then
+      await expect(add([coffee({ amount: '6' })], options)).rejects.toMatchObject(ENDED)
+      expect(await savedInD1()).toEqual(before)
+    })
+
+    it('undoes nothing for the AI, before or during the save, but still does for the person', async () => {
+      // #given
+      const { batch } = await add([coffee()])
+      beforeSave = async () => void (await end())
+      const during = ledger.undoOwn(PERSON, CONNECTION, batch!)
+
+      // #then
+      await expect(during).rejects.toMatchObject(ENDED)
+      beforeSave = async () => {}
+      await expect(ledger.undoOwn(PERSON, CONNECTION, batch!)).rejects.toMatchObject(ENDED)
+      expect(await expenseCount()).toBe(1)
+      expect(await ledger.undo(PERSON, batch!)).toMatchObject({ undone: 1 })
+      expect(await expenseCount()).toBe(0)
     })
   })
 

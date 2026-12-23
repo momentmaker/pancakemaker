@@ -26,11 +26,22 @@ export class UnknownBatchError extends Error {
   }
 }
 
+export class EditingEndedError extends Error {
+  constructor() {
+    super(
+      'This connection can’t edit any more, so nothing was saved. The person has to connect the ' +
+        'app again in Pancakemaker, under Settings, before it can.',
+    )
+    this.name = 'EditingEndedError'
+  }
+}
+
 const ERRORS_FOR_THE_AI = new Set([
   'NothingSyncedError',
   'InvalidFilterError',
   'InvalidEditError',
   'UnknownBatchError',
+  'EditingEndedError',
 ])
 
 // By name, because an error from the Durable Object isn't an instance of its class in the Worker.

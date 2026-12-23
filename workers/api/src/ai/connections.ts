@@ -3,7 +3,8 @@ export const MAX_CHANGES_PER_DAY = 2000
 
 const MAX_IDLE_DAYS = 90
 
-const IS_LIVE = 'disconnected_at IS NULL AND COALESCE(last_used_at, created_at) >= ?'
+/** Needs the time from idleCutoff as its value. */
+export const IS_LIVE = 'disconnected_at IS NULL AND COALESCE(last_used_at, created_at) >= ?'
 
 export type AiAccess = 'read' | 'edit'
 
@@ -38,7 +39,7 @@ export function limitsReset(now: Date): string {
   return reset.toISOString().replace('.000', '')
 }
 
-const idleCutoff = (now: Date): string =>
+export const idleCutoff = (now: Date): string =>
   new Date(now.getTime() - MAX_IDLE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
 export async function addConnection(db: D1Database, input: NewConnection): Promise<void> {
@@ -132,6 +133,16 @@ export async function isConnected(
   now: Date,
 ): Promise<boolean> {
   return (await liveAccess(db, userId, id, now)) !== null
+}
+
+/** Only looks, like isConnected. */
+export async function canEdit(
+  db: D1Database,
+  userId: string,
+  id: string,
+  now: Date,
+): Promise<boolean> {
+  return (await liveAccess(db, userId, id, now)) === 'edit'
 }
 
 export async function startCall(

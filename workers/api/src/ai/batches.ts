@@ -1,5 +1,6 @@
 import { appendToLog, decodeCursor, type LogEntry } from '../lib/sync-log.js'
-import { day } from './connections.js'
+import { day, idleCutoff, IS_LIVE } from './connections.js'
+import { EditingEndedError } from './errors.js'
 import { cursorValue, limitValue, TIME_CURSOR } from './reads.js'
 import type { Change } from './snapshots.js'
 
@@ -113,6 +114,27 @@ function countUnlessLogMoved(db: D1Database, saving: Saving, changes: number): D
 const isLogMoved = (error: unknown): boolean =>
   error instanceof Error && error.message.includes('NOT NULL constraint failed: ai_usage.changes')
 
+// Without a connection of this person that may edit now, client_name is null and nothing is saved.
+function requireEditor(
+  db: D1Database,
+  { userId, now }: Saving,
+  connectionId: string,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO ai_batches (id, user_id, connection_id, client_name, summary, created_at)
+       SELECT NULL, ?, ?, NULL, '', '' WHERE NOT EXISTS (
+         SELECT 1 FROM ai_connections
+         WHERE id = ? AND user_id = ? AND access = 'edit' AND ${IS_LIVE}
+       )`,
+    )
+    .bind(userId, connectionId, connectionId, userId, idleCutoff(now))
+}
+
+const isEditorGone = (error: unknown): boolean =>
+  error instanceof Error &&
+  error.message.includes('NOT NULL constraint failed: ai_batches.client_name')
+
 async function save(
   db: D1Database,
   saving: Saving,
@@ -127,11 +149,11 @@ async function save(
     ])
   } catch (error) {
     if (isLogMoved(error)) throw new LogMovedError()
+    if (isEditorGone(error)) throw new EditingEndedError()
     throw error
   }
 }
 
-// Without a connection of this person, client_name is null and the whole save fails.
 function insertBatch(
   db: D1Database,
   saving: Saving,
@@ -198,7 +220,8 @@ export async function saveChanges(
 ): Promise<void> {
   const { batch, changes, userId } = saving
   const { summary } = batch
-  const statements = summary === null ? [] : [insertBatch(db, saving, { ...batch, summary })]
+  const statements = [requireEditor(db, saving, batch.connectionId)]
+  if (summary !== null) statements.push(insertBatch(db, saving, { ...batch, summary }))
   statements.push(...insertChanges(db, userId, batch, changes))
   await save(db, saving, changes.length, statements)
 }
@@ -219,11 +242,12 @@ export async function saveUndo(
   db: D1Database,
   saving: Saving & {
     batch: string
+    connectionId: string | null // null for the person
     undone: number[]
     already_gone: number[] // nothing was left to put back
   },
 ): Promise<void> {
-  const { batch, undone, already_gone, userId } = saving
+  const { batch, connectionId, undone, already_gone, userId } = saving
   const mark = (value: 1 | 2, ids: number[]): D1PreparedStatement =>
     db
       .prepare(
@@ -232,6 +256,7 @@ export async function saveUndo(
       )
       .bind(value, batch, JSON.stringify(ids))
   await save(db, saving, 0, [
+    ...(connectionId === null ? [] : [requireEditor(db, saving, connectionId)]),
     requireBatch(db, userId, batch),
     mark(1, undone),
     mark(2, already_gone),

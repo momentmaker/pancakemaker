@@ -206,7 +206,7 @@ describe('the activity', () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: at(8) })
     for (const user of ['user-1', 'user-2']) await addPerson(ai.db, user)
-    const props = await addTestConnection(ai.db, 'user-1', 'connection-1')
+    const props = await addTestConnection(ai.db, 'user-1', 'connection-1', { access: 'edit' })
     await addTestBatch(ai.db, props, 'batch-1', [change], at(6))
     await addTestBatch(ai.db, props, 'batch-2', [change], at(7))
   })

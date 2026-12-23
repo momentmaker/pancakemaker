@@ -22,7 +22,7 @@ import {
   type StoredChange,
 } from './batches.js'
 import { addConnection } from './connections.js'
-import { InvalidFilterError } from './errors.js'
+import { EditingEndedError, InvalidFilterError } from './errors.js'
 import type { Change, ExpenseSnapshot } from './snapshots.js'
 
 const USER_ID = 'user-1'
@@ -161,6 +161,7 @@ async function undo(options: UndoOptions = {}): Promise<void> {
     entries: options.entries ?? [],
     now: options.now ?? NOW,
     batch,
+    connectionId: null,
     undone: options.undone ?? (await idsOf(batch)).filter((id) => !already_gone.includes(id)),
     already_gone,
   })
@@ -352,7 +353,7 @@ describe('saveChanges', () => {
     const saved = save({ connectionId, entries: [logEntry('entry-1')] })
 
     // #then
-    await expect(saved).rejects.toThrow('ai_batches.client_name')
+    await expect(saved).rejects.toThrow(EditingEndedError)
     expect(await everythingSaved()).toEqual(before)
   })
 
@@ -464,6 +465,7 @@ describe('the check that the log has not grown', () => {
       entries: [],
       now: NOW,
       batch: 'batch-1',
+      connectionId: null,
       undone: [],
       already_gone: [],
     })

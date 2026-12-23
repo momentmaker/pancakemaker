@@ -353,7 +353,7 @@ describe('the daily schedule', () => {
       )
       .bind('2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
       .run()
-    const props = await addTestConnection(ai.db, 'user-1', 'connection-1')
+    const props = await addTestConnection(ai.db, 'user-1', 'connection-1', { access: 'edit' })
     const change = { table: 'expenses', id: 'expense-1', before: null, after: COFFEE } as const
     const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000)
     await addTestBatch(ai.db, props, 'old', [change], daysAgo(91))

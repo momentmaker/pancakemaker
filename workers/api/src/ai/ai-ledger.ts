@@ -20,7 +20,7 @@ import {
   type BatchView,
   type OwnBatch,
 } from './batches.js'
-import { limitsReset, MAX_CHANGES_PER_DAY } from './connections.js'
+import { canEdit, limitsReset, MAX_CHANGES_PER_DAY } from './connections.js'
 import { durableDatabase } from './durable-database.js'
 import { readSummary } from './edit-input.js'
 import {
@@ -41,7 +41,7 @@ import {
   type NewCategory,
   type NewExpense,
 } from './edits.js'
-import { InvalidEditError, isForTheAi, UnknownBatchError } from './errors.js'
+import { EditingEndedError, InvalidEditError, isForTheAi, UnknownBatchError } from './errors.js'
 import {
   CopyOutOfDateError,
   logReader,
@@ -79,6 +79,15 @@ function withoutDetails(error: unknown): Error {
 const MAX_TRIES = 3
 
 const count = (value: number): string => value.toLocaleString('en-US')
+
+// Its access may have ended while the call waited for its turn.
+async function checkCanEdit(
+  db: D1Database,
+  where: { userId: string; connectionId: string; now: Date },
+): Promise<void> {
+  if (await canEdit(db, where.userId, where.connectionId, where.now)) return
+  throw new EditingEndedError()
+}
 
 interface BatchToSave {
   id: string
@@ -292,6 +301,7 @@ export class AiLedger extends DurableObject<Bindings> {
     const d1 = this.env.DB
     const userId = person.id
     const now = new Date()
+    await checkCanEdit(d1, { userId, connectionId, now })
     const batch = await batchFor(d1, { userId, connectionId, now }, options)
     const context: EditContext = {
       earlierAdditions: await earlierAdditions(d1, userId, [
@@ -321,6 +331,7 @@ export class AiLedger extends DurableObject<Bindings> {
     const d1 = this.env.DB
     const userId = person.id
     const now = new Date()
+    if (connectionId !== null) await checkCanEdit(d1, { userId, connectionId, now })
     const { created_at: startedAt } = await checkCanUndo(d1, userId, batch, now)
     if (connectionId !== null) await checkIsOwn(d1, { userId, connectionId, batch, now })
     const changes = await changesToUndo(d1, userId, batch)
@@ -337,7 +348,7 @@ export class AiLedger extends DurableObject<Bindings> {
     if (result.undone === 0) return result
 
     const cursor = await readCursor(db)
-    await saveUndo(d1, { userId, cursor, entries, now, batch, undone, already_gone })
+    await saveUndo(d1, { userId, cursor, entries, now, batch, connectionId, undone, already_gone })
     return result
   }
 }

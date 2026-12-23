@@ -386,14 +386,17 @@ describe('list_activity', () => {
     after: { ...COFFEE, amount: 500, category_id: 'category-2', category: 'Coffee' },
   }
 
-  beforeEach(() => {
+  let editor: AiProps
+
+  beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: at(8) })
+    editor = await addTestConnection(ai.db, 'user-1', 'connection-2', { access: 'edit' })
   })
 
   it('lists the batches, newest first, with how many changes are not undone', async () => {
     // #given
-    await addTestBatch(ai.db, props, 'batch-1', [added, changed], at(6))
-    await addTestBatch(ai.db, props, 'batch-2', [changed], at(7))
+    await addTestBatch(ai.db, editor, 'batch-1', [added, changed], at(6))
+    await addTestBatch(ai.db, editor, 'batch-2', [changed], at(7))
     await ai.db.prepare('UPDATE ai_batch_changes SET undone = 2 WHERE id = 2').bind().run()
 
     // #when
@@ -412,7 +415,7 @@ describe('list_activity', () => {
 
   it('lists the changes of a batch, newest first, with only the fields that differ', async () => {
     // #given
-    await addTestBatch(ai.db, props, 'batch-1', [added, changed], at(6))
+    await addTestBatch(ai.db, editor, 'batch-1', [added, changed], at(6))
     await ai.db.prepare('UPDATE ai_batch_changes SET undone = 2 WHERE id = 1').bind().run()
 
     // #when
@@ -451,8 +454,8 @@ describe('list_activity', () => {
     ['changes', { batch: 'batch-2' }, 'expense-1'],
   ])('gives the next page of %s', async (field, args, last) => {
     // #given
-    await addTestBatch(ai.db, props, 'batch-1', [added], at(6))
-    await addTestBatch(ai.db, props, 'batch-2', [added, { ...added, id: 'expense-2' }], at(7))
+    await addTestBatch(ai.db, editor, 'batch-1', [added], at(6))
+    await addTestBatch(ai.db, editor, 'batch-2', [added, { ...added, id: 'expense-2' }], at(7))
     const page = async (cursor?: string): Promise<Record<string, unknown>> =>
       firstJson(
         await call('list_activity', { ...args, limit: 1, ...(cursor ? { cursor } : {}) }),
@@ -470,7 +473,7 @@ describe('list_activity', () => {
 
   it('refuses the cursor of another list', async () => {
     // #given
-    await addTestBatch(ai.db, props, 'batch-1', [added], at(6))
+    await addTestBatch(ai.db, editor, 'batch-1', [added], at(6))
 
     // #when
     const result = await call('list_activity', { batch: 'batch-1', cursor: '2026-10-06|batch-1' })

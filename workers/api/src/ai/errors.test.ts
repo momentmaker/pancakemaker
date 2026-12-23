@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  EditingEndedError,
   InvalidEditError,
   InvalidFilterError,
   isForTheAi,
@@ -13,6 +14,7 @@ describe('isForTheAi', () => {
     new InvalidFilterError('limit must be a whole number from 1 to 100'),
     new InvalidEditError('amount must be an amount like 1234.56'),
     new UnknownBatchError(),
+    new EditingEndedError(),
   ])('accepts $name', (error) => {
     expect(isForTheAi(error)).toBe(true)
   })
