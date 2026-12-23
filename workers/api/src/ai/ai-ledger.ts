@@ -15,6 +15,7 @@ import {
   saveChanges,
   saveUndo,
   UNDO_DAYS,
+  type BatchView,
 } from './batches.js'
 import { limitsReset, MAX_CHANGES_PER_DAY } from './connections.js'
 import { durableDatabase } from './durable-database.js'
@@ -125,7 +126,7 @@ async function checkCanUndo(
   userId: string,
   batch: string,
   now: Date,
-): Promise<void> {
+): Promise<BatchView> {
   const found = await getBatch(db, userId, batch, now)
   if (!found) throw new UnknownBatchError()
   if (found.not_undone === 0) {
@@ -134,6 +135,7 @@ async function checkCanUndo(
   if (!found.can_undo) {
     throw new InvalidEditError(`This batch is older than ${UNDO_DAYS} days, so it can’t be undone`)
   }
+  return found
 }
 
 type PlanWork = (tx: Database, context: EditContext) => Promise<EditPlan>
@@ -297,10 +299,11 @@ export class AiLedger extends DurableObject<Bindings> {
     const d1 = this.env.DB
     const userId = person.id
     const now = new Date()
-    await checkCanUndo(d1, userId, batch, now)
+    const { created_at: startedAt } = await checkCanUndo(d1, userId, batch, now)
     const changes = await changesToUndo(d1, userId, batch)
     const deleted = await deletedInAddedCategories(db, changes)
     const context: UndoContext = {
+      startedAt,
       addedInBatch: await addedInBatch(d1, userId, batch),
       changesInOtherBatches: await lastChangesInOtherBatches(d1, userId, batch),
       restorable: await restorableDeletions(d1, userId, deleted, { exceptBatch: batch, now }),

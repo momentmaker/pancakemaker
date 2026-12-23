@@ -276,12 +276,13 @@ async function everythingSaved(): Promise<unknown[]> {
   )
 }
 
-const ALL_UNDONE = { undone: 1, kept: [], receipts_erased: 0 }
+const ALL_UNDONE = { undone: 1, kept: [], receipts_erased: 0, later_charges: 0 }
 
 const keeps = (name: string, reason: string, type = 'expense'): object => ({
   undone: 0,
   kept: [{ type, id: expect.any(String), name, reason }],
   receipts_erased: 0,
+  later_charges: 0,
 })
 
 describe('undoing an addition', () => {
@@ -571,7 +572,7 @@ describe('undoing a deletion', () => {
     const result = await ledger.undo(PERSON, batch)
 
     // #then
-    expect(result).toEqual({ undone: 2, kept: [], receipts_erased: 1 })
+    expect(result).toEqual({ ...ALL_UNDONE, undone: 2, receipts_erased: 1 })
     expect(await onPhone(id)).toMatchObject({ amount: 9900, deleted: 0, receipts: null })
     expect(await erasedAt('receipt-1')).toEqual(expect.any(String))
     await everywhere()
@@ -860,6 +861,7 @@ describe('undoing a deletion', () => {
           }),
         ],
         receipts_erased: 0,
+        later_charges: 0,
       })
       await phoneBringsBack(first, {})
       expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 3 })
@@ -964,6 +966,178 @@ describe('undoing a category', () => {
     expect(await onPhone(expense)).toMatchObject({ category_id: place.categoryId, deleted: 0 })
     expect(await categoryOnPhone(id)).toEqual([])
     await everywhere()
+  })
+})
+
+describe('later charges of a series', () => {
+  let august: string
+  const personSyncsOn = (day: string): Promise<unknown> =>
+    onLaptop(() => generateRecurringExpenses(laptop.db, day))
+
+  const chargeOf = async (month: string): Promise<string> => {
+    const [charge] = await laptop.db.query<{ id: string }>(
+      `SELECT id FROM expenses WHERE (id = ? OR source_expense_id = ?) AND date LIKE ?`,
+      [august, august, `${month}%`],
+    )
+    return charge.id
+  }
+
+  const amounts = async (): Promise<unknown[]> => {
+    await syncDevice(d1, phone)
+    const rows = await phone.db.query<{ amount: number }>(
+      `SELECT amount FROM expenses
+       WHERE (id = ? OR source_expense_id = ?) AND deleted_at IS NULL ORDER BY date`,
+      [august, august],
+    )
+    return rows.map((row) => row.amount)
+  }
+
+  const counted = (count: number, undone = 1): object => ({
+    ...ALL_UNDONE,
+    undone,
+    later_charges: count,
+  })
+
+  beforeEach(async () => {
+    august = await personAdds({
+      panelId: place.monthlyPanelId,
+      date: '2026-08-05',
+      amount: 100_000,
+      description: 'Rent',
+      isRecurring: true,
+      recurrenceType: 'monthly',
+      recurrenceDay: 5,
+    })
+    await personSyncsOn('2026-10-20')
+  })
+
+  it('are counted when they copied an edit that was undone, and stay as they are', async () => {
+    // #given
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1' })
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(2))
+    expect(await amounts()).toEqual([100_000, 100_000, 100_000, 100, 100])
+    await everywhere()
+  })
+
+  it('are counted once, without those that the undo puts back itself', async () => {
+    // #given
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1' })
+    await aiChanges(await chargeOf('2026-09'), { amount: '1' }, { batch })
+    await aiChanges(august, { amount: '1' }, { batch })
+    await personSyncsOn('2026-11-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(1, 3))
+  })
+
+  it.each<[string, Omit<ExpenseChange, 'id' | 'version'>]>([
+    ['description', { description: 'Rent and parking' }],
+    ['every field', { description: 'Rent and parking', amount: '1200', tags: ['home'] }],
+  ])('are counted once each for a changed %s', async (_name, values) => {
+    // #given
+    const { batch } = await aiChanges(await chargeOf('2026-10'), values)
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(2))
+  })
+
+  it('are counted for a changed category', async () => {
+    // #given
+    const category_id = await personAddsGroup('categories')
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { category_id })
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(2))
+  })
+
+  it('are counted with the value of any of the undone edits', async () => {
+    // #given
+    const october = await chargeOf('2026-10')
+    const { batch } = await aiChanges(october, { amount: '1' })
+    await personSyncsOn('2026-11-20')
+    await aiChanges(october, { amount: '2' }, { batch })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(1, 2))
+  })
+
+  it('are counted when the undo also takes back a correction of them', async () => {
+    // #given
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1' })
+    await personSyncsOn('2026-11-20')
+    await aiChanges(await chargeOf('2026-11'), { amount: '1000' }, { batch })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(1, 2))
+    expect(await amounts()).toEqual([100_000, 100_000, 100_000, 100])
+  })
+
+  it.each<[string, (november: string) => Promise<unknown>]>([
+    ['corrected', (november) => personEdits(november, { amount: 100_000 })],
+    ['changed again', (november) => personEdits(november, { amount: 110_000 })],
+    ['deleted', (november) => personDeletes(november)],
+  ])('aren’t counted when the person %s them', async (_name, change) => {
+    // #given
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1' })
+    await personSyncsOn('2026-11-20')
+    await change(await chargeOf('2026-11'))
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
+  })
+
+  it('aren’t counted when only an earlier charge has the value', async () => {
+    // #given
+    await personEdits(await chargeOf('2026-09'), { amount: 100 })
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1' })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
+  })
+
+  it('aren’t counted when only the tags were changed', async () => {
+    // #given
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { tags: ['home'] })
+    await personSyncsOn('2026-11-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
+  })
+
+  it('aren’t counted when the edit is kept', async () => {
+    // #given
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1' })
+    await personSyncsOn('2026-11-20')
+    await personEdits(await chargeOf('2026-10'), { amount: 200 })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(keeps('Rent', 'It was changed later'))
+  })
+
+  it('are counted when they copied an earlier charge while the newest was deleted', async () => {
+    // #given
+    await personEdits(await chargeOf('2026-10'), { amount: 120_000 })
+    const { batch } = await aiDeletes(await chargeOf('2026-10'))
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(2))
+    expect(await amounts()).toEqual([100_000, 100_000, 120_000, 100_000, 100_000])
+    await everywhere()
+  })
+
+  it('aren’t counted when they were there before the deletion', async () => {
+    // #given
+    await personEdits(await chargeOf('2026-09'), { amount: 120_000 })
+    const { batch } = await aiDeletes(await chargeOf('2026-09'))
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
   })
 })
 

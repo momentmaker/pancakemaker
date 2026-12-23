@@ -186,6 +186,22 @@ describe('the edit tools', () => {
     },
   )
 
+  it.each([
+    [0, []],
+    [1, [expect.stringContaining('1 later recurring charge has values from before this undo')]],
+    [2, [expect.stringContaining('2 later recurring charges have values from before this undo')]],
+  ])('say after an undo when %i later charges are left', async (later_charges, notes) => {
+    // #given
+    const result = { undone: 1, kept: [], receipts_erased: 0, later_charges }
+    copy.undo.mockResolvedValue(result)
+
+    // #then
+    expect(texts(await call('undo_batch', { batch: 'batch-1' }))).toEqual([
+      JSON.stringify(result),
+      ...notes,
+    ])
+  })
+
   it('leave out what was not given', async () => {
     // #given
     const { date, amount, currency, category_id } = NEW_COFFEE
@@ -356,6 +372,11 @@ describe('another person’s batch', () => {
 
   it('can be undone by its own person', async () => {
     const [undone] = texts(await call('undo_batch', { batch: 'batch-1' }))
-    expect(JSON.parse(undone)).toEqual({ undone: 1, kept: [], receipts_erased: 0 })
+    expect(JSON.parse(undone)).toEqual({
+      undone: 1,
+      kept: [],
+      receipts_erased: 0,
+      later_charges: 0,
+    })
   })
 })

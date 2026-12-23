@@ -101,6 +101,7 @@ export interface AiUndoResult {
   undone: number
   kept: AiKeptRecord[]
   receipts_erased: number
+  later_charges: number
 }
 
 /** Asks the server for the account on screen. Null means that the answer isn't for this screen. */

@@ -118,7 +118,7 @@ const LEAD_COLORS: Record<Answer['kind'], string> = {
 }
 
 function UndoResultDetails({ result }: { result: AiUndoResult }): ReactNode {
-  const { kept, receipts_erased: erased } = result
+  const { kept, receipts_erased: erased, later_charges: laterCharges } = result
   return (
     <>
       {kept.length > 0 && (
@@ -136,6 +136,14 @@ function UndoResultDetails({ result }: { result: AiUndoResult }): ReactNode {
         <p className="mt-2 text-xs text-text-secondary">
           {erased === 1 ? '1 receipt' : `${erased} receipts`} couldn’t be restored. A removed
           receipt is erased after 30 days.
+        </p>
+      )}
+      {laterCharges > 0 && (
+        <p className="mt-2 text-xs text-text-secondary">
+          {laterCharges === 1
+            ? '1 later recurring charge still has'
+            : `${laterCharges} later recurring charges still have`}{' '}
+          values from before this undo. New charges copy the newest one, so check it.
         </p>
       )}
     </>

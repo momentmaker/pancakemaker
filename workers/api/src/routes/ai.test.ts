@@ -327,7 +327,7 @@ describe('the activity', () => {
 
   it('undoes a batch for the person of the session', async () => {
     // #given
-    const result = { undone: 1, kept: [], receipts_erased: 0 }
+    const result = { undone: 1, kept: [], receipts_erased: 0, later_charges: 0 }
     ai.copyOf('user-1').undo.mockResolvedValue(result)
 
     // #when
@@ -428,7 +428,7 @@ describe('undoing when no app is connected any more', () => {
     // #then
     expect([res.status, await res.json()]).toEqual([
       200,
-      { undone: 1, kept: [], receipts_erased: 0 },
+      { undone: 1, kept: [], receipts_erased: 0, later_charges: 0 },
     ])
     expect(await descriptions()).toEqual([])
   })

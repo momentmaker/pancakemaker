@@ -103,7 +103,7 @@ const opened = (shown: AiBatch, ...changes: AiChange[]): Answer =>
   json({ batch: shown, changes, next_cursor: null })
 
 const undoResult = (result: Partial<AiUndoResult> = {}): Answer =>
-  json({ undone: 3, kept: [], receipts_erased: 0, ...result })
+  json({ undone: 3, kept: [], receipts_erased: 0, later_charges: 0, ...result })
 
 const offline: Answer = () => Promise.reject(new TypeError('Failed to fetch'))
 const broken = json({ error: 'Something went wrong' }, 500)
@@ -883,6 +883,35 @@ describe('AiActivity undo', () => {
         '2 receipts couldn’t be restored. A removed receipt is erased after 30 days.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it.each([
+    [1, '1 later recurring charge still has values from before this undo.'],
+    [2, '2 later recurring charges still have values from before this undo.'],
+  ])('says that %i later charges are left as they are', async (later_charges, text) => {
+    // #given
+    server.undo = undoResult({ later_charges })
+    renderScreen()
+
+    // #when
+    await confirmUndo()
+
+    // #then
+    expect(
+      await screen.findByText(`${text} New charges copy the newest one, so check it.`),
+    ).toBeInTheDocument()
+  })
+
+  it('says nothing about later charges when there are none', async () => {
+    // #given
+    renderScreen()
+
+    // #when
+    await confirmUndo()
+
+    // #then
+    expect(await screen.findByText('3 changes undone.')).toBeInTheDocument()
+    expect(screen.queryByText(/later recurring/)).toBeNull()
   })
 
   it('shows the changes as undone when they were open', async () => {

@@ -6,6 +6,7 @@ import { changeReceipt } from '@pancakemaker/ledger/receipts'
 import { KEEP_DELETED_MS } from '../lib/receipt-cleanup.js'
 import type { LogEntry } from '../lib/sync-log.js'
 import type { StoredChange } from './batches.js'
+import { countLaterCharges, type UndoneChange } from './later-charges.js'
 import type { Person } from './ledger-copy.js'
 import { overwriteExpense } from './overwrite-expense.js'
 import { planChanges } from './plan-changes.js'
@@ -28,6 +29,7 @@ export interface UndoResult {
   undone: number
   kept: KeptChange[]
   receipts_erased: number // removed over 30 days ago, so their files are gone
+  later_charges: number // of a series, which still have values from before the undo
 }
 
 export interface UndoPlan {
@@ -55,6 +57,7 @@ type Step =
 
 /** What working out an undo needs from D1. */
 export interface UndoContext {
+  startedAt: string
   addedInBatch: ReadonlySet<string>
   // The newest change still in place that another batch made to each expense.
   changesInOtherBatches: ReadonlyMap<string, number>
@@ -114,7 +117,7 @@ async function placeExists(tx: Database, place: ExpenseSnapshot): Promise<boolea
 }
 
 // The person had these values before, so the app's checks of a new edit don't apply.
-function putBack(
+function putBackValues(
   tx: Database,
   userId: string,
   id: string,
@@ -205,7 +208,7 @@ async function undoEdit(
   const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
   if (isChanged) return { kept: CHANGED_LATER }
   if (!(await placeExists(tx, before))) return { kept: OLD_PLACE_GONE }
-  return { undo: () => putBack(tx, userId, change.id, before) }
+  return { undo: () => putBackValues(tx, userId, change.id, before) }
 }
 
 type DeletedExpense = Pick<ExpenseSnapshot, 'date' | 'amount' | 'description'> & {
@@ -293,6 +296,7 @@ export async function planUndo(
     }
     const undone: number[] = []
     const already_gone: number[] = []
+    const putBack: UndoneChange[] = []
     const kept = new Map<string, KeptChange>()
     for (const change of changes) {
       const { id, change_id } = change
@@ -313,12 +317,14 @@ export async function planUndo(
       } else {
         await step.undo()
         undone.push(change_id)
+        if (change.table === 'expenses' && change.before) putBack.push(change)
       }
     }
     const result: UndoResult = {
       undone: undone.length + already_gone.length,
       kept: [...kept.values()],
       receipts_erased: undoing.erasedReceipts.size,
+      later_charges: await countLaterCharges(tx, putBack, context.startedAt),
     }
     return { result, undone, already_gone }
   })
