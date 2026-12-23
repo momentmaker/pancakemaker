@@ -112,7 +112,11 @@ export async function firstDevice(d1: D1Database, person: Person): Promise<TestD
 }
 
 // A device with nothing of its own signs in to an account that has a history.
-export async function anotherDevice(d1: D1Database, person: Person): Promise<TestDevice> {
+export async function anotherDevice(
+  d1: D1Database,
+  person: Person,
+  expectedFailures: string[] = [],
+): Promise<TestDevice> {
   const db = createTestDatabase()
   await runMigrations(db)
   await db.execute(
@@ -121,7 +125,7 @@ export async function anotherDevice(d1: D1Database, person: Person): Promise<Tes
   )
   const history = await readWholeLog(d1, person)
   await db.transaction(async (tx) => {
-    await applyingEveryEntry(() => applyEntries(tx, history, new Set()))
+    await applyingEveryEntry(() => applyEntries(tx, history, new Set()), expectedFailures)
   })
   return { db, userId: person.id, cursor: cursorAfter(history) }
 }

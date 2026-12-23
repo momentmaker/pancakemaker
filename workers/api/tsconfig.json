@@ -11,10 +11,7 @@
     "src/**/*.test.ts",
     "src/test-cloudflare-workers.ts",
     "src/test-d1.ts",
-    "src/ai/test-device.ts",
-    "src/ai/test-ledger.ts",
-    "src/ai/test-mcp.ts",
-    "src/ai/test-sql-store.ts",
+    "src/ai/test-*.ts",
     "src/test-r2.ts"
   ],
   "references": [{ "path": "../../packages/shared" }, { "path": "../../packages/ledger" }]

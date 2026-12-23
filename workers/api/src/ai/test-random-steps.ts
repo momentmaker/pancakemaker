@@ -1,0 +1,344 @@
+import {
+  belongsToSeries,
+  editExpense,
+  ExpenseEditError,
+  getEditableExpense,
+  removeExpense,
+  removeRecurringSeries,
+  type EditableExpense,
+  type ExpenseEdit,
+} from '@pancakemaker/ledger/expense-actions'
+import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
+import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
+import { deleteGroup, type GroupTable } from '@pancakemaker/ledger/group-deletes'
+import type { Database } from '@pancakemaker/ledger/interface'
+import { tagExpense, untagExpense } from '@pancakemaker/ledger/lenses'
+import {
+  createCategory,
+  createPanel,
+  logSyncEntry,
+  updateCategory,
+} from '@pancakemaker/ledger/queries'
+import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import type { AiLedger } from './ai-ledger.js'
+import type { EditOptions, EditResult } from './edits.js'
+import type { Person } from './ledger-copy.js'
+import type { TestDevice } from './test-device.js'
+import { hasSeries } from './test-known-differences.js'
+import type { Random } from './test-random.js'
+
+const DESCRIPTIONS = ['Shoes', 'Bus', 'Tea', 'Milk']
+const TAGS = ['work', 'trip', 'sport']
+
+type Undo = () => Promise<void>
+
+export interface PersonDevice extends TestDevice {
+  name: string
+  undoLast: Undo | null // the app offers this after a change, until the next one
+}
+
+export interface PersonDevices {
+  all: PersonDevice[]
+  syncAll: () => Promise<void>
+}
+
+interface Group {
+  id: string
+  route_id: string
+}
+
+const short = (id: string): string => id.slice(0, 13)
+const randomDate = (random: Random): string => `2026-10-${10 + random.below(18)}`
+const randomCents = (random: Random): number => 100 * (1 + random.below(5))
+
+// Only the newest few, so that the devices and the AI often work on the same ones.
+const categoriesOf = (db: Database): Promise<Group[]> =>
+  db.query('SELECT id, route_id FROM categories ORDER BY created_at DESC, id LIMIT 6')
+
+const panelsOf = (db: Database): Promise<Group[]> =>
+  db.query('SELECT id, route_id FROM panels WHERE recurrence_type IS NULL ORDER BY id')
+
+// What was done, or null when there was nothing to do it with.
+type Done = { text: string; undo?: Undo } | null
+type Action = (device: PersonDevice, random: Random, devices: PersonDevices) => Promise<Done>
+
+const onExpense =
+  (
+    work: (expense: EditableExpense, device: PersonDevice, random: Random) => Promise<Done>,
+  ): Action =>
+  async (device, random) => {
+    const { db, userId } = device
+    const live = await db.query<{ id: string }>(
+      'SELECT id FROM expenses WHERE deleted_at IS NULL ORDER BY id',
+    )
+    if (live.length === 0) return null
+    const expense = await getEditableExpense(db, userId, random.pick(live).id)
+    return work(expense!, device, random)
+  }
+
+const add: Action = async ({ db, userId }, random) => {
+  const category = random.pick(await categoriesOf(db))
+  const panels = (await panelsOf(db)).filter((panel) => panel.route_id === category.route_id)
+  const { id } = await saveNewExpense(db, userId, {
+    amount: randomCents(random),
+    currency: 'USD',
+    date: randomDate(random),
+    description: random.pick(DESCRIPTIONS),
+    categoryId: category.id,
+    panelId: random.pick(panels).id,
+  })
+  if (random.isOneIn(2)) await tagExpense(db, userId, id, [random.pick(TAGS)])
+  return { text: `adds ${short(id)} to ${short(category.id)}` }
+}
+
+async function edit(
+  expense: EditableExpense,
+  { db, userId }: PersonDevice,
+  values: Partial<ExpenseEdit>,
+): Promise<Done> {
+  const { undo } = await editExpense(db, userId, expense, {
+    amount: expense.amount,
+    description: expense.description ?? '',
+    date: expense.date,
+    panelId: expense.panel_id,
+    categoryId: expense.category_id,
+    ...values,
+  })
+  return { text: `changes ${short(expense.id)} to ${JSON.stringify(values)}`, undo }
+}
+
+// Moved to the other route on one device, an expense can get a category of its old route when
+// another device deletes the category it had. The app then asks for a category first.
+async function needsCategory({ db }: PersonDevice, expense: EditableExpense): Promise<boolean> {
+  const [category] = await db.query<Group>('SELECT id, route_id FROM categories WHERE id = ?', [
+    expense.category_id,
+  ])
+  return category.route_id !== expense.route_id
+}
+
+const change = onExpense(async (expense, device, random) => {
+  if (await needsCategory(device, expense)) return null
+  const values = [{ amount: randomCents(random) }, { description: random.pick(DESCRIPTIONS) }]
+  const dates = belongsToSeries(expense) ? [] : [{ date: randomDate(random) }]
+  return edit(expense, device, random.pick<Partial<ExpenseEdit>>([...values, ...dates]))
+})
+
+const move = onExpense(async (expense, device, random) => {
+  const canChangePanel = !belongsToSeries(expense) && random.isOneIn(3)
+  const panel = canChangePanel ? random.pick(await panelsOf(device.db)) : null
+  const routeId = panel?.route_id ?? expense.route_id
+  const categories = (await categoriesOf(device.db)).filter(({ route_id }) => route_id === routeId)
+  if (categories.length === 0) return null
+  const categoryId = random.pick(categories).id
+  return edit(expense, device, panel ? { panelId: panel.id, categoryId } : { categoryId })
+})
+
+const tag = onExpense(async ({ id }, { db, userId }, random) => {
+  const name = random.pick(TAGS)
+  if (random.isOneIn(2)) {
+    await tagExpense(db, userId, id, [name])
+    return { text: `tags ${short(id)} with ${name}` }
+  }
+  await untagExpense(db, userId, id, name)
+  return { text: `takes the tag ${name} off ${short(id)}` }
+})
+
+const remove = onExpense(async (expense, { db, userId }) => {
+  const { undo } = await removeExpense(db, userId, expense)
+  return { text: `deletes ${short(expense.id)}`, undo }
+})
+
+const undoLast: Action = async (device) => {
+  if (!device.undoLast) return null
+  try {
+    await device.undoLast()
+    return { text: 'undoes that' }
+  } catch (error) {
+    // It changed on another device, or its old category or panel was deleted there.
+    const isRefused =
+      error instanceof ExpenseEditError ||
+      (error instanceof Error && error.message === 'FOREIGN KEY constraint failed')
+    if (!isRefused) throw error
+    return null
+  }
+}
+
+const attach = onExpense(async (expense, { db, userId }) => {
+  const id = crypto.randomUUID()
+  const expenseKey = expenseOccurrenceKey(expense)
+  await createReceipt(db, userId, { id, expenseKey, contentType: 'image/jpeg', byteSize: 100 })
+  return { text: `attaches ${short(id)} to ${short(expense.id)}` }
+})
+
+const detach: Action = async ({ db, userId }, random) => {
+  const receipts = await db.query<{ id: string }>(
+    'SELECT id FROM receipts WHERE deleted_at IS NULL ORDER BY id',
+  )
+  if (receipts.length === 0) return null
+  const { id } = random.pick(receipts)
+  await changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() })
+  return { text: `removes the receipt ${short(id)}` }
+}
+
+const review = onExpense(async (expense, { db, userId }, random) => {
+  await saveExpenseReview(db, userId, expense, { planned_uses: 1 + random.below(5) })
+  return { text: `reviews ${short(expense.id)}` }
+})
+
+const categoriesOrPanels = (random: Random): GroupTable =>
+  random.isOneIn(4) ? 'panels' : 'categories'
+
+const addGroup: Action = async ({ db, userId }, random) => {
+  const table = categoriesOrPanels(random)
+  const { route_id } = random.pick(await categoriesOf(db))
+  const name = `Own ${random.below(1000)}`
+  const group =
+    table === 'panels'
+      ? await createPanel(db, route_id, name, 'USD', 9)
+      : await createCategory(db, route_id, name, '#38bdf8', 20)
+  await logSyncEntry(db, userId, table, group.id, 'create', { ...group })
+  return { text: `adds ${short(group.id)} to the ${table}` }
+}
+
+const rename: Action = async ({ db, userId }, random) => {
+  const { id } = random.pick(await categoriesOf(db))
+  const category = await updateCategory(db, id, { name: `Renamed ${random.below(1000)}` })
+  await logSyncEntry(db, userId, 'categories', id, 'update', { ...category })
+  return { text: `renames ${short(id)}` }
+}
+
+const removeGroup: Action = async ({ db, userId }, random, devices) => {
+  const table = categoriesOrPanels(random)
+  const groupsOf = table === 'panels' ? panelsOf : categoriesOf
+  const { id } = random.pick(await groupsOf(db))
+  const mustBeOnline = await hasSeries(devices.all, table, id)
+  if (mustBeOnline) await devices.syncAll()
+
+  const [group] = await db.query<Group & { is_default?: number }>(
+    `SELECT * FROM ${table} WHERE id = ?`,
+    [id],
+  )
+  if (!group || group.is_default === 1) return null
+  const others = (await groupsOf(db)).filter(
+    (other) => other.id !== id && other.route_id === group.route_id,
+  )
+  // A route always has a category to put an expense in.
+  if (others.length === 0) return null
+  const target = random.isOneIn(2) ? random.pick(others).id : null
+  await deleteGroup(db, userId, table, id, target)
+  if (mustBeOnline) await devices.syncAll()
+  const expenses = target ? `moves its expenses to ${short(target)}` : 'its expenses'
+  return { text: `deletes ${short(id)} from the ${table} and ${expenses}` }
+}
+
+const stopSeries: Action = async ({ db, userId }, random, { syncAll }) => {
+  await syncAll()
+  const charges = await db.query<{ id: string }>(
+    `SELECT charge.id FROM expenses charge
+     JOIN expenses original ON original.id = charge.source_expense_id
+     WHERE charge.deleted_at IS NULL AND original.deleted_at IS NULL ORDER BY charge.id`,
+  )
+  if (charges.length === 0) return null
+  const charge = (await getEditableExpense(db, userId, random.pick(charges).id))!
+  const { undo } = await removeRecurringSeries(db, userId, charge)
+  await syncAll()
+  return {
+    text: `stops the series of ${short(charge.id)} from ${charge.date}`,
+    undo: async () => {
+      await syncAll()
+      await undo()
+      await syncAll()
+    },
+  }
+}
+
+const PERSON_ACTIONS: [weight: number, action: Action][] = [
+  [3, add],
+  [4, change],
+  [3, move],
+  [2, tag],
+  [3, remove],
+  [2, undoLast],
+  [1, attach],
+  [1, detach],
+  [1, review],
+  [2, addGroup],
+  [1, rename],
+  [2, removeGroup],
+  [1, stopSeries],
+]
+const WEIGHTED_ACTIONS = PERSON_ACTIONS.flatMap(([weight, action]) =>
+  Array.from({ length: weight }, () => action),
+)
+
+/** Does something at random, and says what. Null when there was nothing to do it with. */
+export async function personActs(
+  device: PersonDevice,
+  random: Random,
+  devices: PersonDevices,
+): Promise<string | null> {
+  const done = await random.pick(WEIGHTED_ACTIONS)(device, random, devices)
+  if (!done) return null
+  device.undoLast = done.undo ?? null
+  return done.text
+}
+
+/** Lets the AI save something at random. Nothing is saved when one of its items is refused. */
+export async function aiActs(
+  ledger: AiLedger,
+  person: Person,
+  connectionId: string,
+  options: EditOptions,
+  random: Random,
+): Promise<EditResult> {
+  const { expenses } = await ledger.search(person, { limit: 100 })
+  const { routes } = await ledger.overview(person)
+  const categories = routes.flatMap((route) => route.categories.slice(-4))
+  const oneToThree = <T>(make: (index: number) => T): T[] =>
+    Array.from({ length: 1 + random.below(3) }, (_, index) => make(index))
+  const randomAmount = (): string => `${1 + random.below(5)}`
+  const someExpenses = (): { id: string; version: string }[] =>
+    [...new Set(oneToThree(() => random.pick(expenses)))].map(({ id, version }) => ({
+      id,
+      version,
+    }))
+
+  const kind = random.below(9)
+  if (kind === 0) {
+    const category = { route: 'personal' as const, name: `Ai ${random.below(1000)}` }
+    return ledger.createCategory(person, connectionId, category, options)
+  }
+  if (kind <= 2 || expenses.length === 0) {
+    const items = oneToThree((index) => ({
+      date: randomDate(random),
+      amount: randomAmount(),
+      currency: 'USD',
+      category_id: random.pick(categories).id,
+      description: random.pick(DESCRIPTIONS),
+      tags: random.isOneIn(2) ? [random.pick(TAGS)] : [],
+      external_id: random.isOneIn(2) ? `statement-${index}-${random.below(4)}` : undefined,
+      allow_duplicate: true,
+    }))
+    return ledger.addExpenses(person, connectionId, items, options)
+  }
+  if (kind <= 4) return ledger.deleteExpenses(person, connectionId, someExpenses(), options)
+  const items = someExpenses().map((expense) => ({
+    ...expense,
+    ...random.pick([
+      { amount: randomAmount() },
+      { description: random.pick(DESCRIPTIONS) },
+      { date: randomDate(random) },
+      { tags: [random.pick(TAGS)] },
+      { category_id: random.pick(categories).id },
+      { category_id: random.pick(categories).id },
+    ]),
+  }))
+  return ledger.updateExpenses(person, connectionId, items, options)
+}
+
+export function describeChanges({ changes }: EditResult): string {
+  return changes
+    .map(({ kind, id, after }) => `${kind} ${short(id!)} ${JSON.stringify(after)}`)
+    .join(', ')
+}
