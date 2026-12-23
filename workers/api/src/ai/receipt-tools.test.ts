@@ -190,6 +190,7 @@ describe('expect_receipts', () => {
     'original file names',
     'new links',
     'don’t share',
+    'Send them one after another',
     'list_activity',
   ])('is described with %j', async (words) => {
     expect((await tool())?.description).toContain(words)

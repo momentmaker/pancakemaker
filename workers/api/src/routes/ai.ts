@@ -140,6 +140,13 @@ const NOT_EXPECTED = {
     'This receipt isn’t expected any more: what the AI did was undone, or it asked over 30 days ago. ' +
     'You can still add the file to its expense yourself.',
 }
+// Connecting again makes a new connection, so the link of the old one never works again.
+const CANNOT_EDIT = {
+  error:
+    'This connection can’t edit any more, so the file wasn’t saved. The person can add it on the ' +
+    'page from expect_receipts, or connect the app again; then call expect_receipts for a new link.',
+  code: 'cannot_edit',
+}
 const ALREADY_RECEIVED = 'The file for this receipt already arrived, so there’s nothing left to do.'
 
 // Only for an AI, because the app has its own words for what to do about a refused file.
@@ -188,10 +195,9 @@ async function receiveFile(c: Context<AiEnv>, upload: Upload): Promise<ReceivedR
     return result.status === 'refused' ? refused(c, sender, result) : result
   } catch (error) {
     if (!isForTheAi(error)) throw error
-    if (error.name === 'EditingEndedError') {
-      return c.json({ error: error.message, code: 'cannot_edit' }, 403)
-    }
-    // Here, the only other one is that devices kept syncing.
+    if (error.name === 'EditingEndedError') return c.json(CANNOT_EDIT, 403)
+    if (error.name !== 'InvalidEditError') throw error
+    // Here, it only means that devices kept syncing.
     return c.json({ error: error.message, code: 'busy' }, 503, { 'Retry-After': '60' })
   }
 }

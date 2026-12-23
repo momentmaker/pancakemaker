@@ -597,13 +597,26 @@ export async function listTrayReceipts(db: Database, query: TrayQuery = {}): Pro
   }
 }
 
+/** The live expense a receipt is on. Its first conditions only let SQLite use the indexes. */
+export async function findExpenseByKey(
+  db: Database,
+  key: string | null,
+): Promise<{ id: string; description: string | null } | null> {
+  if (key === null) return null
+  const seriesId = key.slice(0, Math.max(0, key.lastIndexOf(':')))
+  const [expense] = await db.query<{ id: string; description: string | null }>(
+    `SELECT e.id, e.description ${LIVE_EXPENSES}
+     WHERE (e.id = ? OR e.source_expense_id = ?)
+       AND ${EXPENSE_KEY_SQL} = ? AND e.deleted_at IS NULL`,
+    [key, seriesId, key],
+  )
+  return expense ?? null
+}
+
 export async function getReceiptDetails(db: Database, id: string): Promise<ReceiptDetails | null> {
   await requireSynced(db)
   const receipt = await getReceipt(db, id)
   if (!receipt || receipt.deleted_at !== null) return null
-  const [expense] = await db.query<{ id: string }>(
-    `SELECT e.id ${LIVE_EXPENSES} WHERE e.deleted_at IS NULL AND ${EXPENSE_KEY_SQL} = ?`,
-    [receipt.expense_key],
-  )
+  const expense = await findExpenseByKey(db, receipt.expense_key)
   return { ...receiptView(receipt), expense_id: expense?.id ?? null }
 }

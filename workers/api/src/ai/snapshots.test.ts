@@ -63,6 +63,27 @@ async function add(input: Partial<NewExpenseInput> = {}): Promise<string> {
   return expense.id
 }
 
+/** A series from August, with the ID of its charge in October. */
+async function addSeries(): Promise<{ seriesId: string; chargeId: string }> {
+  const [monthly] = await db.query<{ id: string }>(
+    `SELECT p.id FROM panels p JOIN routes r ON r.id = p.route_id
+     WHERE r.type = 'personal' AND p.recurrence_type = 'monthly'`,
+  )
+  const seriesId = await add({
+    panelId: monthly.id,
+    date: '2026-08-05',
+    isRecurring: true,
+    recurrenceType: 'monthly',
+    recurrenceDay: 5,
+  })
+  await generateRecurringExpenses(db, '2026-10-20')
+  const [charge] = await db.query<{ id: string }>(
+    "SELECT id FROM expenses WHERE source_expense_id = ? AND date = '2026-10-05'",
+    [seriesId],
+  )
+  return { seriesId, chargeId: charge.id }
+}
+
 function addReceipt(id: string, expenseKey: string, addedAt: string): Promise<boolean> {
   return createReceipt(db, userId, {
     id,
@@ -113,26 +134,11 @@ describe('readExpense', () => {
 
   it('finds the receipts of a generated charge', async () => {
     // #given
-    const [monthly] = await db.query<{ id: string }>(
-      `SELECT p.id FROM panels p JOIN routes r ON r.id = p.route_id
-       WHERE r.type = 'personal' AND p.recurrence_type = 'monthly'`,
-    )
-    const seriesId = await add({
-      panelId: monthly.id,
-      date: '2026-08-05',
-      isRecurring: true,
-      recurrenceType: 'monthly',
-      recurrenceDay: 5,
-    })
-    await generateRecurringExpenses(db, '2026-10-20')
-    const [charge] = await db.query<{ id: string }>(
-      "SELECT id FROM expenses WHERE source_expense_id = ? AND date = '2026-10-05'",
-      [seriesId],
-    )
+    const { seriesId, chargeId } = await addSeries()
     await addReceipt('receipt-1', `${seriesId}:2026-10-05`, '2026-10-05T10:00:00.000Z')
 
     // #then
-    expect((await readExpense(db, charge.id))?.receipts).toEqual(['receipt-1'])
+    expect((await readExpense(db, chargeId))?.receipts).toEqual(['receipt-1'])
   })
 
   it('lists live receipts from the oldest', async () => {
@@ -259,6 +265,67 @@ describe('readReceipt', () => {
       currency: null,
       scan_status: 'none',
     })
+  })
+
+  it('finds the charge of a series, and its first expense', async () => {
+    // #given
+    const { seriesId, chargeId } = await addSeries()
+    await addReceipt('receipt-1', `${seriesId}:2026-10-05`, '2026-10-05T10:00:00.000Z')
+    await addReceipt('receipt-2', seriesId, '2026-08-05T10:00:00.000Z')
+
+    // #then
+    expect(await readReceipt(db, 'receipt-1')).toMatchObject({
+      expense_key: `${seriesId}:2026-10-05`,
+      expense_id: chargeId,
+    })
+    expect(await readReceipt(db, 'receipt-2')).toMatchObject({ expense_id: seriesId })
+  })
+
+  it('finds no expense when it is deleted or the key is a charge’s own ID', async () => {
+    // #given
+    const deleted = await add()
+    const { seriesId, chargeId } = await addSeries()
+    const keys = [deleted, `${seriesId}:2026-10-05`]
+    for (const key of keys) await addReceipt(`on-${key}`, key, '2026-10-05T10:00:00.000Z')
+    await addReceipt('receipt-1', seriesId, '2026-10-05T10:00:00.000Z')
+    await changeReceipt(db, userId, 'receipt-1', { expense_key: chargeId })
+    for (const id of [deleted, chargeId]) await softDeleteExpense(db, id)
+
+    // #then
+    for (const key of keys) {
+      expect(await readReceipt(db, `on-${key}`)).toMatchObject({
+        expense_key: key,
+        expense_id: null,
+        expense: null,
+      })
+    }
+    await db.execute('UPDATE expenses SET deleted_at = NULL')
+    expect(await readReceipt(db, 'receipt-1')).toMatchObject({
+      expense_key: chargeId,
+      expense_id: null,
+    })
+  })
+
+  it('looks the expense up by an index', async () => {
+    // #given
+    const { seriesId } = await addSeries()
+    await addReceipt('receipt-1', `${seriesId}:2026-10-05`, '2026-10-05T10:00:00.000Z')
+    const steps: string[] = []
+    const explaining: Database = {
+      ...db,
+      query: async (sql, values) => {
+        const plan = await db.query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, values)
+        steps.push(...plan.map((step) => step.detail))
+        return db.query(sql, values)
+      },
+    }
+
+    // #when
+    await readReceipt(explaining, 'receipt-1')
+
+    // #then
+    expect(steps.join()).toContain('idx_expenses_source')
+    expect(steps.join()).not.toContain('SCAN')
   })
 
   it('gives nothing for a removed or unknown receipt', async () => {

@@ -1,8 +1,8 @@
 import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
-import { getExpenseReceipts, type ScanStatus } from '@pancakemaker/ledger/receipts'
-import { LIVE_EXPENSES, toDecimal } from './reads.js'
+import { getExpenseReceipts, getReceipt, type ScanStatus } from '@pancakemaker/ledger/receipts'
+import { findExpenseByKey, LIVE_EXPENSES, toDecimal } from './reads.js'
 
 export interface ExpenseSnapshot {
   date: string
@@ -81,17 +81,20 @@ export async function readCategory(db: Database, id: string): Promise<CategorySn
 
 /** Null for a removed receipt. */
 export async function readReceipt(db: Database, id: string): Promise<ReceiptSnapshot | null> {
-  const [row] = await db.query<ReceiptSnapshot>(
-    `SELECT rc.expense_key, live.id AS expense_id, live.description AS expense, rc.vendor,
-            rc.receipt_date AS date, rc.total, rc.currency, rc.scan_status
-     FROM receipts rc LEFT JOIN (
-       SELECT e.id, e.description, ${EXPENSE_KEY_SQL} AS expense_key ${LIVE_EXPENSES}
-       WHERE e.deleted_at IS NULL
-     ) live ON live.expense_key = rc.expense_key
-     WHERE rc.id = ? AND rc.deleted_at IS NULL`,
-    [id],
-  )
-  return row ?? null
+  const receipt = await getReceipt(db, id)
+  if (!receipt || receipt.deleted_at !== null) return null
+  const { expense_key, vendor, receipt_date: date, total, currency, scan_status } = receipt
+  const expense = await findExpenseByKey(db, expense_key)
+  return {
+    expense_key,
+    expense_id: expense?.id ?? null,
+    expense: expense?.description ?? null,
+    vendor,
+    date,
+    total,
+    currency,
+    scan_status,
+  }
 }
 
 const COMPARED_VALUES = [

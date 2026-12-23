@@ -703,14 +703,41 @@ describe('sending an expected file', () => {
     }
   })
 
-  it('says that a connection can’t edit any more', async () => {
+  it('says how to go on when the connection of the link can’t edit any more', async () => {
     // #given
-    receive().mockRejectedValue(named('EditingEndedError', 'Connect the app again'))
+    useRealCopies(ai.env)
+    await addTestConnection(ai.db, 'user-1', 'connection-1', { access: 'edit' })
+    await disconnect(ai.db, 'user-1', 'connection-1', new Date())
 
     // #then
     expect(await statusAndBody(await upload(await linkFor()))).toEqual([
       403,
-      { error: 'Connect the app again', code: 'cannot_edit' },
+      {
+        error:
+          'This connection can’t edit any more, so the file wasn’t saved. The person can add it on ' +
+          'the page from expect_receipts, or connect the app again; then call expect_receipts for ' +
+          'a new link.',
+        code: 'cannot_edit',
+      },
+    ])
+  })
+
+  it('doesn’t take another error meant for an AI for devices that kept syncing', async () => {
+    // #given
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    receive().mockRejectedValue(named('NothingSyncedError', 'Sync first'))
+
+    // #when
+    const results = [await upload(await linkFor()), await add()]
+
+    // #then
+    expect(results.map((res) => [res.status, res.headers.get('Retry-After')])).toEqual([
+      [500, null],
+      [500, null],
+    ])
+    expect(log.mock.calls.map(([, details]) => details.error)).toEqual([
+      'NothingSyncedError',
+      'NothingSyncedError',
     ])
   })
 
