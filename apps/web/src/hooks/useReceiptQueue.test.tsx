@@ -626,6 +626,21 @@ describe('choosing for a file', () => {
     expect(queue.current.files[0].problem).toContain('isn’t waiting')
     expect(queue.current.finished).toEqual(new Set(['tea']))
   })
+
+  it('can’t be added when the account has too much history', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf')], ALL))
+
+    // #when
+    await sent[0].answer({ kind: 'history_too_long' })
+
+    // #then
+    expect(states(queue)).toEqual({ 'tea.pdf': 'unpaired' })
+    expect(queue.current.files[0].problem).toBe(
+      'It can’t be added here, because this account has more history than an AI connection can read.',
+    )
+  })
 })
 
 describe('what went through', () => {

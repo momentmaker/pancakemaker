@@ -768,6 +768,38 @@ describe('sending an expected file', () => {
     }
   })
 
+  describe('when the history is too long to read', () => {
+    beforeEach(() => {
+      receive().mockRejectedValue(named('HistoryTooLongError', 'Too long'))
+    })
+
+    it('tells an AI that the person can add the receipt instead', async () => {
+      expect(await statusAndBody(await upload(await linkFor()))).toEqual([
+        409,
+        {
+          error:
+            'This account has more history than an AI connection can read, so the file wasn’t ' +
+            'saved, and sending it again won’t help. The person can add the receipt to its ' +
+            'expense in Pancakemaker instead.',
+          code: 'history_too_long',
+        },
+      ])
+    })
+
+    it('tells the person that they can add the receipt instead', async () => {
+      expect(await statusAndBody(await add())).toEqual([
+        409,
+        {
+          error:
+            'This account has more history than an AI connection can read, so the file wasn’t ' +
+            'saved, and sending it again won’t help. You can add the receipt to its expense in ' +
+            'Pancakemaker instead.',
+          code: 'history_too_long',
+        },
+      ])
+    })
+  })
+
   it('logs an unexpected error without the token, and says to send the file again', async () => {
     // #given
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -847,6 +879,27 @@ describe('GET /ai/expected/:batch', () => {
 
     // #then
     expect([res.status, await res.json()]).toEqual([404, { error: 'No batch has this ID' }])
+  })
+
+  it('says that a history is too long to show what is waiting', async () => {
+    // #given
+    await addPerson(ai.db, 'user-1')
+    const error = Object.assign(new Error('Too long'), { name: 'HistoryTooLongError' })
+    ai.copyOf('user-1').waitingReceipts.mockRejectedValue(error)
+
+    // #when
+    const res = await request('/ai/expected/batch-1')
+
+    // #then
+    expect([res.status, await res.json()]).toEqual([
+      409,
+      {
+        error:
+          'This account has more history than an AI connection can read, so what is waiting can’t ' +
+          'be shown. You can add each receipt to its expense in Pancakemaker instead.',
+        code: 'history_too_long',
+      },
+    ])
   })
 })
 

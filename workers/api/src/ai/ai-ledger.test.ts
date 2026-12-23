@@ -30,6 +30,7 @@ import {
   anotherDevice,
   firstDevice,
   nextMoment,
+  readWholeLog,
   syncDevice,
   testPerson,
   type TestDevice,
@@ -77,6 +78,21 @@ async function addCoffee(): Promise<void> {
     description: 'Coffee at Corner Cafe',
   })
   await syncDevice(d1, device)
+}
+
+async function addTooLongHistory(): Promise<void> {
+  const entries = Array.from(
+    { length: 16 },
+    (_, index): LogEntry => ({
+      id: `long-${index}`,
+      table_name: 'tags',
+      record_id: `tag-${index}`,
+      action: 'create',
+      payload: JSON.stringify({ id: `tag-${index}`, name: 'x'.repeat(1_000_000) }),
+      local_timestamp: '2026-12-22T00:00:00.000Z',
+    }),
+  )
+  await d1.batch(appendToLog(d1, PERSON.id, entries, '2026-12-22T00:00:00.000Z'))
 }
 
 const expenseCount = async (): Promise<number> => (await ledger.overview(PERSON)).expense_count
@@ -150,18 +166,7 @@ describe('AiLedger', () => {
     // #given
     await addCoffee()
     await expenseCount()
-    const entries = Array.from(
-      { length: 16 },
-      (_, index): LogEntry => ({
-        id: `long-${index}`,
-        table_name: 'tags',
-        record_id: `tag-${index}`,
-        action: 'create',
-        payload: JSON.stringify({ id: `tag-${index}`, name: 'x'.repeat(1_000_000) }),
-        local_timestamp: '2026-12-22T00:00:00.000Z',
-      }),
-    )
-    await d1.batch(appendToLog(d1, PERSON.id, entries, '2026-12-22T00:00:00.000Z'))
+    await addTooLongHistory()
 
     // #when
     const overview = ledger.overview(PERSON)
@@ -189,6 +194,23 @@ describe('AiLedger', () => {
 
     // #then
     expect([count, emptied]).toEqual([1, 1])
+  })
+
+  it('refuses to rebuild a copy from a history that is too long, and leaves the log alone', async () => {
+    // #given
+    await addCoffee()
+    await expenseCount()
+    await addTooLongHistory()
+    storage.sql.exec("UPDATE copy_state SET value = 'older' WHERE key = 'version'")
+    const log = await readWholeLog(d1, PERSON)
+
+    // #when
+    const overview = ledger.overview(PERSON)
+
+    // #then
+    await expect(overview).rejects.toMatchObject({ name: 'HistoryTooLongError' })
+    expect(emptied).toBe(1)
+    expect(await readWholeLog(d1, PERSON)).toEqual(log)
   })
 
   it('keeps the copy between calls when it is up to date', async () => {

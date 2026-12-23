@@ -59,3 +59,7 @@ const ERRORS_FOR_THE_AI = new Set([
 export function isForTheAi(error: unknown): error is Error {
   return error instanceof Error && ERRORS_FOR_THE_AI.has(error.name)
 }
+
+export function isHistoryTooLong(error: unknown): boolean {
+  return error instanceof Error && error.name === 'HistoryTooLongError'
+}

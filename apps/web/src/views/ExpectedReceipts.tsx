@@ -23,6 +23,13 @@ import { useSync } from '../sync/SyncContext'
 const TEXT = 'mt-6 text-sm text-text-secondary'
 const LINK = 'text-neon-cyan hover:underline'
 
+/** Outcomes after which the list on screen isn’t right any more. */
+const LIST_CHANGED = new Set<SendOutcome['kind']>([
+  'not_expected',
+  'already_received',
+  'history_too_long',
+])
+
 function ActivityLink(): ReactNode {
   return (
     <Link to="/settings/ai-activity" className={`inline-flex min-h-11 items-center ${LINK}`}>
@@ -38,6 +45,19 @@ function NothingHere({ email }: { email: string }): ReactNode {
         Nothing is waiting here for <bdi>{email}</bdi>.
       </p>
       <p>Check that your AI is connected to this account. A list like this is kept for 30 days.</p>
+      <ActivityLink />
+    </div>
+  )
+}
+
+function HistoryTooLong(): ReactNode {
+  return (
+    <div className={`${TEXT} space-y-2`}>
+      <p className="text-text-primary">
+        Files can’t be added here, because this account has more history than an AI connection can
+        read.
+      </p>
+      <p>You can add each receipt to its expense yourself.</p>
       <ActivityLink />
     </div>
   )
@@ -115,7 +135,7 @@ function SignedInExpectedReceipts({
 }: SignedInExpectedReceiptsProps): ReactNode {
   const { forceSync } = useSync()
   const { ask, isOff } = useAskAi(email, onAccountChanged)
-  const { loaded, problem, load, isClosed } = useExpectedReceipts(batchId, ask)
+  const { loaded, problem, load, whyClosed } = useExpectedReceipts(batchId, ask)
   const storeFile = useReceipts()?.storeFile
   const queue = useReceiptQueue(sendFile, () => void forceSync())
   const pdfUrls = usePdfUrls(queue.files)
@@ -134,9 +154,10 @@ function SignedInExpectedReceipts({
 
   async function sendFile(...[file, destination]: Parameters<SendFile>): Promise<SendOutcome> {
     if (destination === 'tray') return leaveInTray(file)
-    if (isClosed()) return { kind: 'not_expected' }
+    const closed = whyClosed()
+    if (closed) return { kind: closed }
     const outcome = await sendExpectedFile(ask, destination.id, file)
-    if (outcome.kind === 'not_expected' || outcome.kind === 'already_received') await load()
+    if (LIST_CHANGED.has(outcome.kind)) await load()
     return outcome
   }
 
@@ -153,10 +174,11 @@ function SignedInExpectedReceipts({
     )
   }
 
-  const listed = loaded === 'none' ? [] : loaded.waiting
+  const batch = typeof loaded === 'string' ? null : loaded.batch
+  const listed = typeof loaded === 'string' ? [] : loaded.waiting
   const waiting = listed.filter(({ id }) => !queue.finished.has(id))
   const lookalikes = findLookalikes(listed)
-  const undone = loaded === 'none' ? 'none' : whatWasUndone(loaded.batch)
+  const undone = batch ? whatWasUndone(batch) : 'none'
   // An undo doesn’t touch what the person left for review.
   const stillAdded =
     undone === 'none'
@@ -168,9 +190,9 @@ function SignedInExpectedReceipts({
 
   return (
     <>
-      {loaded !== 'none' && (
+      {batch && (
         <p className="mt-1 text-sm text-text-secondary [overflow-wrap:anywhere]">
-          <bdi>{loaded.batch.app}</bdi>: <bdi>{loaded.batch.summary}</bdi>
+          <bdi>{batch.app}</bdi>: <bdi>{batch.summary}</bdi>
         </p>
       )}
       {problem && (
@@ -190,7 +212,8 @@ function SignedInExpectedReceipts({
         />
       )}
       {loaded === 'none' && <NothingHere email={email} />}
-      {loaded !== 'none' && waiting.length === 0 && <NoLongerWaiting batch={loaded.batch} />}
+      {loaded === 'history_too_long' && <HistoryTooLong />}
+      {batch && waiting.length === 0 && <NoLongerWaiting batch={batch} />}
       <ReceiptQueueStatus queue={queue} undone={undone} />
       <UnpairedFiles
         files={queue.files.filter(({ state }) => state === 'unpaired')}

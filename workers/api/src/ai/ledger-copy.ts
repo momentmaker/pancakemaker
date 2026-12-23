@@ -6,7 +6,9 @@ import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { readLog, type LogPage } from '../lib/sync-log.js'
 import { HistoryTooLongError } from './errors.js'
 
-// Raise this when a change to the shared rules would give an existing copy different rows.
+// Raise this when a change to the shared rules would give an existing copy different rows. That
+// also ends the AI connection for accounts whose whole log is over the limits below, because their
+// copy can't be made again.
 const COPY_VERSION = '1'
 
 // Only here, because an AI can add thousands of tags at once and each is first looked up by name.

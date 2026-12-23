@@ -4,7 +4,12 @@ import { routePath } from 'hono/route'
 import { readBatchActivity } from '../ai/activity.js'
 import { listBatches } from '../ai/batches.js'
 import { disconnect, listConnections } from '../ai/connections.js'
-import { InvalidFilterError, isForTheAi, UnknownBatchError } from '../ai/errors.js'
+import {
+  InvalidFilterError,
+  isForTheAi,
+  isHistoryTooLong,
+  UnknownBatchError,
+} from '../ai/errors.js'
 import { copyOf, findPerson } from '../ai/people.js'
 import { readReceiptLink, readUploadLink } from '../ai/receipt-links.js'
 import type { ReceivedReceipt, ReceiveRefusal } from '../ai/receive-receipt.js'
@@ -161,6 +166,20 @@ const ALREADY_RECEIVED = {
     'there’s nothing left to do.',
 }
 
+const TOO_LONG_TO_SAVE =
+  'This account has more history than an AI connection can read, so the file wasn’t saved, and ' +
+  'sending it again won’t help.'
+const HISTORY_TOO_LONG = {
+  ai: `${TOO_LONG_TO_SAVE} The person can add the receipt to its expense in Pancakemaker instead.`,
+  person: `${TOO_LONG_TO_SAVE} You can add the receipt to its expense in Pancakemaker instead.`,
+  waiting:
+    'This account has more history than an AI connection can read, so what is waiting can’t be ' +
+    'shown. You can add each receipt to its expense in Pancakemaker instead.',
+}
+
+const historyTooLong = (c: Context<AiEnv>, answer: keyof typeof HISTORY_TOO_LONG): Response =>
+  c.json({ error: HISTORY_TOO_LONG[answer], code: 'history_too_long' }, 409)
+
 // Only for an AI, because the app has its own words for what to do about a refused file.
 const NEXT_FOR_AI: Partial<Record<string, string>> = {
   too_large: 'Send a smaller file to the same link.',
@@ -206,6 +225,7 @@ async function receiveFile(c: Context<AiEnv>, upload: Upload): Promise<ReceivedR
     )
     return result.status === 'refused' ? refused(c, sender, result) : result
   } catch (error) {
+    if (isHistoryTooLong(error)) return historyTooLong(c, sender)
     if (!isForTheAi(error)) throw error
     if (error.name === 'EditingEndedError') return c.json(CANNOT_EDIT, 403)
     if (error.name !== 'InvalidEditError') throw error
@@ -230,9 +250,14 @@ aiRoutes.put('/uploads/:token', async (c) => {
 
 aiRoutes.get('/expected/:batch', requireAuth, async (c) => {
   const person = await findPerson(c.env.DB, c.get('userId'))
-  const found =
-    person && (await copyOf(c.env, person).waitingReceipts(person, c.req.param('batch')))
-  return found ? c.json(found) : batchNotFound(c)
+  if (!person) return batchNotFound(c)
+  try {
+    const found = await copyOf(c.env, person).waitingReceipts(person, c.req.param('batch'))
+    return found ? c.json(found) : batchNotFound(c)
+  } catch (error) {
+    if (isHistoryTooLong(error)) return historyTooLong(c, 'waiting')
+    throw error
+  }
 })
 
 aiRoutes.put('/expected/:id/file', requireAuth, async (c) => {

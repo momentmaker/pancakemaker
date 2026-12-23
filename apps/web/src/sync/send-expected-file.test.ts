@@ -80,6 +80,10 @@ describe('sendExpectedFile', () => {
     expect(await refusal('not_expected', 404)).toEqual({ kind: 'not_expected' })
   })
 
+  it('says when the account has too much history', async () => {
+    expect(await refusal('history_too_long', 409)).toEqual({ kind: 'history_too_long' })
+  })
+
   it.each([
     ['too_large', 413, 'This file is too large'],
     ['wrong_type', 415, 'Use a JPEG, PNG, WebP or PDF file'],
