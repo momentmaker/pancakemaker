@@ -15,9 +15,12 @@ import { getTagsForExpenses, tagExpense } from './lenses.js'
 import {
   duplicateExpense,
   editExpense,
+  ExpenseEditError,
   getEditableExpense,
   removeExpense,
   removeRecurringSeries,
+  type EditableExpense,
+  type ExpenseEdit,
 } from './expense-actions.js'
 
 let db: Database
@@ -52,6 +55,16 @@ async function expense(description = 'Old receipt') {
   return (await getEditableExpense(db, userId, row.id))!
 }
 
+function unchanged(original: EditableExpense): ExpenseEdit {
+  return {
+    panelId: original.panel_id,
+    categoryId: original.category_id,
+    amount: original.amount,
+    date: original.date,
+    description: original.description ?? '',
+  }
+}
+
 describe('shared expense actions', () => {
   it('moves an expense across routes with the original currency and restores its previous state on Undo', async () => {
     const original = await expense()
@@ -78,6 +91,57 @@ describe('shared expense actions', () => {
       description: 'Old receipt',
     })
     expect((await getTagsForExpenses(db, [original.id])).get(original.id) ?? []).toEqual([])
+  })
+
+  it('keeps a +word in the note as text when tags are not parsed', async () => {
+    // #given
+    const original = await expense()
+
+    // #when
+    await editExpense(
+      db,
+      userId,
+      original,
+      { ...unchanged(original), description: 'Coffee +1 extra' },
+      { parseTags: false },
+    )
+
+    // #then
+    expect((await getEditableExpense(db, userId, original.id))?.description).toBe('Coffee +1 extra')
+    expect(await db.query('SELECT id FROM tags')).toEqual([])
+  })
+
+  it('reads a +word in the note as a tag by default', async () => {
+    // #given
+    const original = await expense()
+
+    // #when
+    await editExpense(db, userId, original, {
+      ...unchanged(original),
+      description: 'Coffee +1 extra',
+    })
+
+    // #then
+    expect((await getEditableExpense(db, userId, original.id))?.description).toBe('Coffee extra')
+    expect((await getTagsForExpenses(db, [original.id])).get(original.id)).toEqual(['1'])
+  })
+
+  it('throws an ExpenseEditError when the expense changed since it was opened', async () => {
+    // #given
+    const original = await expense()
+    await editExpense(db, userId, original, { ...unchanged(original), amount: 1600 })
+
+    // #when
+    const error = await editExpense(db, userId, original, unchanged(original)).catch(
+      (thrown: unknown) => thrown,
+    )
+
+    // #then
+    expect(error).toBeInstanceOf(ExpenseEditError)
+    expect(error).toMatchObject({
+      name: 'ExpenseEditError',
+      message: 'This expense changed. Open it again to see the latest version.',
+    })
   })
 
   it('rejects a move that would reinterpret the amount as a different currency', async () => {

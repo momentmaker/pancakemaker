@@ -93,6 +93,26 @@ export async function untagExpense(
   }
 }
 
+export async function setExpenseTags(
+  db: Database,
+  userId: string,
+  expenseId: string,
+  names: readonly string[],
+): Promise<void> {
+  const wanted = new Set(names.map((name) => name.trim().toLowerCase()))
+  const current = (await getTagsForExpenses(db, [expenseId])).get(expenseId) ?? []
+  for (const name of current) {
+    if (!wanted.has(name.toLowerCase())) await untagExpense(db, userId, expenseId, name)
+  }
+  const kept = new Set(current.map((name) => name.toLowerCase()))
+  await tagExpense(
+    db,
+    userId,
+    expenseId,
+    [...wanted].filter((name) => !kept.has(name)),
+  )
+}
+
 export async function getTagsForExpenses(
   db: Database,
   expenseIds: readonly string[],

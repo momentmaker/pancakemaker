@@ -286,6 +286,7 @@ export const EXPENSE_REVIEW_JOIN = `LEFT JOIN expense_reviews review ON review.i
 export const EXPENSE_REVIEW_FIELDS = 'review.buy_again, review.planned_uses, review.actual_uses'
 
 export interface CreateExpenseInput {
+  id?: string
   panelId: string
   categoryId: string
   amount: number
@@ -300,7 +301,7 @@ export interface CreateExpenseInput {
 }
 
 export async function createExpense(db: Database, input: CreateExpenseInput): Promise<ExpenseRow> {
-  const id = uuid()
+  const id = input.id ?? uuid()
   const timestamp = now()
   await db.execute(
     `INSERT INTO expenses (id, panel_id, category_id, amount, currency, description, date, is_recurring, recurrence_type, recurrence_end_date, recurrence_day, source_expense_id, created_at, updated_at)

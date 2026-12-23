@@ -203,6 +203,17 @@ describe('expenses', () => {
     expect(expenses[0].description).toBe('Lunch')
   })
 
+  it('creates an expense with a given id', async () => {
+    // #given
+    const input = { id: 'exp-given', panelId, categoryId, amount: 1500, currency: 'USD' }
+
+    // #when
+    const created = await createExpense(db, { ...input, date: '2026-01-15' })
+
+    // #then
+    expect(created.id).toBe('exp-given')
+  })
+
   it('creates recurring expense', async () => {
     const expense = await createExpense(db, {
       panelId,
