@@ -18,22 +18,33 @@
 
 You can let your own AI app, such as Claude, read your expenses and, if you allow it, change them. Then you can ask it things like "What did I spend on travel this year?" or "Add these charges and their receipts." The app needs to support remote MCP servers. MCP is a common way for AI apps to use other services, and many apps call such a connection a connector.
 
-If your app can't connect, use [Import using your own AI](#import-using-your-own-ai) instead.
+If your app can't connect, use [Import using your own AI](https://pancakemaker.com/ai-guide.md#import-using-your-own-ai) instead.
 
 ### Set it up
 
 1. In Pancakemaker, sign in and let the device sync. The AI sees only what your devices have synced.
-2. Open **Settings** and find **AI connection**. If it isn't there while you're signed in, the server you use doesn't have it turned on.
+2. Open **Settings** and find **AI connection**. If it isn't there, check that you're signed in and online. If you are, the server you use doesn't have it turned on.
 3. Copy the address. It ends in `/mcp`.
-4. Add the address to your AI app as a remote MCP server or custom connector. For Claude, follow [Claude's steps for custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+4. Add the address to your AI app as a remote MCP server or custom connector.
+   - **Claude:** follow [Claude's steps for custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+   - **Claude Code**, which you use in a terminal: go to the folder you want to work in, and run `claude mcp add --transport http pancakemaker <address>` with the address you copied. Start `claude` in the same folder, type `/mcp`, choose **pancakemaker** and sign in. It works only in that folder. See [Claude Code's guide](https://code.claude.com/docs/en/mcp).
 5. Your AI app opens a Pancakemaker page. Check the app's name and where access will be sent. Go on only if you just started this yourself.
 6. Choose what the app can do. **Read only** is selected: it can see your expenses, totals and receipts. **Read and edit** also lets it add, change and delete them.
 7. Enter your Pancakemaker email and a sign-in code. To get a code, choose **Show a sign-in code** under **AI connection**, or **Email me a code** if the page offers it. A code works once and lasts 15 minutes.
 8. Choose **Connect**.
 
-Start with **Read only** if you're not sure. To change it later, disconnect the app and connect it again.
+Start with **Read only** if you're not sure.
 
 A connected AI, and the company that runs it, can see the expenses and receipts it reads.
+
+### Connect it again
+
+To change what an app can do, disconnect it in Pancakemaker, then sign in again from the app and make the other choice.
+
+- **Claude Code:** type `/mcp`, choose **pancakemaker** and sign in from its menu. If it doesn't offer that, choose **Clear authentication** first.
+- **Other apps:** look for a way to connect or sign in again where the app lists its connectors. If there is none, remove Pancakemaker there and add the address again.
+
+An AI can't continue or undo a batch from before, because that belongs to the earlier connection. You still can undo it.
 
 ### Check, undo and disconnect
 
@@ -80,7 +91,7 @@ The description of each tool has the details. These are the rules that matter mo
 - If you can't send files, give the person the `page` from the answer. They open it, signed in to the same account, and add all the files at once. Each goes to its expense by file name, and the page asks about names that aren't clear. It makes photos smaller by itself.
 - Files can arrive for 30 days. To see what is missing, call `list_activity` with the batch and read `waiting`. For new links, repeat the call.
 - An expense that already has a receipt is refused unless you set `extra`. Use that only for one more receipt, not to try again.
-- For receipts that are already in Pancakemaker but not on an expense, use `list_receipts`, `get_receipt` and `link_receipt`.
+- Before you ask for files, call `list_receipts`. It shows receipts that are already in Pancakemaker but not on an expense. Look at them with `get_receipt`, and put them on an expense with `link_receipt`.
 
 ### Limits
 
@@ -95,11 +106,11 @@ The description of each tool has the details. These are the rules that matter mo
 | Undo by the AI                              | 24 hours, same connection                      |
 | Undo by the person                          | 90 days                                        |
 
-Each expense added, changed or deleted is one change, and so is each receipt file asked for. Log entries matter only for jobs with many tags or receipts: each expense, tag and receipt counts as one, and a new tag as one more. Reading counts as calls too. The day starts at midnight UTC.
+Each expense added, changed or deleted is one change. So is each new category, each receipt file asked for, and each receipt linked or removed. Log entries matter only for jobs with many tags or receipts: each expense, tag and receipt counts as one, and a new tag as one more. Reading counts as calls too. The day starts at midnight UTC. If an account has more than 30,000 synced changes, or very large ones, a connected AI may not be able to read it.
 
 ### Moving from Wave
 
-[Leaving Wave](./leaving-wave.md) has the steps for moving expenses and receipts from Wave with a connected AI.
+[Leaving Wave](https://pancakemaker.com/leaving-wave.md) has the steps for moving expenses and receipts from Wave with a connected AI.
 
 ## Import using your own AI
 
