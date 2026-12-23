@@ -1,0 +1,373 @@
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { formatAdded } from '@pancakemaker/ledger/format'
+import {
+  getAiChanges,
+  undoAiBatch,
+  whatToDo,
+  type AiBatch,
+  type AiUndoResult,
+  type AskAi,
+} from '../sync/ai-api'
+import { useSync } from '../sync/SyncContext'
+import { AiBatchChanges } from './AiBatchChanges'
+import { Button } from './Button'
+import { Card } from './Card'
+import { Modal } from './Modal'
+
+const TOUCH_TARGET = 'min-h-11 shrink-0'
+const NOTE = 'mt-1 text-xs text-text-secondary'
+
+const countChanges = (count: number): string => (count === 1 ? '1 change' : `${count} changes`)
+
+interface UndoDialogProps {
+  batch: AiBatch
+  hasNewerToUndo: boolean
+  busy: boolean
+  problem: string | null
+  onClose: () => void
+  onUndo: () => void
+}
+
+function UndoDialog({
+  batch,
+  hasNewerToUndo,
+  busy,
+  problem,
+  onClose,
+  onUndo,
+}: UndoDialogProps): ReactNode {
+  const count = countChanges(batch.not_undone)
+  return (
+    <Modal open onClose={onClose} title="Undo changes" busy={busy}>
+      <div className="space-y-3 text-sm text-text-secondary [overflow-wrap:anywhere]">
+        <p className="text-text-primary">
+          {batch.undone_at ? `Undo the ${count}` : `Undo ${count}`} by <bdi>{batch.app}</bdi>
+          {batch.undone_at && ' that were kept'}?
+        </p>
+        <p>
+          <bdi>{batch.summary}</bdi>
+        </p>
+        <p>What was changed or deleted since then is kept. You’ll see a list of it.</p>
+        {hasNewerToUndo && (
+          <p>Newer batches are best undone first, because changes they made are kept.</p>
+        )}
+      </div>
+      {problem && (
+        <p role="alert" className="mt-3 text-sm text-red-400">
+          {problem}
+        </p>
+      )}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" className={TOUCH_TARGET} disabled={busy} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="danger" className={TOUCH_TARGET} disabled={busy} onClick={onUndo}>
+          {busy ? 'Undoing…' : 'Undo'}
+        </Button>
+      </div>
+    </Modal>
+  )
+}
+
+type Answer =
+  | { kind: 'undone'; result: AiUndoResult }
+  | { kind: 'refused'; reason: string }
+  | { kind: 'gone' }
+  | { kind: 'unsure' }
+
+// A list can load while an undo is under way, so the batch it was sent for may not be the one
+// shown when the answer came. That one is out of date until the batch is loaded again.
+type Outcome = Answer & { sentFor: AiBatch; outOfDate: AiBatch }
+
+function describeAnswer(answer: Answer): string {
+  if (answer.kind === 'unsure') {
+    return 'The server didn’t confirm the undo.'
+  }
+  if (answer.kind === 'gone') {
+    return 'The server no longer has this batch, so it can’t be undone. You can still change its expenses yourself.'
+  }
+  if (answer.kind === 'refused') return `Couldn’t undo. ${answer.reason}.`
+  const { undone, kept } = answer.result
+  const lead = undone === 0 ? 'Nothing was undone.' : `${countChanges(undone)} undone.`
+  return kept.length > 0 ? `${lead} This was kept:` : lead
+}
+
+const wasUndoneSince = (before: AiBatch, now: AiBatch): boolean =>
+  now.undone_at !== before.undone_at || now.not_undone < before.not_undone
+
+const LEAD_COLORS: Record<Answer['kind'], string> = {
+  undone: 'text-text-primary',
+  refused: 'text-red-400',
+  gone: 'text-red-400',
+  unsure: 'text-neon-amber',
+}
+
+function UndoResultDetails({ result }: { result: AiUndoResult }): ReactNode {
+  const { kept, receipts_erased: erased } = result
+  return (
+    <>
+      {kept.length > 0 && (
+        <ul aria-label="Kept" className="mt-2 space-y-2">
+          {kept.map(({ type, id, name, reason }) => (
+            <li key={`${type}-${id}`} className="text-sm text-text-primary">
+              {type === 'category' && <span className="text-text-secondary">Category </span>}
+              <bdi>{name}</bdi>
+              <span className="block text-xs text-text-secondary">{reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {erased > 0 && (
+        <p className="mt-2 text-xs text-text-secondary">
+          {erased === 1 ? '1 receipt' : `${erased} receipts`} couldn’t be restored. A removed
+          receipt is erased after 30 days.
+        </p>
+      )}
+    </>
+  )
+}
+
+type SyncStep = 'none' | 'syncing' | 'waiting' | 'synced'
+
+const SYNC_NOTES: Record<SyncStep, string | null> = {
+  none: null,
+  syncing: 'Syncing this device…',
+  waiting: 'The undo is saved. It reaches this device when it syncs.',
+  synced: 'This device is up to date.',
+}
+
+interface AiBatchCardProps {
+  batch: AiBatch
+  hasNewerToUndo: boolean
+  ask: AskAi
+  onUndoAnswered: () => void
+  onReloaded: (batch: AiBatch) => void
+}
+
+export function AiBatchCard({
+  batch,
+  hasNewerToUndo,
+  ask,
+  onUndoAnswered,
+  onReloaded,
+}: AiBatchCardProps): ReactNode {
+  const { status, forceSync } = useSync()
+  const [isOpen, setIsOpen] = useState(false)
+  const [isAsking, setIsAsking] = useState(false)
+  const [isSending, setIsSending] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [isChecking, setIsChecking] = useState(false)
+  const [checkFailed, setCheckFailed] = useState(false)
+  const [syncStep, setSyncStep] = useState<SyncStep>('none')
+  const [focuses, setFocuses] = useState(0)
+  const latest = useRef(batch)
+  const sending = useRef(false)
+  const lead = useRef<HTMLParagraphElement>(null)
+  const summaryId = useId()
+
+  const isOutOfDate = outcome !== null && outcome.outOfDate === batch
+  const isRechecked = outcome?.kind === 'unsure' && !isOutOfDate
+  const foundUndone = isRechecked && wasUndoneSince(outcome.sentFor, batch)
+
+  useEffect(() => {
+    latest.current = batch
+  }, [batch])
+
+  const syncAfterUndo = useCallback(async (): Promise<void> => {
+    setSyncStep('syncing')
+    await forceSync()
+    setSyncStep('waiting')
+  }, [forceSync])
+
+  useEffect(() => {
+    if (foundUndone) void syncAfterUndo()
+  }, [foundUndone, syncAfterUndo])
+
+  // Kept once it's reached, because later syncs have nothing to do with this undo.
+  const reachedStep = syncStep === 'waiting' && status === 'synced' ? 'synced' : syncStep
+  useEffect(() => setSyncStep(reachedStep), [reachedStep])
+
+  // The dialog and the button that had focus are gone by now.
+  useEffect(() => {
+    if (focuses > 0) lead.current?.focus()
+  }, [focuses])
+
+  const outcomeOf = (answer: Answer): Outcome => ({
+    ...answer,
+    sentFor: batch,
+    outOfDate: latest.current,
+  })
+
+  const focusLead = (): void => setFocuses((count) => count + 1)
+
+  async function check(): Promise<void> {
+    setIsChecking(true)
+    setCheckFailed(false)
+    const result = await ask(() => getAiChanges(batch.id))
+    if (!result) return
+    setIsChecking(false)
+    if (result.success) onReloaded(result.data.batch)
+    else if (result.status === 404) setOutcome(outcomeOf({ kind: 'gone' }))
+    else setCheckFailed(true)
+  }
+
+  async function checkAgain(): Promise<void> {
+    await check()
+    focusLead()
+  }
+
+  function showAnswer(answer: Answer): void {
+    onUndoAnswered()
+    setOutcome(outcomeOf(answer))
+    setSyncStep('none')
+    setIsAsking(false)
+    focusLead()
+    if (answer.kind !== 'gone') void check()
+  }
+
+  async function sendUndo(): Promise<void> {
+    const result = await ask(() => undoAiBatch(batch.id))
+    if (!result) return
+    if (result.success) {
+      showAnswer({ kind: 'undone', result: result.data })
+      if (result.data.undone > 0) void syncAfterUndo()
+    } else if (result.status === 401) {
+      setProblem(`Nothing was undone. ${whatToDo(result)}`)
+    } else if (result.status === 404) {
+      showAnswer({ kind: 'gone' })
+    } else if (result.status === 409) {
+      showAnswer({ kind: 'refused', reason: result.error })
+    } else {
+      showAnswer({ kind: 'unsure' })
+    }
+  }
+
+  async function undo(): Promise<void> {
+    if (sending.current) return
+    if (!navigator.onLine) {
+      setProblem('You’re offline. Connect to the internet, then try again.')
+      return
+    }
+    sending.current = true
+    setIsSending(true)
+    setProblem(null)
+    await sendUndo()
+    sending.current = false
+    setIsSending(false)
+  }
+
+  function openDialog(): void {
+    setProblem(null)
+    setIsAsking(true)
+  }
+
+  const isGone = outcome?.kind === 'gone' && isOutOfDate
+  const canCheckAgain = isOutOfDate && !isGone && !isChecking
+  const canUndo = batch.can_undo && !isGone && !canCheckAgain
+  const isTooOld = !batch.can_undo && batch.not_undone > 0
+  const news = [
+    isOutOfDate && outcome.kind === 'unsure' && 'This batch may have been undone.',
+    isChecking && outcome?.kind === 'unsure' && 'Checking…',
+    isRechecked &&
+      (foundUndone
+        ? 'Checked again: it was undone.'
+        : 'Checked again: it isn’t undone. You can try again.'),
+    isOutOfDate &&
+      checkFailed &&
+      'Couldn’t load this batch again. Check it again before you undo anything.',
+    SYNC_NOTES[reachedStep],
+  ].filter(Boolean)
+
+  return (
+    <Card>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <h2 id={summaryId} className="text-sm text-text-primary">
+            <bdi>{batch.summary}</bdi>
+          </h2>
+          <p className={NOTE}>
+            <bdi>{batch.app}</bdi> · <span>{formatAdded(batch.created_at)}</span>
+          </p>
+        </div>
+        {canUndo && (
+          <Button
+            variant="secondary"
+            className={TOUCH_TARGET}
+            aria-describedby={summaryId}
+            disabled={isSending || isChecking}
+            onClick={openDialog}
+          >
+            {batch.undone_at ? 'Undo the rest' : 'Undo'}
+          </Button>
+        )}
+        {canCheckAgain && (
+          <Button
+            variant="secondary"
+            className={TOUCH_TARGET}
+            aria-describedby={summaryId}
+            onClick={() => void checkAgain()}
+          >
+            Check again
+          </Button>
+        )}
+      </div>
+      {batch.undone_at && (
+        <p className={NOTE}>
+          {`Undone ${formatAdded(batch.undone_at)}`}
+          {batch.not_undone > 0 &&
+            ` · ${countChanges(batch.not_undone)} ${batch.not_undone === 1 ? 'was' : 'were'} kept`}
+        </p>
+      )}
+      {isTooOld && <p className={NOTE}>This is over 90 days old, so it can’t be undone.</p>}
+      {outcome && (
+        <div className="mt-3 rounded-md border border-border-dim bg-bg-secondary p-3 [overflow-wrap:anywhere]">
+          <p
+            ref={lead}
+            tabIndex={-1}
+            className={`text-sm focus-visible:outline-neon-cyan ${LEAD_COLORS[outcome.kind]}`}
+          >
+            {describeAnswer(outcome)}
+          </p>
+          {outcome.kind === 'undone' && <UndoResultDetails result={outcome.result} />}
+          <div role="status" className="text-xs text-text-secondary">
+            {news.map((line) => (
+              <p key={String(line)} className="mt-2">
+                {line}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-describedby={summaryId}
+        onClick={() => setIsOpen(!isOpen)}
+        className="-mb-2 mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm text-neon-cyan hover:underline"
+      >
+        {countChanges(batch.changes)}
+        <span aria-hidden="true" className="font-mono text-xs">
+          {isOpen ? '−' : '+'}
+        </span>
+      </button>
+      {isOpen && (
+        <AiBatchChanges
+          key={`${batch.changes}-${batch.not_undone}-${batch.undone_at}`}
+          batchId={batch.id}
+          ask={ask}
+        />
+      )}
+      {isAsking && (
+        <UndoDialog
+          batch={batch}
+          hasNewerToUndo={hasNewerToUndo}
+          busy={isSending}
+          problem={problem}
+          onClose={() => setIsAsking(false)}
+          onUndo={() => void undo()}
+        />
+      )}
+    </Card>
+  )
+}

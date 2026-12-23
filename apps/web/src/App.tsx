@@ -7,6 +7,7 @@ import { RouteView } from './views/RouteView'
 import { PanelDetail } from './views/PanelDetail'
 import { CategoryDetail } from './views/CategoryDetail'
 import { Settings } from './views/Settings'
+import { AiActivity } from './views/AiActivity'
 import { Upcoming } from './views/Upcoming'
 import { Lenses } from './views/Lenses'
 import { Lens } from './views/Lens'
@@ -105,6 +106,7 @@ export function App() {
           />
           <Route path="/receipts" element={<Receipts />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/settings/ai-activity" element={<AiActivity />} />
         </Route>
         <Route path="/auth/login" element={<Login />} />
         <Route path="/auth/verify" element={<AuthVerify />} />

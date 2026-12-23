@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { Card } from './Card'
 import { Button } from './Button'
 import { Modal } from './Modal'
 import { SignInCodePanel } from './SignInCodePanel'
 import { useSync } from '../sync/SyncContext'
-import { getStoredToken, getStoredUserEmail } from '../sync/api-client'
+import { getStoredToken, getStoredUserEmail, isSignedInAs } from '../sync/api-client'
 import {
   AI_OFF,
   disconnectAi,
@@ -15,9 +16,6 @@ import {
 
 const COPIED_MS = 2000
 const TOUCH_TARGET = 'min-h-11 shrink-0'
-
-const isSignedInAs = (email: string): boolean =>
-  getStoredToken() !== null && getStoredUserEmail() === email
 
 const formatDay = (iso: string): string =>
   new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
@@ -221,8 +219,8 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
         AI connection
       </h2>
       <p className="mt-2 text-xs text-text-muted">
-        Connect your own AI app, such as Claude, to ask about your expenses. Add this address in the
-        app:
+        Connect your own AI app, such as Claude, to ask about your expenses, or to change them if
+        you allow it. Add this address in the app:
       </p>
       <Address address={loaded.address} />
       <p className="mt-2 text-xs text-text-muted">
@@ -260,6 +258,12 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
           ))}
         </ul>
       )}
+      <Link
+        to="/settings/ai-activity"
+        className="mt-3 flex min-h-11 items-center justify-between gap-3 border-t border-border-dim pt-3 text-sm text-neon-cyan hover:underline"
+      >
+        AI activity <span aria-hidden="true">→</span>
+      </Link>
       {asking && (
         <DisconnectDialog
           key={asking.id}

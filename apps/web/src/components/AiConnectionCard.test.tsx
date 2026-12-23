@@ -363,7 +363,7 @@ describe('AiConnectionCard address', () => {
     expect(await screen.findByText(ADDRESS)).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Connect your own AI app, such as Claude, to ask about your expenses. Add this address in the app:',
+        'Connect your own AI app, such as Claude, to ask about your expenses, or to change them if you allow it. Add this address in the app:',
       ),
     ).toBeInTheDocument()
     expect(
@@ -497,6 +497,23 @@ describe('AiConnectionCard connections', () => {
 
     // #then
     expect(await screen.findByText('No AI apps connected yet.')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['an app is connected', [connection()]],
+    ['no app is connected', []],
+  ])('leads to the AI activity when %s', async (_name, connections) => {
+    // #given
+    server.list = listing(...connections)
+
+    // #when
+    renderCard()
+
+    // #then
+    expect(await screen.findByRole('link', { name: 'AI activity' })).toHaveAttribute(
+      'href',
+      '/settings/ai-activity',
+    )
   })
 
   it('shows each app’s name, access and dates', async () => {
