@@ -96,7 +96,7 @@ describe('AiLedger', () => {
     await Promise.all([
       ledger.overview(PERSON),
       ledger.search(PERSON, {}),
-      ledger.totals(PERSON, { groupBy: 'month' }),
+      ledger.totals(PERSON, { group_by: 'month' }),
       ledger.trayReceipts(PERSON),
     ])
 

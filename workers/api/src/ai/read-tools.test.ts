@@ -110,10 +110,10 @@ describe('the read tools', () => {
   it.each([
     ['search_expenses', { limit: 101 }, 'limit'],
     ['search_expenses', { route: 'holiday' }, 'route'],
-    ['search_expenses', { hasReceipt: 'yes' }, 'hasReceipt'],
+    ['search_expenses', { has_receipt: 'yes' }, 'has_receipt'],
     ['search_expenses', { category: 'Coffee' }, 'category'],
-    ['get_totals', { groupBy: 'week' }, 'groupBy'],
-    ['get_totals', {}, 'groupBy'],
+    ['get_totals', { group_by: 'week' }, 'group_by'],
+    ['get_totals', {}, 'group_by'],
     ['get_receipt', {}, 'id'],
     ['list_receipts', { limit: 0 }, 'limit'],
   ])('%s refuses %j and names %s', async (name, args, field) => {
@@ -232,9 +232,9 @@ describe('search_expenses, get_totals and list_receipts', () => {
     [
       'search_expenses',
       'search',
-      { from: '2026-10-01', minAmount: '5', hasReceipt: false, limit: 10 },
+      { from: '2026-10-01', min_amount: '5', has_receipt: false, limit: 10 },
     ],
-    ['get_totals', 'totals', { groupBy: 'category', route: 'business' }],
+    ['get_totals', 'totals', { group_by: 'category', route: 'business' }],
     ['list_receipts', 'trayReceipts', { limit: 5 }],
   ] as const)('%s passes its input on and returns the answer', async (name, method, args) => {
     // #given

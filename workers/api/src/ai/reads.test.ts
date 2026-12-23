@@ -133,19 +133,19 @@ describe('searchExpenses', () => {
     ['from', { from: '2026-10-15' }, ['Paper', 'Train']],
     ['to', { to: '2026-10-05' }, ['Coffee', 'Lunch']],
     ['text', { text: 'RAI' }, ['Train']],
-    ['minAmount', { minAmount: '18.00' }, ['Lunch', 'Train']],
-    ['maxAmount', { maxAmount: '12' }, ['Coffee', 'Paper']],
+    ['min_amount', { min_amount: '18.00' }, ['Lunch', 'Train']],
+    ['max_amount', { max_amount: '12' }, ['Coffee', 'Paper']],
     ['currency', { currency: 'eur' }, ['Train']],
     ['route', { route: 'business' }, ['Paper']],
     ['tag', { tag: 'TRIP' }, ['Coffee']],
     ['tag written with a +', { tag: '+Trip' }, ['Coffee']],
     ['a bare +', { tag: '+' }, []],
     ['from and to on one day', { from: '2026-10-05', to: '2026-10-05' }, ['Lunch']],
-    ['equal minAmount and maxAmount', { minAmount: '18', maxAmount: '18.00' }, ['Lunch']],
-    ['hasReceipt true', { hasReceipt: true }, ['Lunch']],
-    ['hasReceipt false', { hasReceipt: false }, ['Coffee', 'Paper', 'Train']],
+    ['equal min_amount and max_amount', { min_amount: '18', max_amount: '18.00' }, ['Lunch']],
+    ['has_receipt true', { has_receipt: true }, ['Lunch']],
+    ['has_receipt false', { has_receipt: false }, ['Coffee', 'Paper', 'Train']],
     ['from and to', { from: '2026-10-01', to: '2026-10-31' }, ['Lunch', 'Train']],
-    ['route and maxAmount', { route: 'personal', maxAmount: '18' }, ['Coffee', 'Lunch']],
+    ['route and max_amount', { route: 'personal', max_amount: '18' }, ['Coffee', 'Lunch']],
     [
       'empty text filters',
       { text: '', tag: '', from: '', cursor: '' },
@@ -165,8 +165,8 @@ describe('searchExpenses', () => {
     const panel = await panelId('business')
 
     // #when
-    const byCategory = await found({ categoryId: category })
-    const byPanel = await found({ panelId: panel })
+    const byCategory = await found({ category_id: category })
+    const byPanel = await found({ panel_id: panel })
 
     // #then
     expect(byCategory).toEqual(['Paper'])
@@ -278,14 +278,14 @@ describe('searchExpenses', () => {
         text: Array(16).fill(everyFormDiffers).join(' '),
         from: '2026-01-01',
         to: '2026-12-31',
-        minAmount: '1',
-        maxAmount: '2',
+        min_amount: '1',
+        max_amount: '2',
         currency: 'USD',
-        categoryId: 'c',
-        panelId: 'p',
+        category_id: 'c',
+        panel_id: 'p',
         route: 'personal',
         tag: 'trip',
-        hasReceipt: true,
+        has_receipt: true,
         cursor: '2026-10-05|x',
       })
 
@@ -397,7 +397,7 @@ describe('searchExpenses', () => {
 
     // #then
     expect(await found()).toHaveLength(4)
-    const { groups } = await getTotals(db, { groupBy: 'route' })
+    const { groups } = await getTotals(db, { group_by: 'route' })
     expect(groups.reduce((sum, group) => sum + group.count, 0)).toBe(4)
   })
 
@@ -408,7 +408,7 @@ describe('searchExpenses', () => {
     await addReceipt('receipt-power', `${original.id}:2026-09-05`)
 
     // #when
-    const page = await searchExpenses(db, { text: 'Power', hasReceipt: true })
+    const page = await searchExpenses(db, { text: 'Power', has_receipt: true })
 
     // #then
     expect(page.expenses).toMatchObject([
@@ -423,8 +423,8 @@ describe('searchExpenses', () => {
     await changeReceipt(db, userId, 'receipt-dinner', { deleted_at: '2026-10-06T10:00:00.000Z' })
 
     // #when
-    const withReceipt = await found({ text: 'Dinner', hasReceipt: true })
-    const page = await searchExpenses(db, { text: 'Dinner', hasReceipt: false })
+    const withReceipt = await found({ text: 'Dinner', has_receipt: true })
+    const page = await searchExpenses(db, { text: 'Dinner', has_receipt: false })
 
     // #then
     expect(withReceipt).toEqual([])
@@ -445,8 +445,8 @@ describe('searchExpenses', () => {
   it.each<[string, ExpenseFilter]>([
     ['from', { from: '2026-02-30' }],
     ['to', { to: '10/05/2026' }],
-    ['minAmount', { minAmount: '1.234' }],
-    ['maxAmount', { maxAmount: 'ten' }],
+    ['min_amount', { min_amount: '1.234' }],
+    ['max_amount', { max_amount: 'ten' }],
     ['route', { route: 'other' as Route }],
     ['limit', { limit: 0 }],
     ['limit', { limit: 101 }],
@@ -454,7 +454,7 @@ describe('searchExpenses', () => {
     ['cursor', { cursor: 'nonsense' }],
     ['cursor', { cursor: '2026-10-05|' }],
     ['from', { from: '2026-10-02', to: '2026-10-01' }],
-    ['minAmount', { minAmount: '2', maxAmount: '1.99' }],
+    ['min_amount', { min_amount: '2', max_amount: '1.99' }],
   ])('refuses a bad %s', async (field, filter) => {
     // #when
     const search = searchExpenses(db, filter)
@@ -480,7 +480,7 @@ describe('getTotals', () => {
     await add({ date: '2026-10-03', amount: 300, currency: 'EUR' })
 
     // #when
-    const result = await getTotals(db, { groupBy: 'month' })
+    const result = await getTotals(db, { group_by: 'month' })
 
     // #then
     const month = { id: null, route: null, count: 1 }
@@ -502,7 +502,7 @@ describe('getTotals', () => {
     await add({ categoryId: business, amount: 200 }, 'business')
 
     // #when
-    const groups = await totals({ groupBy: 'category' })
+    const groups = await totals({ group_by: 'category' })
 
     // #then
     expect(groups).toHaveLength(2)
@@ -534,7 +534,7 @@ describe('getTotals', () => {
     await add({ amount: 200 }, 'business')
 
     // #when
-    const groups = await totals({ groupBy: 'panel' })
+    const groups = await totals({ group_by: 'panel' })
 
     // #then
     expect(groups.map(({ key, route, total }) => [key, route, total]).sort()).toEqual([
@@ -550,7 +550,7 @@ describe('getTotals', () => {
     await add({ amount: 400, date: '2025-01-01' })
 
     // #when
-    const groups = await totals({ groupBy: 'route', from: '2026-01-01', to: '2026-12-31' })
+    const groups = await totals({ group_by: 'route', from: '2026-01-01', to: '2026-12-31' })
 
     // #then
     const shared = { id: null, currency: 'USD', count: 1 }
@@ -566,7 +566,7 @@ describe('getTotals', () => {
     await add({ amount: 200 }, 'business')
 
     // #when
-    const groups = await totals({ groupBy: 'month', route: 'business' })
+    const groups = await totals({ group_by: 'month', route: 'business' })
 
     // #then
     expect(groups).toMatchObject([{ total: '2.00', count: 1 }])
@@ -579,7 +579,7 @@ describe('getTotals', () => {
     await add({ description: 'Untagged' })
 
     // #when
-    const result = await getTotals(db, { groupBy: 'tag' })
+    const result = await getTotals(db, { group_by: 'tag' })
 
     // #then
     const shared = { id: null, route: null, currency: 'USD', total: '9.00', count: 1 }
@@ -604,7 +604,7 @@ describe('getTotals', () => {
     ])
 
     // #when
-    const groups = await totals({ groupBy: 'tag' })
+    const groups = await totals({ group_by: 'tag' })
 
     // #then
     expect(groups).toMatchObject([{ key: 'trip', total: '9.00', count: 1 }])
@@ -615,7 +615,7 @@ describe('getTotals', () => {
     for (let i = 0; i < 300; i++) await add({ amount: 10 })
 
     // #when
-    const groups = await totals({ groupBy: 'month' })
+    const groups = await totals({ group_by: 'month' })
 
     // #then
     expect(groups).toMatchObject([{ total: '30.00', count: 300 }])
@@ -642,7 +642,7 @@ describe('getTotals', () => {
     const range = { from: '2026-07-01', to: '2026-11-30' }
 
     // #when
-    const groups = await totals({ groupBy: 'category', ...range })
+    const groups = await totals({ group_by: 'category', ...range })
     const expenses = await everything({ ...range, limit: 7 })
 
     // #then
@@ -659,10 +659,10 @@ describe('getTotals', () => {
   })
 
   it.each<[string, TotalsQuery]>([
-    ['from', { groupBy: 'month', from: '2026-13-01' }],
-    ['from', { groupBy: 'month', from: '2026-10-02', to: '2026-10-01' }],
-    ['route', { groupBy: 'month', route: 'other' as Route }],
-    ['groupBy', { groupBy: 'toString' as TotalsQuery['groupBy'] }],
+    ['from', { group_by: 'month', from: '2026-13-01' }],
+    ['from', { group_by: 'month', from: '2026-10-02', to: '2026-10-01' }],
+    ['route', { group_by: 'month', route: 'other' as Route }],
+    ['group_by', { group_by: 'toString' as TotalsQuery['group_by'] }],
   ])('refuses a bad %s', async (field, query) => {
     // #when
     const result = getTotals(db, query)
@@ -908,7 +908,7 @@ describe('a copy with nothing synced', () => {
   it.each<[string, (empty: Database) => Promise<unknown>]>([
     ['getOverview', getOverview],
     ['searchExpenses', (empty) => searchExpenses(empty, {})],
-    ['getTotals', (empty) => getTotals(empty, { groupBy: 'month' })],
+    ['getTotals', (empty) => getTotals(empty, { group_by: 'month' })],
     ['listTrayReceipts', (empty) => listTrayReceipts(empty)],
     ['getReceiptDetails', (empty) => getReceiptDetails(empty, 'receipt')],
   ])('makes %s say so', async (_name, read) => {

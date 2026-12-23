@@ -21,14 +21,14 @@ export interface ExpenseFilter {
   from?: string
   to?: string
   text?: string
-  minAmount?: string
-  maxAmount?: string
+  min_amount?: string
+  max_amount?: string
   currency?: string
-  categoryId?: string
-  panelId?: string
+  category_id?: string
+  panel_id?: string
   route?: RouteType
   tag?: string
-  hasReceipt?: boolean
+  has_receipt?: boolean
   cursor?: string
   limit?: number
 }
@@ -61,7 +61,7 @@ export interface TotalsQuery {
   from?: string
   to?: string
   route?: RouteType
-  groupBy: TotalsGroup
+  group_by: TotalsGroup
 }
 
 export interface TotalsRow {
@@ -183,10 +183,10 @@ function amountRange(
   min: string | undefined,
   max: string | undefined,
 ): [number | undefined, number | undefined] {
-  const low = amountValue('minAmount', min)
-  const high = amountValue('maxAmount', max)
+  const low = amountValue('min_amount', min)
+  const high = amountValue('max_amount', max)
   if (low !== undefined && high !== undefined && low > high) {
-    throw new InvalidFilterError('minAmount must not be more than maxAmount')
+    throw new InvalidFilterError('min_amount must not be more than max_amount')
   }
   return [low, high]
 }
@@ -327,10 +327,10 @@ type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipt
 }
 
 function searchConditions(filter: ExpenseFilter): Condition[] {
-  const { hasReceipt } = filter
+  const hasReceipt = filter.has_receipt
   const cursor = cursorValue(filter.cursor, EXPENSE_CURSOR)
   const [from, to] = dateRange(filter.from, filter.to)
-  const [minAmount, maxAmount] = amountRange(filter.minAmount, filter.maxAmount)
+  const [minAmount, maxAmount] = amountRange(filter.min_amount, filter.max_amount)
   return [
     [from, 'e.date >= ?'],
     [to, 'e.date <= ?'],
@@ -338,8 +338,8 @@ function searchConditions(filter: ExpenseFilter): Condition[] {
     [minAmount, 'e.amount >= ?'],
     [maxAmount, 'e.amount <= ?'],
     [given(filter.currency)?.toUpperCase(), 'e.currency = ?'],
-    [given(filter.categoryId), 'e.category_id = ?'],
-    [given(filter.panelId), 'e.panel_id = ?'],
+    [given(filter.category_id), 'e.category_id = ?'],
+    [given(filter.panel_id), 'e.panel_id = ?'],
     [routeValue(filter.route), 'r.type = ?'],
     [
       // SQLite's LOWER leaves accented capitals alone, and tags are saved in lower case.
@@ -488,10 +488,10 @@ const GROUPS: Record<TotalsGroup, { key: string; id?: string; route?: string; jo
 
 export async function getTotals(db: Database, query: TotalsQuery): Promise<Totals> {
   await requireSynced(db)
-  if (!Object.hasOwn(GROUPS, query.groupBy)) {
-    throw new InvalidFilterError(`groupBy must be one of ${Object.keys(GROUPS).join(', ')}`)
+  if (!Object.hasOwn(GROUPS, query.group_by)) {
+    throw new InvalidFilterError(`group_by must be one of ${Object.keys(GROUPS).join(', ')}`)
   }
-  const group = GROUPS[query.groupBy]
+  const group = GROUPS[query.group_by]
   const [from, to] = dateRange(query.from, query.to)
   const where = liveWhere([
     [from, 'e.date >= ?'],
@@ -510,7 +510,7 @@ export async function getTotals(db: Database, query: TotalsQuery): Promise<Total
   )
   return {
     groups: rows.map((row) => ({ ...row, total: toDecimal(row.total) })),
-    overlapping: query.groupBy === 'tag',
+    overlapping: query.group_by === 'tag',
   }
 }
 

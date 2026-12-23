@@ -64,20 +64,20 @@ const searchInput = z.strictObject({
         'searched, not categories, panels, tags or receipts. Capital letters usually don’t ' +
         'matter, but accents do: cafe doesn’t find café.',
     ),
-  minAmount: z
+  min_amount: z
     .string()
     .optional()
     .describe('Smallest amount, like 12.50. Set currency too, because amounts aren’t converted.'),
-  maxAmount: z
+  max_amount: z
     .string()
     .optional()
     .describe('Largest amount, like 12.50. Set currency too, because amounts aren’t converted.'),
   currency: z.string().optional().describe('Currency code, like USD.'),
-  categoryId: z.string().optional().describe('ID of a category from get_overview.'),
-  panelId: z.string().optional().describe('ID of a panel from get_overview.'),
+  category_id: z.string().optional().describe('ID of a category from get_overview.'),
+  panel_id: z.string().optional().describe('ID of a panel from get_overview.'),
   route: route.describe('Only personal or only business expenses.'),
   tag: z.string().optional().describe('One tag, with or without the +.'),
-  hasReceipt: z
+  has_receipt: z
     .boolean()
     .optional()
     .describe('true for expenses with a receipt, false for those without one.'),
@@ -86,7 +86,7 @@ const searchInput = z.strictObject({
 })
 
 const totalsInput = z.strictObject({
-  groupBy: z
+  group_by: z
     .enum(['month', 'category', 'panel', 'tag', 'route'])
     .describe('What to add up by. Each group has one row per currency.'),
   from: date.describe('First date to include, like 2026-01-01.'),
