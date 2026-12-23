@@ -155,7 +155,7 @@ Undo needs a connection, because it runs on the server. The app syncs straight a
 - The person's ID comes only from the verified token, never from a tool's input.
 - Text in expenses and receipts could contain instructions meant for the AI. The tools label it as data. The real protection is that the tools can't reach other people's data, can't erase anything for good, and leave a record that can be undone.
 - Access is checked when a call arrives, when its turn comes, and in the write that saves it. After a disconnect nothing is saved, also from a call that was waiting. The person's own Undo needs no connection.
-- Limits: 100 items per call; 1,000 changes and 5,000 log entries per batch; 2,000 changes, 10,000 log entries and 5,000 calls per person a day. An expense is one log entry, each tag put on it or taken off is one, and a new tag is one more. Undo isn't counted.
+- Limits: 100 items per call; 1,000 changes and 5,000 log entries per batch; 2,000 changes, 10,000 log entries and 5,000 calls per person a day. An expense is one log entry, each tag put on it or taken off is one, a new tag is one more, and each receipt attached or removed is one. Undo isn't counted.
 - Logs hold tool names, counts and errors. They never hold descriptions, amounts or receipts.
 
 ## When something fails
