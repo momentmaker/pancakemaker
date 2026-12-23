@@ -68,19 +68,26 @@ interface Undoing extends UndoContext {
   erasedReceipts: Set<string>
 }
 
+// With the first expense of a series, its deleted charges go for good from every category.
+async function deletedWith(db: Database, categories: string[]): Promise<string[]> {
+  const rows = await db.query<{ id: string }>(
+    `WITH going AS (SELECT value FROM json_each(?))
+     SELECT id FROM expenses WHERE deleted_at IS NOT NULL AND (
+       category_id IN going
+       OR source_expense_id IN (SELECT id FROM expenses WHERE category_id IN going)
+     )`,
+    [JSON.stringify(categories)],
+  )
+  return rows.map((row) => row.id)
+}
+
 /** The deleted expenses that would go for good with the categories a batch added. */
 export async function deletedInAddedCategories(
   db: Database,
   changes: StoredChange[],
 ): Promise<string[]> {
   const categories = changes.filter(({ table }) => table === 'categories').map(({ id }) => id)
-  if (categories.length === 0) return []
-  const rows = await db.query<{ id: string }>(
-    `SELECT id FROM expenses
-     WHERE deleted_at IS NOT NULL AND category_id IN (SELECT value FROM json_each(?))`,
-    [JSON.stringify(categories)],
-  )
-  return rows.map((row) => row.id)
+  return categories.length === 0 ? [] : deletedWith(db, categories)
 }
 
 async function currentName(tx: Database, change: StoredChange): Promise<string> {
@@ -244,12 +251,12 @@ async function undoCategory(
   const current = await readCategory(tx, id)
   if (!current) return 'already_gone'
   if (current.name !== after.name || current.color !== after.color) return { kept: CHANGED_LATER }
-  const expenses = await tx.query<{ id: string; deleted_at: string | null }>(
-    'SELECT id, deleted_at FROM expenses WHERE category_id = ?',
+  const live = await tx.query(
+    'SELECT 1 FROM expenses WHERE category_id = ? AND deleted_at IS NULL LIMIT 1',
     [id],
   )
-  if (expenses.some((expense) => expense.deleted_at === null)) return { kept: HAS_EXPENSES }
-  if (expenses.some((expense) => restorable.has(expense.id))) {
+  if (live.length > 0) return { kept: HAS_EXPENSES }
+  if ((await deletedWith(tx, [id])).some((expense) => restorable.has(expense))) {
     return { kept: HAS_RESTORABLE_EXPENSES }
   }
   return { undo: () => deleteGroup(tx, userId, 'categories', id) }

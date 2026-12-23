@@ -700,11 +700,12 @@ describe('undoing a deletion', () => {
   )
 
   describe('of a charge', () => {
+    let first: string
     let september: string
     let october: string
 
     beforeEach(async () => {
-      const first = await personAdds({
+      first = await personAdds({
         panelId: place.monthlyPanelId,
         date: '2026-08-05',
         description: 'Gym',
@@ -750,6 +751,24 @@ describe('undoing a deletion', () => {
       // #then
       expect(result).toEqual(keeps('Gym', 'It can’t be restored, because its series was stopped'))
       expect(await onPhone(october)).toMatchObject({ deleted: 1 })
+      await everywhere()
+    })
+
+    it('can still restore it after the category of its series was undone', async () => {
+      // #given
+      const { batch, id } = await aiAddsCategory()
+      await aiChanges(first, { category_id: id })
+      await personDeletes(first)
+      const later = await aiDeletes(october)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual(
+        keeps('Cafes', 'It has deleted expenses that can still be restored', 'category'),
+      )
+      expect(await ledger.undo(PERSON, later.batch)).toEqual(ALL_UNDONE)
+      expect(await onPhone(october)).toMatchObject({ deleted: 0 })
+      expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+      expect(await onPhone(october)).toMatchObject({ deleted: 0 })
       await everywhere()
     })
 
