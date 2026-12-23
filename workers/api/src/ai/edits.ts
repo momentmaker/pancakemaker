@@ -353,21 +353,21 @@ export async function planUpdates(
     const live = await findCurrent(input, problems)
     const place = live && (await choosePlace(tx, live, input, problems))
     const before = await readExpense(tx, input.id)
-    if (live && description === undefined) {
-      checkStoredDescription(live.description, problems)
-    }
-    if (problems.length > 0 || !live || !place || !before) return null
+    if (!live || !before) return null
 
     const target: ExpenseSnapshot = {
       ...before,
       date: date ?? before.date,
       amount: amount ?? before.amount,
       description: description === undefined ? before.description : description,
-      category_id: place.categoryId,
-      panel_id: place.panelId,
+      category_id: place?.categoryId ?? before.category_id,
+      panel_id: place?.panelId ?? before.panel_id,
       tags: tags ?? before.tags,
     }
-    if (isSameExpense(target, before)) return { skipped: 'no_change', id: input.id }
+    const isChanged = !place || !isSameExpense(target, before)
+    if (isChanged && description === undefined) checkStoredDescription(live.description, problems)
+    if (problems.length > 0 || !place) return null
+    if (!isChanged) return { skipped: 'no_change', id: input.id }
 
     const edit = { ...place, date: target.date, amount: target.amount }
     await editExpense(

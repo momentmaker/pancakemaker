@@ -706,6 +706,25 @@ describe('planUpdates', () => {
     expect(changed.changes).toHaveLength(1)
   })
 
+  it('skips an update that changes nothing when the stored description is too long', async () => {
+    // #given
+    const long = await stored({ description: 'a'.repeat(501) })
+    const other = await stored()
+
+    // #when
+    const result = await updating([
+      change(long, { amount: long.amount }),
+      change(other, { amount: '9.00' }),
+    ])
+
+    // #then
+    expect(result).toMatchObject({
+      problems: [],
+      skipped: [{ item: 0, id: long.id, reason: 'no_change' }],
+      changes: [{ item: 1, id: other.id }],
+    })
+  })
+
   it('refuses an expense that is unknown, deleted or twice in the call', async () => {
     // #given
     const [deleted, twice] = [await stored(), await stored()]
