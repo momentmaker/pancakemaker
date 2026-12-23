@@ -31,6 +31,13 @@ const isSharedClientId = (clientId: string): boolean => /^https:\/\//i.test(clie
 
 export const day = (now: Date): string => now.toISOString().slice(0, 10)
 
+/** When the limits of a day start again, as an AI is told. */
+export function limitsReset(now: Date): string {
+  const reset = new Date(now)
+  reset.setUTCHours(24, 0, 0, 0)
+  return reset.toISOString().replace('.000', '')
+}
+
 const idleCutoff = (now: Date): string =>
   new Date(now.getTime() - MAX_IDLE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 

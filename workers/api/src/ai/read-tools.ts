@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer'
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { findFile, receiptKey, receiptLimits, storageUsed } from '../lib/receipt-files.js'
-import { MAX_CALLS_PER_DAY } from './connections.js'
+import { limitsReset, MAX_CALLS_PER_DAY } from './connections.js'
 import { isForTheAi } from './errors.js'
 import {
   DEFAULT_LIMIT,
@@ -110,11 +110,8 @@ const refusal = (message: string): CallToolResult => ({
 })
 
 function limitMessage(now: Date): string {
-  const reset = new Date(now)
-  reset.setUTCHours(24, 0, 0, 0)
   const calls = MAX_CALLS_PER_DAY.toLocaleString('en-US')
-  const at = reset.toISOString().replace('.000', '')
-  return `Today’s limit of ${calls} calls is used up. It resets at ${at}.`
+  return `Today’s limit of ${calls} calls is used up. It resets at ${limitsReset(now)}.`
 }
 
 async function overviewWithStorage(ledger: ReadLedger, env: AiBindings): Promise<CallToolResult> {

@@ -216,7 +216,7 @@ export function cursorValue(value: string | undefined, shape: RegExp): string[] 
   return match.slice(1)
 }
 
-function toDecimal(hundredths: number): string {
+export function toDecimal(hundredths: number): string {
   const digits = String(Math.abs(hundredths)).padStart(3, '0')
   return `${hundredths < 0 ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`
 }
@@ -225,7 +225,7 @@ function placeholders(values: unknown[]): string {
   return values.map(() => '?').join(', ')
 }
 
-async function requireSynced(db: Database): Promise<void> {
+export async function requireSynced(db: Database): Promise<void> {
   const routes = await db.query('SELECT 1 FROM routes LIMIT 1')
   if (routes.length === 0) throw new NothingSyncedError()
 }
@@ -368,43 +368,93 @@ async function receiptsByKey(db: Database, keys: string[]): Promise<Map<string, 
   return map
 }
 
-export async function searchExpenses(db: Database, filter: ExpenseFilter): Promise<ExpensePage> {
-  await requireSynced(db)
-  const limit = limitValue(filter.limit)
-  const where = liveWhere(searchConditions(filter))
-  const rows = await db.query<FoundExpense>(
+async function findExpenses(
+  db: Database,
+  rest: string,
+  values: unknown[],
+): Promise<FoundExpense[]> {
+  return db.query<FoundExpense>(
     `SELECT e.id, e.date, e.amount, e.currency, e.description,
             c.name AS category, c.id AS category_id, p.name AS panel, p.id AS panel_id,
             r.type AS route, e.updated_at AS version, ${EXPENSE_KEY_SQL} AS expense_key,
             (e.source_expense_id IS NOT NULL OR e.is_recurring = 1
              OR e.recurrence_type IS NOT NULL OR p.recurrence_type IS NOT NULL) AS recurring
      ${LIVE_EXPENSES}
-     WHERE ${where.sql}
-     ORDER BY e.date DESC, e.id DESC
-     LIMIT ?`,
-    [...where.values, limit + 1],
+     ${rest}`,
+    values,
   )
-  const page = rows.slice(0, limit)
+}
+
+async function expenseViews(db: Database, rows: FoundExpense[]): Promise<ExpenseView[]> {
   const tags = await getTagsForExpenses(
     db,
-    page.map((row) => row.id),
+    rows.map((row) => row.id),
   )
   const receipts = await receiptsByKey(
     db,
-    page.map((row) => row.expense_key),
+    rows.map((row) => row.expense_key),
   )
-  const last = page.at(-1)
+  return rows.map(({ expense_key, amount, recurring, ...row }) => ({
+    ...row,
+    amount: toDecimal(amount),
+    tags: tags.get(row.id) ?? [],
+    recurring: recurring === 1,
+    receipts: receipts.get(expense_key) ?? [],
+  }))
+}
 
+export async function searchExpenses(db: Database, filter: ExpenseFilter): Promise<ExpensePage> {
+  await requireSynced(db)
+  const limit = limitValue(filter.limit)
+  const where = liveWhere(searchConditions(filter))
+  const rows = await findExpenses(
+    db,
+    `WHERE ${where.sql} ORDER BY e.date DESC, e.id DESC LIMIT ?`,
+    [...where.values, limit + 1],
+  )
+  const page = rows.slice(0, limit)
+  const last = page.at(-1)
   return {
-    expenses: page.map(({ expense_key, amount, recurring, ...row }) => ({
-      ...row,
-      amount: toDecimal(amount),
-      tags: tags.get(row.id) ?? [],
-      recurring: recurring === 1,
-      receipts: receipts.get(expense_key) ?? [],
-    })),
+    expenses: await expenseViews(db, page),
     next_cursor: rows.length > limit && last ? `${last.date}|${last.id}` : null,
   }
+}
+
+export async function getExpense(db: Database, id: string): Promise<ExpenseView | null> {
+  const rows = await findExpenses(db, 'WHERE e.id = ? AND e.deleted_at IS NULL', [id])
+  const [expense] = await expenseViews(db, rows)
+  return expense ?? null
+}
+
+const NEAR_DAYS = 5
+const MAX_SIMILAR = 5
+
+/** Expenses with this currency and amount on a nearby date, the closest first. */
+export async function findSimilarExpenses(
+  db: Database,
+  expense: { date: string; amount: number; currency: string },
+  leftOut: ReadonlySet<string>,
+): Promise<ExpenseView[]> {
+  const { date, amount, currency } = expense
+  const rows = await findExpenses(
+    db,
+    `WHERE e.deleted_at IS NULL AND e.currency = ? AND e.amount = ?
+       AND e.date BETWEEN DATE(?, ?) AND DATE(?, ?)
+       AND e.id NOT IN (SELECT value FROM json_each(?))
+     ORDER BY ABS(JULIANDAY(e.date) - JULIANDAY(?)), e.date DESC, e.id LIMIT ?`,
+    [
+      currency,
+      amount,
+      date,
+      `-${NEAR_DAYS} days`,
+      date,
+      `+${NEAR_DAYS} days`,
+      JSON.stringify([...leftOut]),
+      date,
+      MAX_SIMILAR,
+    ],
+  )
+  return expenseViews(db, rows)
 }
 
 const GROUPS: Record<TotalsGroup, { key: string; id?: string; route?: string; join?: string }> = {

@@ -2,7 +2,7 @@ import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
 import { getExpenseReceipts } from '@pancakemaker/ledger/receipts'
-import { LIVE_EXPENSES } from './reads.js'
+import { LIVE_EXPENSES, toDecimal } from './reads.js'
 
 export interface ExpenseSnapshot {
   date: string
@@ -79,4 +79,55 @@ export function isSameExpense(a: ExpenseSnapshot, b: ExpenseSnapshot): boolean {
     isSameList([...a.tags].sort(), [...b.tags].sort()) &&
     isSameList(a.receipts, b.receipts)
   )
+}
+
+export interface ChangeView {
+  type: 'expense' | 'category'
+  kind: 'added' | 'changed' | 'deleted'
+  id: string | null // null for an addition in a preview, whose ID isn't final
+  version: string | null // null in a preview, after a deletion, and for a category
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+}
+
+type Fields = Record<string, unknown>
+
+function shownFields(snapshot: ExpenseSnapshot | CategorySnapshot): Fields {
+  return 'amount' in snapshot
+    ? { ...snapshot, amount: toDecimal(snapshot.amount) }
+    : { ...snapshot }
+}
+
+function onlyDifferences(before: Fields, after: Fields): { before: Fields; after: Fields } {
+  const differs = ([field]: [string, unknown]): boolean =>
+    JSON.stringify(before[field]) !== JSON.stringify(after[field])
+  return {
+    before: Object.fromEntries(Object.entries(before).filter(differs)),
+    after: Object.fromEntries(Object.entries(after).filter(differs)),
+  }
+}
+
+function withoutNoReceipts(fields: Fields | null): Fields | null {
+  if (!Array.isArray(fields?.receipts) || fields.receipts.length > 0) return fields
+  const { receipts: _none, ...rest } = fields
+  return rest
+}
+
+/** A change as an AI sees it: for a changed expense, only the fields that differ. */
+export function changeView(change: Change, version: string | null): ChangeView {
+  const { id } = change
+  const type = change.table === 'expenses' ? 'expense' : 'category'
+  const before = change.before && shownFields(change.before)
+  const after = change.after && shownFields(change.after)
+  if (before && after) {
+    return { type, kind: 'changed', id, version, ...onlyDifferences(before, after) }
+  }
+  return {
+    type,
+    kind: after ? 'added' : 'deleted',
+    id,
+    version,
+    before: withoutNoReceipts(before),
+    after: withoutNoReceipts(after),
+  }
 }

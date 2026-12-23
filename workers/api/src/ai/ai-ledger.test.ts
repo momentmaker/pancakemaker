@@ -1,10 +1,32 @@
 import { inspect } from 'node:util'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  editExpense,
+  getEditableExpense,
+  removeExpense,
+  type ExpenseEdit,
+} from '@pancakemaker/ledger/expense-actions'
+import type { DatabaseRow } from '@pancakemaker/ledger/interface'
+import { createReceipt } from '@pancakemaker/ledger/receipts'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
 import { AiLedger } from './ai-ledger.js'
+import { changesToUndo, listBatches, listChanges, saveUndo } from './batches.js'
+import { addConnection, MAX_CHANGES_PER_DAY } from './connections.js'
 import type { SqlStore } from './durable-database.js'
-import { firstDevice, syncDevice, testPerson, type TestDevice } from './test-device.js'
+import type { EditOptions, EditResult, NewExpense } from './edits.js'
+import type { ExpenseView } from './reads.js'
+import {
+  anotherDevice,
+  firstDevice,
+  ledgerRows,
+  nextMoment,
+  readWholeLog,
+  syncDevice,
+  testPerson,
+  type TestDevice,
+} from './test-device.js'
 import { createTestSqlStore } from './test-sql-store.js'
 
 vi.mock('cloudflare:workers', () => ({
@@ -27,6 +49,7 @@ let device: TestDevice
 let storage: TestStorage
 let emptied: number
 let beforeRead: () => Promise<void>
+let beforeSave: () => Promise<void>
 let ledger: AiLedger
 
 function createStorage(): TestStorage {
@@ -41,9 +64,13 @@ function createStorage(): TestStorage {
   }
 }
 
-function watchReads(db: D1Database): D1Database {
+function watched(db: D1Database): D1Database {
   return {
     ...db,
+    batch: async (statements: D1PreparedStatement[]) => {
+      await beforeSave()
+      return db.batch(statements)
+    },
     prepare: (sql: string) => ({
       bind: (...params: unknown[]) => {
         const statement = db.prepare(sql).bind(...params)
@@ -64,10 +91,11 @@ beforeEach(async () => {
   device = await firstDevice(d1, PERSON)
   emptied = 0
   beforeRead = async () => {}
+  beforeSave = async () => {}
   storage = createStorage()
   ledger = new AiLedger(
     { storage } as unknown as DurableObjectState,
-    { DB: watchReads(d1) } as ConstructorParameters<typeof AiLedger>[1],
+    { DB: watched(d1) } as ConstructorParameters<typeof AiLedger>[1],
   )
 })
 
@@ -175,5 +203,652 @@ describe('AiLedger', () => {
 
     // #then
     expect([await expenseCount(), emptied]).toEqual([1, 0])
+  })
+})
+
+describe('editing', () => {
+  const CONNECTION = 'connection-a'
+  const SUMMARY: EditOptions = { summary: 'Add October from a bank export' }
+  const D1_TABLES = ['sync_log', 'ai_batches', 'ai_batch_changes', 'ai_usage', 'receipt_files']
+
+  let place: { categoryId: string; panelId: string; monthlyPanelId: string }
+  let phone: TestDevice
+
+  beforeEach(async () => {
+    await connect(CONNECTION, PERSON.id)
+    ;[place] = await device.db.query<typeof place>(
+      `SELECT c.id AS categoryId, p.id AS panelId,
+              (SELECT id FROM panels WHERE route_id = r.id AND recurrence_type = 'monthly')
+                AS monthlyPanelId
+       FROM routes r JOIN categories c ON c.route_id = r.id
+       JOIN panels p ON p.route_id = r.id AND p.is_default = 1
+       WHERE r.type = 'personal' ORDER BY c.sort_order LIMIT 1`,
+    )
+    phone = await anotherDevice(d1, PERSON)
+  })
+
+  function connect(id: string, userId: string): Promise<void> {
+    return addConnection(d1, {
+      id,
+      userId,
+      clientId: `client-of-${id}`,
+      clientName: 'Example AI',
+      redirectHost: 'ai.example.com',
+      access: 'edit',
+      now: new Date(),
+    })
+  }
+
+  const coffee = (overrides: Partial<NewExpense> = {}): NewExpense => ({
+    date: '2026-10-05',
+    amount: '4.50',
+    currency: 'USD',
+    category_id: place.categoryId,
+    description: 'Coffee at Corner Cafe',
+    tags: ['work'],
+    ...overrides,
+  })
+
+  const add = (items: NewExpense[], options: EditOptions = SUMMARY): Promise<EditResult> =>
+    ledger.addExpenses(PERSON, CONNECTION, items, options)
+
+  async function addedExpense(overrides: Partial<NewExpense> = {}): Promise<ExpenseView> {
+    const { changes } = await add([coffee(overrides)])
+    return found(changes[0].id!)
+  }
+
+  async function found(id: string): Promise<ExpenseView> {
+    const { expenses } = await ledger.search(PERSON, { limit: 100 })
+    return expenses.find((expense) => expense.id === id)!
+  }
+
+  async function everything(): Promise<Record<string, unknown>> {
+    const tables: Record<string, unknown> = {}
+    for (const table of D1_TABLES) {
+      tables[table] = (await d1.prepare(`SELECT * FROM ${table}`).bind().all()).results
+    }
+    const copied = storage.sql
+      .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .toArray() as { name: string }[]
+    for (const { name } of copied) {
+      tables[`copy of ${name}`] = storage.sql.exec(`SELECT * FROM ${name}`).toArray()
+    }
+    return tables
+  }
+
+  async function onPhone(id: string): Promise<DatabaseRow> {
+    await syncDevice(d1, phone)
+    const [row] = await phone.db.query(
+      `SELECT e.date, e.amount, e.currency, e.description, e.deleted_at IS NOT NULL AS deleted,
+              (SELECT GROUP_CONCAT(name) FROM (
+                 SELECT t.name FROM expense_tags et JOIN tags t ON t.id = et.tag_id
+                 WHERE et.expense_id = e.id ORDER BY t.name)) AS tags
+       FROM expenses e WHERE e.id = ?`,
+      [id],
+    )
+    return row
+  }
+
+  async function expectSameRowsEverywhere(): Promise<void> {
+    await syncDevice(d1, device)
+    await syncDevice(d1, phone)
+    await ledger.overview(PERSON)
+    const log = await readWholeLog(d1, PERSON)
+    const copy = {
+      ...device.db,
+      query: async <T>(sql: string) => storage.sql.exec(sql).toArray() as T[],
+    }
+    const expected = await ledgerRows(device.db, log)
+    expect(await ledgerRows(phone.db, log)).toEqual(expected)
+    expect(await ledgerRows((await anotherDevice(d1, PERSON)).db, log)).toEqual(expected)
+    expect(await ledgerRows(copy, log)).toEqual(expected)
+  }
+
+  async function editOnDevice(id: string, values: Partial<ExpenseEdit>): Promise<void> {
+    await syncDevice(d1, device)
+    const live = (await getEditableExpense(device.db, device.userId, id))!
+    await editExpense(device.db, device.userId, live, {
+      amount: live.amount,
+      date: live.date,
+      description: live.description ?? '',
+      panelId: live.panel_id,
+      categoryId: live.category_id,
+      ...values,
+    })
+    await syncDevice(d1, device)
+  }
+
+  // Task 14 works out what an undo changes. Here only the removal of additions is needed.
+  async function undoAdditions(batch: string): Promise<void> {
+    await syncDevice(d1, device)
+    const changes = await changesToUndo(d1, PERSON.id, batch)
+    for (const { id } of changes) {
+      const live = (await getEditableExpense(device.db, device.userId, id))!
+      await removeExpense(device.db, device.userId, live)
+    }
+    await syncDevice(d1, device)
+    await saveUndo(d1, {
+      userId: PERSON.id,
+      cursor: device.cursor!,
+      entries: [],
+      now: new Date(),
+      batch,
+      undone: changes.map((change) => change.change_id),
+    })
+  }
+
+  const pushSomething = async (): Promise<void> => {
+    await saveNewExpense(device.db, device.userId, {
+      panelId: place.panelId,
+      categoryId: place.categoryId,
+      amount: 9900,
+      currency: 'USD',
+      date: '2026-10-05',
+      description: 'Shoes',
+    })
+    await syncDevice(d1, device)
+  }
+
+  describe('each edit reaches another device, and its preview shows the same without saving', () => {
+    async function previewed(
+      edit: (options: EditOptions) => Promise<EditResult>,
+    ): Promise<EditResult> {
+      await ledger.overview(PERSON)
+      const before = await everything()
+      const preview = await edit({ preview: true })
+      expect(await everything()).toEqual(before)
+      const saved = await edit(SUMMARY)
+      expect([preview.status, preview.batch]).toEqual(['preview', null])
+      expect(preview.changes).toEqual(
+        saved.changes.map((change) => ({
+          ...change,
+          id: change.kind === 'added' ? null : change.id,
+          version: null,
+        })),
+      )
+      expect(saved).toMatchObject({
+        status: 'saved',
+        batch: expect.any(String),
+        skipped: [],
+        possible_duplicates: [],
+        problems: [],
+      })
+      const { batches } = await listBatches(d1, PERSON.id, { now: new Date() })
+      expect(batches[0]).toMatchObject({
+        id: saved.batch,
+        app: 'Example AI',
+        summary: SUMMARY.summary,
+        changes: saved.changes.length,
+      })
+      return saved
+    }
+
+    it('adding', async () => {
+      // #when
+      const { changes } = await previewed((options) =>
+        add([coffee(), coffee({ external_id: 'bank-1', amount: '1,200', tags: [] })], options),
+      )
+
+      // #then
+      expect(await onPhone(changes[0].id!)).toEqual({
+        date: '2026-10-05',
+        amount: 450,
+        currency: 'USD',
+        description: 'Coffee at Corner Cafe',
+        deleted: 0,
+        tags: 'work',
+      })
+      expect(await onPhone(changes[1].id!)).toMatchObject({ amount: 120000, tags: null })
+      expect((await found(changes[0].id!)).version).toBe(changes[0].version)
+      await expectSameRowsEverywhere()
+    })
+
+    it('changing', async () => {
+      // #given
+      const { id, version } = await addedExpense()
+      await nextMoment()
+
+      // #when
+      const { changes } = await previewed((options) =>
+        ledger.updateExpenses(
+          PERSON,
+          CONNECTION,
+          [{ id, version, amount: '5.25', description: 'Tea', tags: ['trip'] }],
+          options,
+        ),
+      )
+
+      // #then
+      expect(await onPhone(id)).toMatchObject({ amount: 525, description: 'Tea', tags: 'trip' })
+      expect(changes[0].version).not.toBe(version)
+      expect((await found(id)).version).toBe(changes[0].version)
+      await expectSameRowsEverywhere()
+    })
+
+    it('deleting, with the receipts', async () => {
+      // #given
+      const expense = await addedExpense()
+      await syncDevice(d1, device)
+      await createReceipt(device.db, device.userId, {
+        id: 'receipt-1',
+        expenseKey: expense.id,
+        contentType: 'image/jpeg',
+        byteSize: 100,
+      })
+      await syncDevice(d1, device)
+      await d1
+        .prepare(
+          `INSERT INTO receipt_files (id, user_id, content_type, byte_size, created_at)
+           VALUES ('receipt-1', ?, 'image/jpeg', 100, '2026-10-05T10:00:00.000Z')`,
+        )
+        .bind(PERSON.id)
+        .run()
+
+      // #when
+      await previewed((options) => ledger.deleteExpenses(PERSON, CONNECTION, [expense], options))
+
+      // #then
+      expect(await onPhone(expense.id)).toMatchObject({ deleted: 1 })
+      const [receipt] = await phone.db.query('SELECT deleted_at FROM receipts')
+      const file = await d1.prepare('SELECT deleted_at FROM receipt_files').bind().first()
+      expect([receipt.deleted_at, file?.deleted_at]).toEqual([
+        expect.any(String),
+        expect.any(String),
+      ])
+    })
+
+    it('adding a category', async () => {
+      // #when
+      const { changes } = await previewed((options) =>
+        ledger.createCategory(PERSON, CONNECTION, { route: 'business', name: 'Cafes' }, options),
+      )
+
+      // #then
+      await syncDevice(d1, phone)
+      expect(
+        await phone.db.query('SELECT name, color FROM categories WHERE id = ?', [changes[0].id]),
+      ).toEqual([{ name: 'Cafes', color: changes[0].after?.color }])
+      await expectSameRowsEverywhere()
+    })
+  })
+
+  it('stores the snapshots of a change in the order of the items', async () => {
+    // #given
+    const { id, version } = await addedExpense()
+
+    // #when
+    const { batch } = await ledger.updateExpenses(
+      PERSON,
+      CONNECTION,
+      [{ id, version, amount: '5.25' }],
+      SUMMARY,
+    )
+
+    // #then
+    expect((await listChanges(d1, PERSON.id, batch!, {})).changes).toMatchObject([
+      { table: 'expenses', id, before: { amount: 450 }, after: { amount: 525, tags: ['work'] } },
+    ])
+  })
+
+  it('logs nothing when there is nothing to change', async () => {
+    // #given
+    const { id, version } = await addedExpense()
+    const before = await everything()
+
+    // #when
+    const result = await ledger.updateExpenses(
+      PERSON,
+      CONNECTION,
+      [{ id, version, amount: '4.50' }],
+      SUMMARY,
+    )
+
+    // #then
+    expect(result).toEqual({
+      status: 'nothing_saved',
+      batch: null,
+      changes: [],
+      skipped: [{ item: 0, id, reason: 'no_change' }],
+      possible_duplicates: [],
+      problems: [],
+    })
+    expect(await everything()).toEqual(before)
+  })
+
+  it('saves nothing when one of three items is wrong', async () => {
+    // #given
+    await ledger.overview(PERSON)
+    const before = await everything()
+
+    // #when
+    const result = await add([coffee(), coffee({ amount: '0' }), coffee()])
+
+    // #then
+    expect([result.status, result.changes]).toEqual(['nothing_saved', []])
+    expect(result.problems.map((problem) => problem.item)).toEqual([1])
+    expect(await everything()).toEqual(before)
+  })
+
+  it('edits one charge of a series on every device', async () => {
+    // #given
+    await saveNewExpense(device.db, device.userId, {
+      panelId: place.monthlyPanelId,
+      categoryId: place.categoryId,
+      amount: 5000,
+      currency: 'USD',
+      date: '2026-08-05',
+      isRecurring: true,
+      recurrenceType: 'monthly',
+      recurrenceDay: 5,
+    })
+    await generateRecurringExpenses(device.db, '2026-10-20')
+    await syncDevice(d1, device)
+    await nextMoment()
+    const { expenses } = await ledger.search(PERSON, {})
+    const [october, september] = expenses
+
+    // #when
+    await ledger.updateExpenses(
+      PERSON,
+      CONNECTION,
+      [{ id: september.id, version: september.version, amount: '73' }],
+      SUMMARY,
+    )
+    await ledger.deleteExpenses(PERSON, CONNECTION, [october], SUMMARY)
+
+    // #then
+    expect(await onPhone(september.id)).toMatchObject({ amount: 7300, deleted: 0 })
+    expect(await onPhone(october.id)).toMatchObject({ deleted: 1 })
+    await expectSameRowsEverywhere()
+  })
+
+  describe('external_id', () => {
+    const item = (overrides: Partial<NewExpense> = {}): NewExpense =>
+      coffee({ external_id: 'bank-1', ...overrides })
+
+    it('adds an expense once', async () => {
+      // #given
+      const { changes } = await add([item()])
+
+      // #then
+      expect(await add([item()])).toMatchObject({
+        status: 'nothing_saved',
+        skipped: [{ item: 0, id: changes[0].id, reason: 'already_added' }],
+      })
+    })
+
+    it('doesn’t add an expense that the person deleted', async () => {
+      // #given
+      const { changes } = await add([item()])
+      await syncDevice(d1, device)
+      const live = await getEditableExpense(device.db, device.userId, changes[0].id!)
+      await removeExpense(device.db, device.userId, live!)
+      await syncDevice(d1, device)
+
+      // #then
+      expect((await add([item()])).skipped[0].reason).toBe('deleted_by_person')
+    })
+
+    it('adds an expense again after an undo, with only its new tags', async () => {
+      // #given
+      const { batch, changes } = await add([item({ tags: ['old', 'work'] })])
+      await undoAdditions(batch!)
+
+      // #when
+      const again = await add([item({ amount: '6.00', description: 'Tea', tags: ['work'] })])
+
+      // #then
+      expect([again.status, again.changes[0].id]).toEqual(['saved', changes[0].id])
+      expect(await onPhone(changes[0].id!)).toMatchObject({
+        amount: 600,
+        description: 'Tea',
+        deleted: 0,
+        tags: 'work',
+      })
+      expect((await add([item()])).skipped[0].reason).toBe('already_added')
+      await expectSameRowsEverywhere()
+    })
+  })
+
+  describe('a batch', () => {
+    it('goes on with the ID it returned, without a summary', async () => {
+      // #given
+      const first = await add([coffee()])
+
+      // #when
+      const second = await add([coffee()], { batch: first.batch!, summary: 'a'.repeat(300) })
+
+      // #then: an equal expense of the same batch isn't a possible duplicate.
+      expect([second.status, second.batch]).toEqual(['saved', first.batch])
+      const { batches } = await listBatches(d1, PERSON.id, { now: new Date() })
+      expect(batches.map((batch) => [batch.summary, batch.changes])).toEqual([[SUMMARY.summary, 2]])
+    })
+
+    it('shows an equal expense of another batch as a possible duplicate', async () => {
+      // #given
+      const { changes } = await add([coffee()])
+
+      // #when
+      const result = await add([coffee()])
+
+      // #then
+      expect(result).toMatchObject({
+        status: 'nothing_saved',
+        batch: null,
+        possible_duplicates: [{ item: 0, existing: [{ id: changes[0].id }] }],
+      })
+    })
+
+    it('leaves its own expenses out of the duplicates in a preview too', async () => {
+      // #given
+      const { batch } = await add([coffee()])
+
+      // #then
+      expect((await add([coffee()], { batch: batch!, preview: true })).status).toBe('preview')
+    })
+
+    it.each<[string, EditOptions]>([
+      ['no summary', {}],
+      ['an empty summary', { summary: '  ' }],
+      ['a summary of 201 characters', { summary: 'a'.repeat(201) }],
+    ])('needs a summary to start: %s', async (_name, options) => {
+      // #then
+      await expect(add([coffee()], options)).rejects.toMatchObject({
+        name: 'InvalidEditError',
+        message: 'A new batch needs a summary of 1 to 200 characters',
+      })
+    })
+
+    it.each<[string, boolean]>([
+      ['saving', false],
+      ['a preview', true],
+    ])('has to be this connection’s when %s', async (_name, preview) => {
+      // #given
+      await connect('connection-2', PERSON.id)
+      const { batch } = await add([coffee()])
+
+      // #when
+      const other = ledger.addExpenses(PERSON, 'connection-2', [coffee()], {
+        batch: batch!,
+        preview,
+      })
+
+      // #then
+      await expect(other).rejects.toMatchObject({
+        name: 'InvalidEditError',
+        message:
+          'This batch can’t be continued. Leave out batch and give a summary to start a new one.',
+      })
+    })
+
+    it('holds at most 1,000 changes', async () => {
+      // #given
+      const { batch } = await add([coffee()])
+      await d1
+        .prepare(
+          `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 998)
+           INSERT INTO ai_batch_changes (batch_id, table_name, record_id)
+           SELECT ?, 'categories', 'category-' || i FROM n`,
+        )
+        .bind(batch)
+        .run()
+
+      // #then
+      await expect(add([coffee(), coffee()], { batch: batch! })).rejects.toMatchObject({
+        name: 'InvalidEditError',
+        message:
+          'This batch would hold more than 1,000 changes. Nothing was saved. Start a new one with a summary.',
+      })
+      expect((await add([coffee()], { batch: batch! })).status).toBe('saved')
+    })
+  })
+
+  it('stops at 2,000 changes a day', async () => {
+    // #given
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T10:00:00.000Z') })
+    await d1
+      .prepare("INSERT INTO ai_usage (user_id, day, calls, changes) VALUES (?, '2026-12-31', 1, ?)")
+      .bind(PERSON.id, MAX_CHANGES_PER_DAY - 1)
+      .run()
+
+    try {
+      // #then
+      await expect(add([coffee(), coffee()])).rejects.toMatchObject({
+        name: 'InvalidEditError',
+        message:
+          'Today’s limit of 2,000 changes would be passed. Nothing was saved. It resets at 2027-01-01T00:00:00Z.',
+      })
+      expect((await add([coffee()])).status).toBe('saved')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('tells the AI to sync first before anything about the items', async () => {
+    // #given
+    const stranger = testPerson('b')
+    storage = createStorage()
+    const empty = new AiLedger(
+      { storage } as unknown as DurableObjectState,
+      { DB: d1 } as ConstructorParameters<typeof AiLedger>[1],
+    )
+
+    // #then
+    await expect(empty.addExpenses(stranger, CONNECTION, [], {})).rejects.toMatchObject({
+      name: 'NothingSyncedError',
+    })
+  })
+
+  describe('when a device pushes before the change is saved', () => {
+    it('starts again and keeps the device’s change', async () => {
+      // #given
+      const { id, version } = await addedExpense()
+      await nextMoment()
+      let saves = 0
+      beforeSave = async () => {
+        saves += 1
+        if (saves === 1) await pushSomething()
+      }
+
+      // #when
+      const result = await ledger.updateExpenses(
+        PERSON,
+        CONNECTION,
+        [{ id, version, amount: '5.25' }],
+        SUMMARY,
+      )
+
+      // #then
+      expect([result.status, saves]).toEqual(['saved', 2])
+      expect(await expenseCount()).toBe(2)
+      await expectSameRowsEverywhere()
+    })
+
+    it('refuses an expense that the device changed', async () => {
+      // #given
+      const { id, version } = await addedExpense()
+      await nextMoment()
+      beforeSave = async () => {
+        beforeSave = async () => {}
+        await editOnDevice(id, { amount: 700 })
+      }
+
+      // #when
+      const result = await ledger.updateExpenses(
+        PERSON,
+        CONNECTION,
+        [{ id, version, amount: '5.25' }],
+        SUMMARY,
+      )
+
+      // #then
+      expect(result.problems).toMatchObject([{ item: 0, current: { amount: '7.00' } }])
+      expect(await onPhone(id)).toMatchObject({ amount: 700 })
+    })
+
+    it('gives up after 3 times', async () => {
+      // #given
+      let saves = 0
+      beforeSave = async () => {
+        saves += 1
+        await pushSomething()
+      }
+
+      // #then
+      await expect(add([coffee()])).rejects.toMatchObject({
+        name: 'InvalidEditError',
+        message:
+          'The person’s devices are syncing right now, so nothing was saved. Try again in a minute.',
+      })
+      expect(saves).toBe(3)
+      expect((await listBatches(d1, PERSON.id, { now: new Date() })).batches).toEqual([])
+    })
+  })
+
+  it('doesn’t try a failed save again, and goes on with the next call', async () => {
+    // #given
+    let saves = 0
+    beforeSave = async () => {
+      saves += 1
+      throw new Error('D1 failed on "Coffee at Corner Cafe"')
+    }
+
+    // #when
+    const error: unknown = await add([coffee()]).catch((thrown: unknown) => thrown)
+
+    // #then
+    expect(error).toMatchObject({ name: 'Error', message: 'Something went wrong' })
+    expect(inspect(error)).not.toContain('Corner Cafe')
+    expect([saves, await expenseCount()]).toEqual([1, 0])
+    beforeSave = async () => {}
+    expect((await add([coffee()])).status).toBe('saved')
+  })
+
+  it('runs two edits at once one after the other', async () => {
+    // #when
+    const results = await Promise.all([
+      add([coffee({ external_id: 'bank-1' })]),
+      add([coffee({ external_id: 'bank-1' })]),
+    ])
+
+    // #then
+    expect(results.map((result) => result.status)).toEqual(['saved', 'nothing_saved'])
+  })
+
+  it('saves 100 items with 20 tags each', async () => {
+    // #given
+    const items = Array.from({ length: 100 }, (_, index) =>
+      coffee({
+        external_id: `bank-${index}`,
+        tags: Array.from({ length: 20 }, (_, tag) => `tag-${index}-${tag}`),
+      }),
+    )
+
+    // #when
+    const { status } = await add(items)
+
+    // #then
+    expect([status, await expenseCount()]).toEqual(['saved', 100])
+    expect((await add(items)).skipped).toHaveLength(100)
   })
 })

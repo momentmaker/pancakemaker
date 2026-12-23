@@ -43,6 +43,11 @@ async function readState(db: Database, key: string): Promise<string | null> {
   return row?.value ?? null
 }
 
+/** How far the copy has read the log. */
+export async function readCursor(db: Database): Promise<string> {
+  return (await readState(db, 'cursor')) ?? ''
+}
+
 async function writeState(db: Database, key: string, value: string): Promise<void> {
   await db.execute('INSERT OR REPLACE INTO copy_state (key, value) VALUES (?, ?)', [key, value])
 }
