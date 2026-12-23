@@ -1002,6 +1002,44 @@ describe('restorableDeletions', () => {
   })
 })
 
+describe('looking up earlier changes of some expenses', () => {
+  it.each<[string, (on: D1Database) => Promise<unknown>]>([
+    ['earlierAdditions', (on) => earlierAdditions(on, USER_ID, ['a'])],
+    ['lastChangesInOtherBatches', (on) => lastChangesInOtherBatches(on, USER_ID, 'batch-1')],
+    [
+      'restorableDeletions',
+      (on) => restorableDeletions(on, USER_ID, ['a'], { exceptBatch: 'batch-1', now: NOW }),
+    ],
+  ])(
+    '%s finds the changes by expense, not through all of the person’s batches',
+    async (_, find) => {
+      // #given
+      const steps: string[] = []
+      const explaining = {
+        prepare: (sql: string) => ({
+          bind: (...values: unknown[]) => ({
+            all: async () => {
+              const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...values)
+              steps.push(...(await plan.all<{ detail: string }>()).results.map((row) => row.detail))
+              return db
+                .prepare(sql)
+                .bind(...values)
+                .all()
+            },
+          }),
+        }),
+      } as unknown as D1Database
+
+      // #when
+      await find(explaining)
+
+      // #then
+      expect(steps).toContain('SEARCH c USING INDEX idx_ai_batch_changes_record (record_id=?)')
+      expect(steps.join()).not.toContain('user_id=?')
+    },
+  )
+})
+
 describe('eraseOldBatches', () => {
   it('erases batches older than 90 days with their changes, and nothing newer', async () => {
     // #given

@@ -343,6 +343,9 @@ export async function addedInBatch(
   return new Set(results.map((row) => row.id))
 }
 
+// Each of these starts from the expenses. CROSS JOIN keeps SQLite from starting from the person's
+// batches, which would read every change of the last 90 days.
+
 export type EarlierAddition = 'undone' | 'not_undone'
 
 /**
@@ -359,13 +362,14 @@ export async function earlierAdditions(
       `SELECT c.record_id AS id,
               MAX(CASE WHEN c.before IS NULL AND c.undone = 1 THEN c.id ELSE 0 END)
                 > MAX(CASE WHEN c.undone = 1 THEN 0 ELSE c.id END) AS is_undone
-       FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
+       FROM json_each(?) wanted
+       CROSS JOIN ai_batch_changes c ON c.record_id = wanted.value
+       CROSS JOIN ai_batches b ON b.id = c.batch_id
        WHERE b.user_id = ? AND c.table_name = 'expenses'
-         AND c.record_id IN (SELECT value FROM json_each(?))
        GROUP BY c.record_id
        HAVING MAX(c.before IS NULL)`,
     )
-    .bind(userId, JSON.stringify(ids))
+    .bind(JSON.stringify(ids), userId)
     .all<{ id: string; is_undone: number }>()
   return new Map(results.map((row) => [row.id, row.is_undone ? 'undone' : 'not_undone']))
 }
@@ -379,16 +383,17 @@ export async function lastChangesInOtherBatches(
   const { results } = await db
     .prepare(
       `SELECT c.record_id AS id, MAX(c.id) AS change_id
-       FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
+       FROM (SELECT DISTINCT changed.record_id
+             FROM ai_batches undoing CROSS JOIN ai_batch_changes changed
+               ON changed.batch_id = undoing.id
+             WHERE undoing.id = ? AND undoing.user_id = ?
+               AND changed.table_name = 'expenses') own
+       CROSS JOIN ai_batch_changes c ON c.record_id = own.record_id
+       CROSS JOIN ai_batches b ON b.id = c.batch_id
        WHERE b.user_id = ? AND b.id <> ? AND c.table_name = 'expenses' AND c.undone = 0
-         AND c.record_id IN (
-           SELECT own.record_id
-           FROM ai_batch_changes own JOIN ai_batches ON ai_batches.id = own.batch_id
-           WHERE ai_batches.id = ? AND ai_batches.user_id = ?
-         )
        GROUP BY c.record_id`,
     )
-    .bind(userId, batch, batch, userId)
+    .bind(batch, userId, userId, batch)
     .all<{ id: string; change_id: number }>()
   return new Map(results.map((row) => [row.id, row.change_id]))
 }
@@ -404,12 +409,13 @@ export async function restorableDeletions(
   const { results } = await db
     .prepare(
       `SELECT DISTINCT c.record_id AS id
-       FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
+       FROM json_each(?) wanted
+       CROSS JOIN ai_batch_changes c ON c.record_id = wanted.value
+       CROSS JOIN ai_batches b ON b.id = c.batch_id
        WHERE b.user_id = ? AND b.id <> ? AND b.created_at >= ?
-         AND c.table_name = 'expenses' AND c.after IS NULL AND c.undone = 0
-         AND c.record_id IN (SELECT value FROM json_each(?))`,
+         AND c.table_name = 'expenses' AND c.after IS NULL AND c.undone = 0`,
     )
-    .bind(userId, exceptBatch, timeBefore(now, UNDO_MS), JSON.stringify(ids))
+    .bind(JSON.stringify(ids), userId, exceptBatch, timeBefore(now, UNDO_MS))
     .all<{ id: string }>()
   return new Set(results.map((row) => row.id))
 }
