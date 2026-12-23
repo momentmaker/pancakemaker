@@ -370,6 +370,27 @@ export async function earlierAdditions(
   return new Map(results.map((row) => [row.id, row.is_undone ? 'undone' : 'not_undone']))
 }
 
+/** Which of these deleted expenses undoing another batch can still restore. */
+export async function restorableDeletions(
+  db: D1Database,
+  userId: string,
+  ids: string[],
+  { exceptBatch, now }: { exceptBatch: string; now: Date },
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set()
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT c.record_id AS id
+       FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
+       WHERE b.user_id = ? AND b.id <> ? AND b.created_at >= ?
+         AND c.table_name = 'expenses' AND c.after IS NULL AND c.undone = 0
+         AND c.record_id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(userId, exceptBatch, timeBefore(now, UNDO_MS), JSON.stringify(ids))
+    .all<{ id: string }>()
+  return new Set(results.map((row) => row.id))
+}
+
 export async function eraseOldBatches(db: D1Database, now: Date): Promise<void> {
   const cutoff = timeBefore(now, UNDO_MS)
   for (;;) {

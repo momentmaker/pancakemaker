@@ -4,11 +4,16 @@ import type { Bindings } from '../types.js'
 import {
   addedInBatch,
   changesToday,
+  changesToUndo,
   earlierAdditions,
   findOpenBatch,
+  getBatch,
   LogMovedError,
   MAX_BATCH_CHANGES,
+  restorableDeletions,
   saveChanges,
+  saveUndo,
+  UNDO_DAYS,
 } from './batches.js'
 import { limitsReset, MAX_CHANGES_PER_DAY } from './connections.js'
 import { durableDatabase } from './durable-database.js'
@@ -55,6 +60,7 @@ import {
   type TrayPage,
   type TrayQuery,
 } from './reads.js'
+import { deletedInAddedCategories, planUndo, type UndoResult } from './undo.js'
 
 // Cloudflare logs every error that leaves a Durable Object, and its text could hold expense data.
 function withoutDetails(error: unknown): Error {
@@ -109,6 +115,22 @@ async function checkLimits(
     throw new InvalidEditError(
       `Today’s limit of ${count(MAX_CHANGES_PER_DAY)} changes would be passed. Nothing was saved. It resets at ${limitsReset(now)}.`,
     )
+  }
+}
+
+async function checkCanUndo(
+  db: D1Database,
+  userId: string,
+  batch: string,
+  now: Date,
+): Promise<void> {
+  const found = await getBatch(db, userId, batch, now)
+  if (!found) throw new InvalidEditError('No batch has this ID')
+  if (found.not_undone === 0) {
+    throw new InvalidEditError('Everything in this batch was already undone')
+  }
+  if (!found.can_undo) {
+    throw new InvalidEditError(`This batch is older than ${UNDO_DAYS} days, so it can’t be undone`)
   }
 }
 
@@ -179,6 +201,10 @@ export class AiLedger extends DurableObject<Bindings> {
     return this.edit(person, connectionId, options, (tx) => planCategory(tx, person.id, item))
   }
 
+  undo(person: Person, batch: string): Promise<UndoResult> {
+    return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch))
+  }
+
   // One call at a time, because reading the log lets another call in halfway through.
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const job = this.queue.then(work).catch((error: unknown) => {
@@ -205,17 +231,13 @@ export class AiLedger extends DurableObject<Bindings> {
     return db
   }
 
-  private edit(
-    person: Person,
-    connectionId: string,
-    options: EditOptions,
-    work: PlanWork,
-    additions: NewExpense[] = [],
-  ): Promise<EditResult> {
+  private saveInTurn<T>(person: Person, work: (db: Database) => Promise<T>): Promise<T> {
     return this.inTurn(async () => {
       for (let tries = 1; tries <= MAX_TRIES; tries += 1) {
         try {
-          return await this.editOnce(person, connectionId, options, work, additions)
+          const db = await this.refreshedCopy(person)
+          await requireSynced(db)
+          return await work(db)
         } catch (error) {
           if (!(error instanceof LogMovedError)) throw error
         }
@@ -226,7 +248,20 @@ export class AiLedger extends DurableObject<Bindings> {
     })
   }
 
+  private edit(
+    person: Person,
+    connectionId: string,
+    options: EditOptions,
+    work: PlanWork,
+    additions: NewExpense[] = [],
+  ): Promise<EditResult> {
+    return this.saveInTurn(person, (db) =>
+      this.editOnce(db, person, connectionId, options, work, additions),
+    )
+  }
+
   private async editOnce(
+    db: Database,
     person: Person,
     connectionId: string,
     options: EditOptions,
@@ -235,9 +270,6 @@ export class AiLedger extends DurableObject<Bindings> {
   ): Promise<EditResult> {
     const d1 = this.env.DB
     const userId = person.id
-    const db = await this.refreshedCopy(person)
-    await requireSynced(db)
-
     const now = new Date()
     const batch = await batchFor(d1, { userId, connectionId, now }, options)
     const context: EditContext = {
@@ -258,5 +290,23 @@ export class AiLedger extends DurableObject<Bindings> {
     const cursor = await readCursor(db)
     await saveChanges(d1, { userId, cursor, entries, now, batch, changes })
     return editResult(plan, 'saved', batch.id)
+  }
+
+  private async undoOnce(db: Database, person: Person, batch: string): Promise<UndoResult> {
+    const d1 = this.env.DB
+    const userId = person.id
+    const now = new Date()
+    await checkCanUndo(d1, userId, batch, now)
+    const changes = await changesToUndo(d1, userId, batch)
+    const deleted = await deletedInAddedCategories(db, changes)
+    const restorable = await restorableDeletions(d1, userId, deleted, { exceptBatch: batch, now })
+
+    const plan = await planUndo(db, person, changes, now, restorable)
+    const { result, undone, already_gone, entries } = plan
+    if (result.undone === 0) return result
+
+    const cursor = await readCursor(db)
+    await saveUndo(d1, { userId, cursor, entries, now, batch, undone, already_gone })
+    return result
   }
 }

@@ -21,37 +21,21 @@ import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-genera
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
 import { AiLedger } from './ai-ledger.js'
-import { changesToUndo, listBatches, listChanges, saveUndo } from './batches.js'
+import { listBatches, listChanges } from './batches.js'
 import { addConnection, MAX_CHANGES_PER_DAY } from './connections.js'
-import type { SqlStore } from './durable-database.js'
 import type { EditOptions, EditResult, NewExpense } from './edits.js'
 import type { ExpenseView } from './reads.js'
 import {
   anotherDevice,
   firstDevice,
-  ledgerRows,
   nextMoment,
-  readWholeLog,
   syncDevice,
   testPerson,
   type TestDevice,
 } from './test-device.js'
-import { createTestSqlStore } from './test-sql-store.js'
-
-vi.mock('cloudflare:workers', () => ({
-  DurableObject: class {
-    constructor(
-      readonly ctx: unknown,
-      readonly env: unknown,
-    ) {}
-  },
-}))
+import { createStorage, expectSameRows, watched, type TestStorage } from './test-ledger.js'
 
 const PERSON = testPerson('a')
-
-interface TestStorage extends SqlStore {
-  deleteAll(): Promise<void>
-}
 
 let d1: D1Database
 let device: TestDevice
@@ -61,50 +45,20 @@ let beforeRead: () => Promise<void>
 let beforeSave: () => Promise<void>
 let ledger: AiLedger
 
-function createStorage(): TestStorage {
-  let store = createTestSqlStore()
-  return {
-    sql: { exec: (query, ...values) => store.sql.exec(query, ...values) },
-    transaction: (work) => store.transaction(work),
-    deleteAll: async () => {
-      emptied += 1
-      store = createTestSqlStore()
-    },
-  }
-}
-
-function watched(db: D1Database): D1Database {
-  return {
-    ...db,
-    batch: async (statements: D1PreparedStatement[]) => {
-      await beforeSave()
-      return db.batch(statements)
-    },
-    prepare: (sql: string) => ({
-      bind: (...params: unknown[]) => {
-        const statement = db.prepare(sql).bind(...params)
-        return {
-          ...statement,
-          all: async () => {
-            await beforeRead()
-            return statement.all()
-          },
-        }
-      },
-    }),
-  } as unknown as D1Database
-}
-
 beforeEach(async () => {
   d1 = createTestD1().db
   device = await firstDevice(d1, PERSON)
   emptied = 0
   beforeRead = async () => {}
   beforeSave = async () => {}
-  storage = createStorage()
+  storage = createStorage(() => {
+    emptied += 1
+  })
   ledger = new AiLedger(
     { storage } as unknown as DurableObjectState,
-    { DB: watched(d1) } as ConstructorParameters<typeof AiLedger>[1],
+    {
+      DB: watched(d1, { beforeRead: () => beforeRead(), beforeSave: () => beforeSave() }),
+    } as ConstructorParameters<typeof AiLedger>[1],
   )
 })
 
@@ -298,20 +252,8 @@ describe('editing', () => {
     return row
   }
 
-  async function expectSameRowsEverywhere(): Promise<void> {
-    await syncDevice(d1, device)
-    await syncDevice(d1, phone)
-    await ledger.overview(PERSON)
-    const log = await readWholeLog(d1, PERSON)
-    const copy = {
-      ...device.db,
-      query: async <T>(sql: string) => storage.sql.exec(sql).toArray() as T[],
-    }
-    const expected = await ledgerRows(device.db, log)
-    expect(await ledgerRows(phone.db, log)).toEqual(expected)
-    expect(await ledgerRows((await anotherDevice(d1, PERSON)).db, log)).toEqual(expected)
-    expect(await ledgerRows(copy, log)).toEqual(expected)
-  }
+  const expectSameRowsEverywhere = (): Promise<void> =>
+    expectSameRows(d1, PERSON, [device, phone], { ledger, storage })
 
   async function editOnDevice(id: string, values: Partial<ExpenseEdit>): Promise<void> {
     await syncDevice(d1, device)
@@ -325,26 +267,6 @@ describe('editing', () => {
       ...values,
     })
     await syncDevice(d1, device)
-  }
-
-  // Task 14 works out what an undo changes. Here only the removal of additions is needed.
-  async function undoAdditions(batch: string): Promise<void> {
-    await syncDevice(d1, device)
-    const changes = await changesToUndo(d1, PERSON.id, batch)
-    for (const { id } of changes) {
-      const live = (await getEditableExpense(device.db, device.userId, id))!
-      await removeExpense(device.db, device.userId, live)
-    }
-    await syncDevice(d1, device)
-    await saveUndo(d1, {
-      userId: PERSON.id,
-      cursor: device.cursor!,
-      entries: [],
-      now: new Date(),
-      batch,
-      undone: changes.map((change) => change.change_id),
-      already_gone: [],
-    })
   }
 
   const pushSomething = async (): Promise<void> => {
@@ -614,7 +536,7 @@ describe('editing', () => {
     it('adds an expense again after an undo, with only its new tags', async () => {
       // #given
       const { batch, changes } = await add([item({ tags: ['old', 'work'] })])
-      await undoAdditions(batch!)
+      await ledger.undo(PERSON, batch!)
 
       // #when
       const again = await add([item({ amount: '6.00', description: 'Tea', tags: ['work'] })])

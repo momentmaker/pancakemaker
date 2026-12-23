@@ -1,0 +1,259 @@
+import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
+import type { Database } from '@pancakemaker/ledger/interface'
+import { setExpenseTags } from '@pancakemaker/ledger/lenses'
+import { logSyncEntry, restoreExpense, updateExpense } from '@pancakemaker/ledger/queries'
+import { changeReceipt } from '@pancakemaker/ledger/receipts'
+import { KEEP_DELETED_MS } from '../lib/receipt-cleanup.js'
+import type { LogEntry } from '../lib/sync-log.js'
+import type { StoredChange } from './batches.js'
+import type { Person } from './ledger-copy.js'
+import { planChanges } from './plan-changes.js'
+import {
+  isSameExpense,
+  readCategory,
+  readExpense,
+  type CategorySnapshot,
+  type ExpenseSnapshot,
+} from './snapshots.js'
+
+export interface KeptChange {
+  type: 'expense' | 'category'
+  id: string
+  name: string // the description or the category's name
+  reason: string
+}
+
+export interface UndoResult {
+  undone: number
+  kept: KeptChange[]
+  receipts_erased: number // removed over 30 days ago, so their files are gone
+}
+
+export interface UndoPlan {
+  result: UndoResult
+  undone: number[]
+  already_gone: number[] // nothing was left to put back
+  entries: LogEntry[]
+}
+
+const CHANGED_LATER = 'It was changed later'
+const DELETED_LATER = 'It was deleted later'
+const OLD_PLACE_GONE = 'Its old category or panel was deleted'
+const WENT_WITH_PLACE = 'It can’t be restored, because its category or panel was deleted'
+const SERIES_STOPPED = 'It can’t be restored, because its series was stopped'
+const HAS_EXPENSES = 'It has expenses'
+const HAS_RESTORABLE_EXPENSES = 'It has deleted expenses that can still be restored'
+
+type Step = 'already_gone' | { kept: string } | { undo: () => Promise<unknown> }
+
+interface Undoing {
+  tx: Database
+  userId: string
+  now: Date
+  restorable: ReadonlySet<string>
+  erasedReceipts: Set<string>
+}
+
+/** The deleted expenses that would go for good with the categories a batch added. */
+export async function deletedInAddedCategories(
+  db: Database,
+  changes: StoredChange[],
+): Promise<string[]> {
+  const categories = changes.filter(({ table }) => table === 'categories').map(({ id }) => id)
+  if (categories.length === 0) return []
+  const rows = await db.query<{ id: string }>(
+    `SELECT id FROM expenses
+     WHERE deleted_at IS NOT NULL AND category_id IN (SELECT value FROM json_each(?))`,
+    [JSON.stringify(categories)],
+  )
+  return rows.map((row) => row.id)
+}
+
+async function currentName(tx: Database, change: StoredChange): Promise<string> {
+  const [row] = await tx.query<{ name: string | null }>(
+    change.table === 'expenses'
+      ? 'SELECT description AS name FROM expenses WHERE id = ?'
+      : 'SELECT name FROM categories WHERE id = ?',
+    [change.id],
+  )
+  const stored =
+    change.table === 'expenses' ? (change.after ?? change.before)?.description : change.after.name
+  return (row ? row.name : stored) || 'expense'
+}
+
+async function placeExists(tx: Database, place: ExpenseSnapshot): Promise<boolean> {
+  const rows = await tx.query('SELECT 1 FROM categories c, panels p WHERE c.id = ? AND p.id = ?', [
+    place.category_id,
+    place.panel_id,
+  ])
+  return rows.length > 0
+}
+
+// The person had these values before, so the app's checks of a new edit don't apply.
+async function putBack(
+  tx: Database,
+  userId: string,
+  id: string,
+  before: ExpenseSnapshot,
+): Promise<void> {
+  const saved = await updateExpense(tx, id, {
+    date: before.date,
+    amount: before.amount,
+    description: before.description,
+    categoryId: before.category_id,
+    panelId: before.panel_id,
+  })
+  await setExpenseTags(tx, userId, id, before.tags)
+  await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...saved })
+}
+
+// By ID, because the copy doesn't know the time at which the expense was deleted.
+async function restoreReceipts(
+  { tx, userId, now, erasedReceipts }: Undoing,
+  ids: string[],
+): Promise<void> {
+  const removed = await tx.query<{ id: string; deleted_at: string }>(
+    `SELECT id, deleted_at FROM receipts
+     WHERE deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))`,
+    [JSON.stringify(ids)],
+  )
+  const cutoff = new Date(now.getTime() - KEEP_DELETED_MS).toISOString()
+  for (const { id, deleted_at } of removed) {
+    if (deleted_at < cutoff) erasedReceipts.add(id)
+    else await changeReceipt(tx, userId, id, { deleted_at: null })
+  }
+}
+
+async function restore(undoing: Undoing, id: string, before: ExpenseSnapshot): Promise<void> {
+  const { tx, userId } = undoing
+  const restored = await restoreExpense(tx, id)
+  await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...restored })
+  await restoreReceipts(undoing, before.receipts)
+}
+
+function isAsLeft(
+  { erasedReceipts }: Undoing,
+  after: ExpenseSnapshot,
+  current: ExpenseSnapshot,
+): boolean {
+  const receipts = after.receipts.filter((id) => !erasedReceipts.has(id))
+  return isSameExpense({ ...after, receipts }, current)
+}
+
+async function undoAddition(undoing: Undoing, id: string, after: ExpenseSnapshot): Promise<Step> {
+  const { tx, userId } = undoing
+  const current = await readExpense(tx, id)
+  const live = await getEditableExpense(tx, userId, id)
+  if (!current || !live) return 'already_gone'
+  // An AI can't review an expense, so a review is the person's own.
+  const isReviewed = [live.buy_again, live.planned_uses, live.actual_uses].some(
+    (answer) => answer !== null,
+  )
+  if (isReviewed || !isAsLeft(undoing, after, current)) return { kept: CHANGED_LATER }
+  return { undo: () => removeExpense(tx, userId, live) }
+}
+
+async function undoEdit(
+  undoing: Undoing,
+  id: string,
+  before: ExpenseSnapshot,
+  after: ExpenseSnapshot,
+): Promise<Step> {
+  const { tx, userId } = undoing
+  const current = await readExpense(tx, id)
+  if (!current) return { kept: DELETED_LATER }
+  if (!isAsLeft(undoing, after, current)) return { kept: CHANGED_LATER }
+  if (!(await placeExists(tx, before))) return { kept: OLD_PLACE_GONE }
+  return { undo: () => putBack(tx, userId, id, before) }
+}
+
+async function undoDeletion(undoing: Undoing, id: string, before: ExpenseSnapshot): Promise<Step> {
+  const [row] = await undoing.tx.query<{ deleted_at: string | null; is_past_end: number | null }>(
+    `SELECT e.deleted_at, e.date > original.recurrence_end_date AS is_past_end
+     FROM expenses e LEFT JOIN expenses original ON original.id = e.source_expense_id
+     WHERE e.id = ?`,
+    [id],
+  )
+  if (!row) return { kept: WENT_WITH_PLACE }
+  if (row.deleted_at === null) return 'already_gone'
+  if (row.is_past_end) return { kept: SERIES_STOPPED }
+  return { undo: () => restore(undoing, id, before) }
+}
+
+async function undoCategory(
+  { tx, userId, restorable }: Undoing,
+  id: string,
+  after: CategorySnapshot,
+): Promise<Step> {
+  const current = await readCategory(tx, id)
+  if (!current) return 'already_gone'
+  if (current.name !== after.name || current.color !== after.color) return { kept: CHANGED_LATER }
+  const expenses = await tx.query<{ id: string; deleted_at: string | null }>(
+    'SELECT id, deleted_at FROM expenses WHERE category_id = ?',
+    [id],
+  )
+  if (expenses.some((expense) => expense.deleted_at === null)) return { kept: HAS_EXPENSES }
+  if (expenses.some((expense) => restorable.has(expense.id))) {
+    return { kept: HAS_RESTORABLE_EXPENSES }
+  }
+  return { undo: () => deleteGroup(tx, userId, 'categories', id) }
+}
+
+function nextStep(undoing: Undoing, change: StoredChange): Promise<Step> {
+  if (change.table === 'categories') return undoCategory(undoing, change.id, change.after)
+  const { id, before, after } = change
+  if (before && after) return undoEdit(undoing, id, before, after)
+  if (after) return undoAddition(undoing, id, after)
+  return undoDeletion(undoing, id, before!)
+}
+
+/**
+ * Works out how to put back what the changes did, from the last to the first.
+ * `restorable` holds deleted expenses that undoing another batch can still restore. A category
+ * with one of them stays, because deleting it would remove them for good.
+ */
+export async function planUndo(
+  db: Database,
+  person: Person,
+  changes: StoredChange[],
+  now: Date,
+  restorable: ReadonlySet<string>,
+): Promise<UndoPlan> {
+  const { result: plan, entries } = await planChanges(db, async (tx) => {
+    const undoing: Undoing = {
+      tx,
+      userId: person.id,
+      now,
+      restorable,
+      erasedReceipts: new Set(),
+    }
+    const undone: number[] = []
+    const already_gone: number[] = []
+    const kept = new Map<string, KeptChange>()
+    for (const change of changes) {
+      const { id, change_id } = change
+      const step = await nextStep(undoing, change)
+      if (step === 'already_gone') {
+        already_gone.push(change_id)
+        continue
+      }
+      // A later change of it stays, so putting back an earlier one would overwrite that.
+      if (kept.has(id)) continue
+      if ('kept' in step) {
+        const type = change.table === 'expenses' ? 'expense' : 'category'
+        kept.set(id, { type, id, name: await currentName(tx, change), reason: step.kept })
+      } else {
+        await step.undo()
+        undone.push(change_id)
+      }
+    }
+    const result: UndoResult = {
+      undone: undone.length + already_gone.length,
+      kept: [...kept.values()],
+      receipts_erased: undoing.erasedReceipts.size,
+    }
+    return { result, undone, already_gone }
+  })
+  return { ...plan, entries }
+}

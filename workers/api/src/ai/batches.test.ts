@@ -12,6 +12,7 @@ import {
   listBatches,
   listChanges,
   LogMovedError,
+  restorableDeletions,
   saveChanges,
   saveUndo,
   UNDO_DAYS,
@@ -919,6 +920,40 @@ describe('earlierAdditions', () => {
 
     // #then
     expect((await earlier(ids)).size).toBe(100)
+  })
+})
+
+describe('restorableDeletions', () => {
+  const restorable = (exceptBatch = 'another', now = NOW, userId = USER_ID): Promise<Set<string>> =>
+    restorableDeletions(db, userId, ['a', 'b', 'unknown'], { exceptBatch, now })
+
+  it('holds only the expenses with a deletion in place', async () => {
+    // #given
+    await save({ changes: [deleted('a'), added('b'), deleted('not-asked')] })
+
+    // #then
+    expect(await restorable()).toEqual(new Set(['a']))
+  })
+
+  it('leaves out one whose deletion was undone', async () => {
+    // #given
+    await save({ changes: [deleted('a'), deleted('b')] })
+    const [first] = await idsOf('batch-1')
+    await undo({ undone: [first] })
+
+    // #then
+    expect(await restorable()).toEqual(new Set(['b']))
+  })
+
+  it('leaves out the given batch, another person’s and ones too old to undo', async () => {
+    // #given
+    await save({ changes: [deleted('a')] })
+
+    // #then
+    expect(await restorable('batch-1')).toEqual(new Set())
+    expect(await restorable('another', NOW, OTHER_USER_ID)).toEqual(new Set())
+    expect(await restorable('another', after(UNDO_DAYS * DAY))).toEqual(new Set(['a']))
+    expect(await restorable('another', after(UNDO_DAYS * DAY + 1))).toEqual(new Set())
   })
 })
 
