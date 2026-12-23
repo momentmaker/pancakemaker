@@ -9,6 +9,7 @@ import {
   eraseOldBatches,
   findOpenBatch,
   getBatch,
+  lastChangesInOtherBatches,
   listBatches,
   listChanges,
   LogMovedError,
@@ -920,6 +921,50 @@ describe('earlierAdditions', () => {
 
     // #then
     expect((await earlier(ids)).size).toBe(100)
+  })
+})
+
+describe('lastChangesInOtherBatches', () => {
+  const lastChanges = (batch = 'batch-1', userId = USER_ID): Promise<Map<string, number>> =>
+    lastChangesInOtherBatches(db, userId, batch)
+
+  it('gives the newest change in place to each expense of the batch', async () => {
+    // #given
+    await save({ changes: ['a', 'b'].map(added) })
+    await save({ id: 'batch-2', changes: [edited('a'), edited('other')] })
+    await save({ id: 'batch-3', changes: [deleted('a')] })
+
+    // #then
+    const [newest] = await idsOf('batch-3')
+    expect(await lastChanges()).toEqual(new Map([['a', newest]]))
+  })
+
+  it.each([
+    ['undone', []],
+    ['already gone', ['batch-2']],
+  ])('leaves out a change that was %s', async (_name, gone) => {
+    // #given
+    await save({ changes: [added('a')] })
+    await save({ id: 'batch-2', changes: [edited('a')] })
+    await undo({ batch: 'batch-2', already_gone: gone.length > 0 ? await idsOf('batch-2') : [] })
+
+    // #then
+    expect(await lastChanges()).toEqual(new Map())
+  })
+
+  it('ignores another person’s changes', async () => {
+    // #given
+    await save({ changes: [added('a')] })
+    await save({
+      id: 'batch-2',
+      userId: OTHER_USER_ID,
+      connectionId: 'connection-2',
+      changes: [edited('a')],
+    })
+
+    // #then
+    expect(await lastChanges()).toEqual(new Map())
+    expect(await lastChanges('batch-1', OTHER_USER_ID)).toEqual(new Map())
   })
 })
 

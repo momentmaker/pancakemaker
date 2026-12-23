@@ -370,6 +370,29 @@ export async function earlierAdditions(
   return new Map(results.map((row) => [row.id, row.is_undone ? 'undone' : 'not_undone']))
 }
 
+/** For each expense of a batch, the newest change that another batch made and is still in place. */
+export async function lastChangesInOtherBatches(
+  db: D1Database,
+  userId: string,
+  batch: string,
+): Promise<Map<string, number>> {
+  const { results } = await db
+    .prepare(
+      `SELECT c.record_id AS id, MAX(c.id) AS change_id
+       FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
+       WHERE b.user_id = ? AND b.id <> ? AND c.table_name = 'expenses' AND c.undone = 0
+         AND c.record_id IN (
+           SELECT own.record_id
+           FROM ai_batch_changes own JOIN ai_batches ON ai_batches.id = own.batch_id
+           WHERE ai_batches.id = ? AND ai_batches.user_id = ?
+         )
+       GROUP BY c.record_id`,
+    )
+    .bind(userId, batch, batch, userId)
+    .all<{ id: string; change_id: number }>()
+  return new Map(results.map((row) => [row.id, row.change_id]))
+}
+
 /** Which of these deleted expenses undoing another batch can still restore. */
 export async function restorableDeletions(
   db: D1Database,

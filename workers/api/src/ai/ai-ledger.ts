@@ -8,6 +8,7 @@ import {
   earlierAdditions,
   findOpenBatch,
   getBatch,
+  lastChangesInOtherBatches,
   LogMovedError,
   MAX_BATCH_CHANGES,
   restorableDeletions,
@@ -60,7 +61,7 @@ import {
   type TrayPage,
   type TrayQuery,
 } from './reads.js'
-import { deletedInAddedCategories, planUndo, type UndoResult } from './undo.js'
+import { deletedInAddedCategories, planUndo, type UndoContext, type UndoResult } from './undo.js'
 
 // Cloudflare logs every error that leaves a Durable Object, and its text could hold expense data.
 function withoutDetails(error: unknown): Error {
@@ -299,9 +300,13 @@ export class AiLedger extends DurableObject<Bindings> {
     await checkCanUndo(d1, userId, batch, now)
     const changes = await changesToUndo(d1, userId, batch)
     const deleted = await deletedInAddedCategories(db, changes)
-    const restorable = await restorableDeletions(d1, userId, deleted, { exceptBatch: batch, now })
+    const context: UndoContext = {
+      addedInBatch: await addedInBatch(d1, userId, batch),
+      changesInOtherBatches: await lastChangesInOtherBatches(d1, userId, batch),
+      restorable: await restorableDeletions(d1, userId, deleted, { exceptBatch: batch, now }),
+    }
 
-    const plan = await planUndo(db, person, changes, now, restorable)
+    const plan = await planUndo(db, person, changes, now, context)
     const { result, undone, already_gone, entries } = plan
     if (result.undone === 0) return result
 

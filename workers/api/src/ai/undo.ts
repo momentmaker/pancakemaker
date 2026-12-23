@@ -45,13 +45,26 @@ const SERIES_STOPPED = 'It can’t be restored, because its series was stopped'
 const HAS_EXPENSES = 'It has expenses'
 const HAS_RESTORABLE_EXPENSES = 'It has deleted expenses that can still be restored'
 
-type Step = 'already_gone' | { kept: string } | { undo: () => Promise<unknown> }
+type Step =
+  | 'already_gone'
+  | 'receipts_put_back' // the expense itself was already back
+  | { kept: string }
+  | { undo: () => Promise<unknown> }
 
-interface Undoing {
+/** What working out an undo needs from D1. */
+export interface UndoContext {
+  addedInBatch: ReadonlySet<string>
+  // The newest change still in place that another batch made to each expense.
+  changesInOtherBatches: ReadonlyMap<string, number>
+  // Deleted expenses that undoing another batch can still restore. A category with one of them
+  // stays, because deleting it would remove them for good.
+  restorable: ReadonlySet<string>
+}
+
+interface Undoing extends UndoContext {
   tx: Database
   userId: string
   now: Date
-  restorable: ReadonlySet<string>
   erasedReceipts: Set<string>
 }
 
@@ -112,17 +125,23 @@ async function putBack(
 async function restoreReceipts(
   { tx, userId, now, erasedReceipts }: Undoing,
   ids: string[],
-): Promise<void> {
+): Promise<{ restored: number }> {
   const removed = await tx.query<{ id: string; deleted_at: string }>(
     `SELECT id, deleted_at FROM receipts
      WHERE deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))`,
     [JSON.stringify(ids)],
   )
   const cutoff = new Date(now.getTime() - KEEP_DELETED_MS).toISOString()
+  let restored = 0
   for (const { id, deleted_at } of removed) {
-    if (deleted_at < cutoff) erasedReceipts.add(id)
-    else await changeReceipt(tx, userId, id, { deleted_at: null })
+    if (deleted_at < cutoff) {
+      erasedReceipts.add(id)
+    } else {
+      await changeReceipt(tx, userId, id, { deleted_at: null })
+      restored += 1
+    }
   }
+  return { restored }
 }
 
 async function restore(undoing: Undoing, id: string, before: ExpenseSnapshot): Promise<void> {
@@ -141,42 +160,78 @@ function isAsLeft(
   return isSameExpense({ ...after, receipts }, current)
 }
 
-async function undoAddition(undoing: Undoing, id: string, after: ExpenseSnapshot): Promise<Step> {
+// The values alone don't show it: the person may have set them back to those of this change.
+function isChangedByLaterBatch(
+  { changesInOtherBatches }: Undoing,
+  { id, change_id }: StoredChange,
+): boolean {
+  return (changesInOtherBatches.get(id) ?? 0) > change_id
+}
+
+async function undoAddition(
+  undoing: Undoing,
+  change: StoredChange,
+  after: ExpenseSnapshot,
+): Promise<Step> {
   const { tx, userId } = undoing
-  const current = await readExpense(tx, id)
-  const live = await getEditableExpense(tx, userId, id)
+  const current = await readExpense(tx, change.id)
+  const live = await getEditableExpense(tx, userId, change.id)
   if (!current || !live) return 'already_gone'
   // An AI can't review an expense, so a review is the person's own.
   const isReviewed = [live.buy_again, live.planned_uses, live.actual_uses].some(
     (answer) => answer !== null,
   )
-  if (isReviewed || !isAsLeft(undoing, after, current)) return { kept: CHANGED_LATER }
+  const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
+  if (isReviewed || isChanged) return { kept: CHANGED_LATER }
   return { undo: () => removeExpense(tx, userId, live) }
 }
 
 async function undoEdit(
   undoing: Undoing,
-  id: string,
+  change: StoredChange,
   before: ExpenseSnapshot,
   after: ExpenseSnapshot,
 ): Promise<Step> {
   const { tx, userId } = undoing
-  const current = await readExpense(tx, id)
+  const current = await readExpense(tx, change.id)
   if (!current) return { kept: DELETED_LATER }
-  if (!isAsLeft(undoing, after, current)) return { kept: CHANGED_LATER }
+  const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
+  if (isChanged) return { kept: CHANGED_LATER }
   if (!(await placeExists(tx, before))) return { kept: OLD_PLACE_GONE }
-  return { undo: () => putBack(tx, userId, id, before) }
+  return { undo: () => putBack(tx, userId, change.id, before) }
 }
 
-async function undoDeletion(undoing: Undoing, id: string, before: ExpenseSnapshot): Promise<Step> {
-  const [row] = await undoing.tx.query<{ deleted_at: string | null; is_past_end: number | null }>(
-    `SELECT e.deleted_at, e.date > original.recurrence_end_date AS is_past_end
+type DeletedExpense = Pick<ExpenseSnapshot, 'date' | 'amount' | 'description'> & {
+  deleted_at: string | null
+  is_past_end: number | null
+}
+
+// With other values, it had come back before it was deleted again. The category and panel aren't
+// compared, because they can change while it's deleted.
+const hasSameValues = (row: DeletedExpense, before: ExpenseSnapshot): boolean =>
+  row.date === before.date && row.amount === before.amount && row.description === before.description
+
+async function undoDeletion(
+  undoing: Undoing,
+  change: StoredChange,
+  before: ExpenseSnapshot,
+): Promise<Step> {
+  const { id } = change
+  const [row] = await undoing.tx.query<DeletedExpense>(
+    `SELECT e.date, e.amount, e.description, e.deleted_at,
+            e.date > original.recurrence_end_date AS is_past_end
      FROM expenses e LEFT JOIN expenses original ON original.id = e.source_expense_id
      WHERE e.id = ?`,
     [id],
   )
-  if (!row) return { kept: WENT_WITH_PLACE }
-  if (row.deleted_at === null) return 'already_gone'
+  if (!row) return undoing.addedInBatch.has(id) ? 'already_gone' : { kept: WENT_WITH_PLACE }
+  if (row.deleted_at === null) {
+    const { restored } = await restoreReceipts(undoing, before.receipts)
+    return restored > 0 ? 'receipts_put_back' : 'already_gone'
+  }
+  if (isChangedByLaterBatch(undoing, change) || !hasSameValues(row, before)) {
+    return { kept: DELETED_LATER }
+  }
   if (row.is_past_end) return { kept: SERIES_STOPPED }
   return { undo: () => restore(undoing, id, before) }
 }
@@ -202,30 +257,26 @@ async function undoCategory(
 
 function nextStep(undoing: Undoing, change: StoredChange): Promise<Step> {
   if (change.table === 'categories') return undoCategory(undoing, change.id, change.after)
-  const { id, before, after } = change
-  if (before && after) return undoEdit(undoing, id, before, after)
-  if (after) return undoAddition(undoing, id, after)
-  return undoDeletion(undoing, id, before!)
+  const { before, after } = change
+  if (before && after) return undoEdit(undoing, change, before, after)
+  if (after) return undoAddition(undoing, change, after)
+  return undoDeletion(undoing, change, before!)
 }
 
-/**
- * Works out how to put back what the changes did, from the last to the first.
- * `restorable` holds deleted expenses that undoing another batch can still restore. A category
- * with one of them stays, because deleting it would remove them for good.
- */
+/** Works out how to put back what the changes did, from the last to the first. */
 export async function planUndo(
   db: Database,
   person: Person,
   changes: StoredChange[],
   now: Date,
-  restorable: ReadonlySet<string>,
+  context: UndoContext,
 ): Promise<UndoPlan> {
   const { result: plan, entries } = await planChanges(db, async (tx) => {
     const undoing: Undoing = {
+      ...context,
       tx,
       userId: person.id,
       now,
-      restorable,
       erasedReceipts: new Set(),
     }
     const undone: number[] = []
@@ -236,6 +287,10 @@ export async function planUndo(
       const step = await nextStep(undoing, change)
       if (step === 'already_gone') {
         already_gone.push(change_id)
+        continue
+      }
+      if (step === 'receipts_put_back') {
+        undone.push(change_id)
         continue
       }
       // A later change of it stays, so putting back an earlier one would overwrite that.
