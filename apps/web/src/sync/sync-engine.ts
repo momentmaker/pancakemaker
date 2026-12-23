@@ -82,6 +82,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       ? 'pending'
       : statusWithoutToken()
   let syncing = false
+  let stopped = false
   let nextSync: Promise<void> | null = null
   let startNextSync: (() => void) | null = null
   let consecutiveFailures = 0
@@ -241,6 +242,7 @@ export function createSyncEngine(db: Database): SyncEngine {
 
   function scheduleRetry(delayMs: number): void {
     clearRetryTimer()
+    if (stopped) return
     retryTimer = setTimeout(() => {
       retryTimer = null
       sync()
@@ -260,6 +262,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   }
 
   async function sync(force?: boolean): Promise<void> {
+    if (stopped) return
     if (syncing || nextSync) return force ? syncAfterThisOne() : undefined
     if (!navigator.onLine) {
       setStatus('offline')
@@ -379,6 +382,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   }
 
   function start(): void {
+    stopped = false
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     window.addEventListener('storage', handleStorageChange)
@@ -386,6 +390,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   }
 
   function stop(): void {
+    stopped = true
     clearRetryTimer()
     window.removeEventListener('online', handleOnline)
     window.removeEventListener('offline', handleOffline)

@@ -867,6 +867,24 @@ describe('forced syncs while another is under way', () => {
     expect(server.pullCursors).toHaveLength(1)
   })
 
+  it('end with the engine, and leave no retry behind', async () => {
+    // #given
+    vi.useFakeTimers()
+    const server = installFakeSyncServer()
+    const engine = engineWithToken()
+    const syncs = Promise.all([engine.sync(), engine.sync(true)])
+
+    // #when
+    engine.stop()
+    await syncs
+    const timers = vi.getTimerCount()
+    vi.useRealTimers()
+
+    // #then
+    expect(timers).toBe(0)
+    expect(server.pullCursors).toHaveLength(1)
+  })
+
   it('show when the shared one fails', async () => {
     // #given
     const server = installFakeSyncServer({ failPullNumber: 2 })

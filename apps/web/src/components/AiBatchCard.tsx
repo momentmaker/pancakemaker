@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { formatAdded } from '@pancakemaker/ledger/format'
 import {
   getAiChanges,
@@ -86,7 +94,7 @@ function describeAnswer(answer: Answer): string {
   if (answer.kind === 'gone') {
     return 'The server no longer has this batch, so it can’t be undone. You can still change its expenses yourself.'
   }
-  if (answer.kind === 'refused') return `Couldn’t undo. ${answer.reason}.`
+  if (answer.kind === 'refused') return `Couldn’t undo. ${answer.reason.replace(/\.$/, '')}.`
   const { undone, kept } = answer.result
   const lead = undone === 0 ? 'Nothing was undone.' : `${countChanges(undone)} undone.`
   return kept.length > 0 ? `${lead} This was kept:` : lead
@@ -131,7 +139,7 @@ type SyncStep = 'none' | 'syncing' | 'waiting' | 'synced'
 
 const SYNC_NOTES: Record<SyncStep, string | null> = {
   none: null,
-  syncing: 'Syncing this device…',
+  syncing: 'The undo is saved. Syncing this device…',
   waiting: 'The undo is saved. It reaches this device when it syncs.',
   synced: 'This device is up to date.',
 }
@@ -164,13 +172,14 @@ export function AiBatchCard({
   const latest = useRef(batch)
   const sending = useRef(false)
   const lead = useRef<HTMLParagraphElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const summaryId = useId()
 
   const isOutOfDate = outcome !== null && outcome.outOfDate === batch
   const isRechecked = outcome?.kind === 'unsure' && !isOutOfDate
   const foundUndone = isRechecked && wasUndoneSince(outcome.sentFor, batch)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = batch
   }, [batch])
 
@@ -189,9 +198,18 @@ export function AiBatchCard({
   useEffect(() => setSyncStep(reachedStep), [reachedStep])
 
   // The dialog and the button that had focus are gone by now.
-  useEffect(() => {
-    if (focuses > 0) lead.current?.focus()
+  useLayoutEffect(() => {
+    if (focuses > 0) (lead.current ?? heading.current)?.focus()
   }, [focuses])
+
+  // Before the paint, so that the question never asks about 0 changes.
+  const isQuestionOutdated = isAsking && !isSending && !batch.can_undo
+  useLayoutEffect(() => {
+    if (!isQuestionOutdated) return
+    setIsAsking(false)
+    setProblem(null)
+    setFocuses((count) => count + 1)
+  }, [isQuestionOutdated])
 
   const outcomeOf = (answer: Answer): Outcome => ({
     ...answer,
@@ -257,6 +275,12 @@ export function AiBatchCard({
     setIsSending(false)
   }
 
+  // A browser can close the dialog during an undo. Its problem then shows on the card.
+  function closeDialog(): void {
+    setIsAsking(false)
+    if (!isSending) setProblem(null)
+  }
+
   function openDialog(): void {
     setProblem(null)
     setIsAsking(true)
@@ -283,7 +307,12 @@ export function AiBatchCard({
     <Card>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 [overflow-wrap:anywhere]">
-          <h2 id={summaryId} className="text-sm text-text-primary">
+          <h2
+            ref={heading}
+            id={summaryId}
+            tabIndex={-1}
+            className="text-sm text-text-primary focus-visible:outline-neon-cyan"
+          >
             <bdi>{batch.summary}</bdi>
           </h2>
           <p className={NOTE}>
@@ -320,6 +349,11 @@ export function AiBatchCard({
         </p>
       )}
       {isTooOld && <p className={NOTE}>This is over 90 days old, so it can’t be undone.</p>}
+      {problem && !isAsking && (
+        <p role="alert" className="mt-3 text-sm text-red-400">
+          {problem}
+        </p>
+      )}
       {outcome && (
         <div className="mt-3 rounded-md border border-border-dim bg-bg-secondary p-3 [overflow-wrap:anywhere]">
           <p
@@ -330,7 +364,7 @@ export function AiBatchCard({
             {describeAnswer(outcome)}
           </p>
           {outcome.kind === 'undone' && <UndoResultDetails result={outcome.result} />}
-          <div role="status" className="text-xs text-text-secondary">
+          <div role="status" aria-atomic="false" className="text-xs text-text-secondary">
             {news.map((line) => (
               <p key={String(line)} className="mt-2">
                 {line}
@@ -364,7 +398,7 @@ export function AiBatchCard({
           hasNewerToUndo={hasNewerToUndo}
           busy={isSending}
           problem={problem}
-          onClose={() => setIsAsking(false)}
+          onClose={closeDialog}
           onUndo={() => void undo()}
         />
       )}

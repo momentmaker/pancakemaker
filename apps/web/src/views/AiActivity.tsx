@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { Link } from 'react-router-dom'
 import { AiBatchCard } from '../components/AiBatchCard'
 import { EmptyState } from '../components/EmptyState'
@@ -90,7 +98,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
   }, [load])
 
   // The button that had focus is gone by now.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (loaded && isRetrying.current) focusHeadingIfLost()
     if (loaded) isRetrying.current = false
   }, [loaded])
@@ -188,7 +196,7 @@ export function AiActivity(): ReactNode {
   const email = getStoredToken() === null ? null : getStoredUserEmail()
   const wasSignedIn = useRef(false)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (wasSignedIn.current && !email) focusHeadingIfLost()
     wasSignedIn.current = email !== null
   }, [email])

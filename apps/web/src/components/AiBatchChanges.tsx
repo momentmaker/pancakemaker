@@ -32,6 +32,17 @@ function formatAmount({ amount, currency }: AiExpenseValues): string {
   return formatCurrency(isNegative ? -cents : cents, currency)
 }
 
+// Some currencies are shown without decimals, which can hide a small change.
+function changedAmount(
+  before: AiExpenseValues,
+  after: AiExpenseValues,
+): Omit<ChangedField, 'name'> {
+  const formatted = { before: formatAmount(before), after: formatAmount(after) }
+  if (formatted.before !== formatted.after) return formatted
+  const exact = ({ amount, currency }: AiExpenseValues): string => `${amount} ${currency}`
+  return { before: exact(before), after: exact(after) }
+}
+
 const countReceipts = ({ receipts }: AiExpenseValues): string =>
   receipts.length === 1 ? '1 receipt' : `${receipts.length} receipts`
 
@@ -83,7 +94,7 @@ function changedPlace(
 function changedFields(before: AiExpenseValues, after: AiExpenseValues): ChangedField[] {
   const fields: ChangedField[] = []
   if (before.amount !== after.amount || before.currency !== after.currency) {
-    fields.push({ name: 'Amount', before: formatAmount(before), after: formatAmount(after) })
+    fields.push({ name: 'Amount', ...changedAmount(before, after) })
   }
   if (before.date !== after.date) {
     fields.push({ name: 'Date', before: formatDate(before.date), after: formatDate(after.date) })

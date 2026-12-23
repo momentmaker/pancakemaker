@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 /** Moves focus to the first added item, because the button that loaded it may be gone. */
 export function useFocusOnAdded(length: number): {
@@ -8,7 +8,7 @@ export function useFocusOnAdded(length: number): {
   const list = useRef<HTMLUListElement>(null)
   const next = useRef<number | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (next.current === null) return
     const item = list.current?.children[next.current]
     if (item instanceof HTMLElement) item.focus()

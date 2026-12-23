@@ -580,6 +580,7 @@ describe('AiActivity changes', () => {
 
   it.each([
     ['Amount', { currency: 'EUR' }, 'from $4.50 → to €4.50'],
+    ['Amount', { amount: '4.60', currency: 'JPY' }, 'from $4.50 → to ¥5'],
     ['Description', { description: null }, 'from Corner Cafe tea → to none'],
     ['Category', { category_id: 'category-2', category: 'Health' }, 'from Food → to Health'],
     ['Panel', { panel_id: 'panel-2', panel: 'Weekly' }, 'from Daily → to Weekly'],
@@ -593,6 +594,16 @@ describe('AiActivity changes', () => {
     // #then
     expect(within(row).getAllByRole('term')).toHaveLength(1)
     expect(fieldValue(row, name)).toBe(expected)
+  })
+
+  it('shows decimals when two amounts would look the same', async () => {
+    // #when
+    const row = await showChange(
+      changed({ amount: '1250.20' }, { amount: '1250.10', currency: 'JPY' }),
+    )
+
+    // #then
+    expect(fieldValue(row, 'Amount')).toBe('from 1250.10 JPY → to 1250.20 JPY')
   })
 
   it('names the route when an expense moves to a category and panel of the same name', async () => {
@@ -1027,6 +1038,116 @@ describe('AiActivity undo', () => {
     ).toHaveFocus()
     expect(await screen.findByText(/^Undone Dec 23/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+
+  it('adds no second period to a reason that ends with one', async () => {
+    // #given
+    server.undo = json({ error: 'This batch is busy.', code: 'cannot_undo' }, 409)
+    renderScreen()
+
+    // #when
+    await confirmUndo()
+
+    // #then
+    expect(await screen.findByText('Couldn’t undo. This batch is busy.')).toBeInTheDocument()
+  })
+
+  it('takes the question away when the batch was undone elsewhere', async () => {
+    // #given
+    renderScreen()
+    await askToUndo()
+    server.list = listing(undoneBatch())
+
+    // #when
+    comeBackToThePage()
+
+    // #then
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText(/^Undone Dec 23/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Add December' })).toHaveFocus()
+  })
+
+  it('keeps the question open while its own undo is under way', async () => {
+    // #given
+    const request = held()
+    server.undo = request.answer
+    renderScreen()
+    await confirmUndo()
+    server.list = listing(undoneBatch())
+
+    // #when
+    comeBackToThePage()
+    await screen.findByText(/^Undone Dec 23/)
+
+    // #then
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    // #when
+    await request.release(undoResult())
+
+    // #then
+    expect(await screen.findByText('3 changes undone.')).toHaveFocus()
+  })
+
+  it('shows a rejected sign-in on the batch when the browser closed the dialog early', async () => {
+    // #given
+    const request = held()
+    server.undo = request.answer
+    renderScreen()
+    await confirmUndo()
+    const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+    dialog.close()
+    fireEvent(dialog, new Event('close'))
+
+    // #when
+    await request.release(json({ error: 'Invalid or expired token' }, 401))
+
+    // #then
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Nothing was undone. This device’s sign-in wasn’t accepted. Try again, or sign in again.',
+    )
+  })
+
+  it('leaves no problem on the batch after the question is canceled', async () => {
+    // #given
+    server.undo = json({ error: 'Invalid or expired token' }, 401)
+    renderScreen()
+    const dialog = await askToUndo()
+    press('Undo', dialog)
+    await within(dialog).findByRole('alert')
+
+    // #when
+    press('Cancel', dialog)
+
+    // #then
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says that the undo is saved while this device still syncs', async () => {
+    // #given
+    renderScreen()
+    await screen.findByText('sync synced')
+    const dialog = await askToUndo()
+    const syncing = held()
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input)).pathname === '/sync/pull') await syncing.answer(null)
+      return answer(input, init)
+    })
+
+    // #when
+    press('Undo', dialog)
+
+    // #then
+    const note = await screen.findByText('The undo is saved. Syncing this device…')
+    expect(note.closest('[role=status]')).toHaveAttribute('aria-atomic', 'false')
+
+    // #when
+    await syncing.release(json({}))
+
+    // #then
+    expect(await screen.findByText('This device is up to date.')).toBeInTheDocument()
+    expect(screen.queryByText(/Syncing/)).toBeNull()
   })
 
   describe.each([
