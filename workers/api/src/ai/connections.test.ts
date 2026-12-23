@@ -279,6 +279,19 @@ describe('startCall', () => {
     expect(await callsOn(USER_ID, '2026-03-01')).toBe(5000)
   })
 
+  it('does not count a refused call as a use of the connection', async () => {
+    // #given
+    await addConnection(d1.db, connection())
+    await setCalls(USER_ID, '2026-03-01', MAX_CALLS_PER_DAY)
+
+    // #when
+    await startCall(d1.db, USER_ID, 'connection-1', NOW)
+
+    // #then
+    const [{ last_used_at }] = await listConnections(d1.db, USER_ID, NOW)
+    expect(last_used_at).toBeNull()
+  })
+
   it('lets only one of two calls at once take the last place', async () => {
     // #given
     await addConnection(d1.db, connection())

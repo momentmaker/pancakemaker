@@ -1,11 +1,12 @@
 name = "pancakemaker-api"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2025-02-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public", "enhanced_error_serialization"]
 
 [vars]
 ENVIRONMENT = "production"
 APP_URL = "https://pancakemaker.com"
+API_URL = "https://api.pancakemaker.com"
 EMAIL_FROM = "pancakemaker <noreply@pancakemaker.com>"
 
 [[routes]]
@@ -21,6 +22,14 @@ migrations_dir = "migrations"
 [[r2_buckets]]
 binding = "RECEIPTS"
 bucket_name = "pancakemaker-receipts"
+
+[[durable_objects.bindings]]
+name = "AI_LEDGER"
+class_name = "AiLedger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AiLedger"]
 
 [[ratelimits]]
 name = "SIGN_IN_LIMITER"

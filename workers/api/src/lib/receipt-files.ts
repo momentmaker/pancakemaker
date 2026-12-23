@@ -7,6 +7,13 @@ export interface ReceiptLimits {
   storageBytes: number
 }
 
+export interface ReceiptFile {
+  user_id: string
+  content_type: ReceiptContentType
+  byte_size: number
+  deleted_at: string | null
+}
+
 function limit(value: string | undefined, fallback: number): number {
   const parsed = Number(value)
   return value?.trim() && Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback
@@ -22,6 +29,39 @@ export function receiptLimits(env: Bindings): ReceiptLimits {
 
 export function receiptKey(userId: string, id: string): string {
   return `${userId}/${id}`
+}
+
+export function findFile(db: D1Database, id: string): Promise<ReceiptFile | null> {
+  return db
+    .prepare('SELECT user_id, content_type, byte_size, deleted_at FROM receipt_files WHERE id = ?')
+    .bind(id)
+    .first<ReceiptFile>()
+}
+
+/** The file, if this person added it and hasn't removed it. */
+export async function findKeptFile(
+  db: D1Database,
+  userId: string,
+  id: string,
+): Promise<ReceiptFile | null> {
+  const file = await findFile(db, id)
+  return file?.user_id === userId && file.deleted_at === null ? file : null
+}
+
+export function receiptFileResponse(
+  file: ReceiptFile,
+  body: ReadableStream,
+  headers: Record<string, string>,
+): Response {
+  return new Response(body, {
+    headers: {
+      'Content-Type': file.content_type,
+      'Content-Length': String(file.byte_size),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      ...headers,
+    },
+  })
 }
 
 function startsWith(bytes: Uint8Array, signature: readonly number[], offset = 0): boolean {

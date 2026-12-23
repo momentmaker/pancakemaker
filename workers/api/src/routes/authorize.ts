@@ -87,6 +87,9 @@ const startAgainPage = (): Promise<Response> =>
     400,
   )
 
+const pleaseWaitPage = (): Promise<Response> =>
+  htmlResponse((nonce) => noticePage('Please wait', TOO_MANY_TRIES, nonce), 429)
+
 function codeSender(env: AppEnv['Bindings']): { apiKey: string; from: string } | undefined {
   const { RESEND_API_KEY: apiKey, EMAIL_FROM: from } = env
   return apiKey && from ? { apiKey, from } : undefined
@@ -211,15 +214,14 @@ authorizeRoutes.onError((error) => {
 authorizeRoutes.get('/', async (c) => {
   const oauth = c.env.OAUTH_PROVIDER
   if (!oauth) return c.notFound()
+  if (await isOverSignInLimit(c)) return pleaseWaitPage()
   return openConsent(c, oauth, c.req.raw)
 })
 
 authorizeRoutes.post('/', async (c) => {
   const oauth = c.env.OAUTH_PROVIDER
   if (!oauth) return c.notFound()
-  if (await isOverSignInLimit(c)) {
-    return htmlResponse((nonce) => noticePage('Please wait', TOO_MANY_TRIES, nonce), 429)
-  }
+  if (await isOverSignInLimit(c)) return pleaseWaitPage()
 
   const form = await readForm(c)
   const showAgain = (message: PageMessage, status: number): Promise<Response> =>

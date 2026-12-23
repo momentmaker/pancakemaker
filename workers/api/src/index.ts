@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import type { AppEnv } from './types.js'
+import { aiRoutes } from './routes/ai.js'
 import { authRoutes } from './routes/auth.js'
 import { authorizeRoutes } from './routes/authorize.js'
 import { syncRoutes } from './routes/sync.js'
@@ -34,6 +35,7 @@ app.route('/auth', authRoutes)
 app.route('/authorize', authorizeRoutes)
 app.route('/sync', syncRoutes)
 app.route('/receipts', receiptRoutes)
+app.route('/ai', aiRoutes)
 
 async function scheduled(_event: ScheduledController, env: AppEnv['Bindings']): Promise<void> {
   await eraseDeletedReceipts(env, new Date())

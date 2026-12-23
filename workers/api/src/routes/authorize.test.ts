@@ -977,4 +977,37 @@ describe('the approval page’s rate limit', () => {
     expect(limit).toHaveBeenCalledWith({ key: `/authorize:${ip}` })
     expect(oauth.approveConsent).not.toHaveBeenCalled()
   })
+
+  it('also covers opening the page, before anything is stored', async () => {
+    // #given
+    const limit = vi.fn(async () => ({ success: false }))
+
+    // #when
+    const res = await send(
+      `/authorize${QUERY}`,
+      { headers: { 'CF-Connecting-IP': ip } },
+      { SIGN_IN_LIMITER: { limit } },
+    )
+
+    // #then
+    expect(res.status).toBe(429)
+    expect(await res.text()).toContain('Too many tries. Wait a minute, then try again.')
+    expect(limit).toHaveBeenCalledWith({ key: `/authorize:${ip}` })
+    expect(oauth.beginConsent).not.toHaveBeenCalled()
+  })
+
+  it('counts every spelling of the address together', async () => {
+    // #given
+    const limit = vi.fn(async () => ({ success: true }))
+
+    // #when
+    await send(
+      `/%61uthorize${QUERY}`,
+      { headers: { 'CF-Connecting-IP': ip } },
+      { SIGN_IN_LIMITER: { limit } },
+    )
+
+    // #then
+    expect(limit).toHaveBeenCalledWith({ key: `/authorize:${ip}` })
+  })
 })

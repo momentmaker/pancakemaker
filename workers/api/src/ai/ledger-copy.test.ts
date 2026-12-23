@@ -73,7 +73,7 @@ function refresh(
   )
 }
 
-// Vitest can't load AiLedger. Like it, this empties an out-of-date copy and refreshes again.
+// Like AiLedger, this empties an out-of-date copy and refreshes again.
 async function refreshOrRebuild(expectedFailures: string[]): Promise<'refreshed' | 'rebuilt'> {
   try {
     await refresh(copy, PERSON, expectedFailures)

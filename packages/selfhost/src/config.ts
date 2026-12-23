@@ -26,9 +26,13 @@ export function renderWorkerConfig(input: WorkerConfigInput, compatibilityDate: 
   }
   const config = {
     name: input.workerName,
-    main: 'src/index.ts',
+    main: 'src/worker.ts',
     compatibility_date: compatibilityDate,
-    compatibility_flags: ['nodejs_compat'],
+    compatibility_flags: [
+      'nodejs_compat',
+      'global_fetch_strictly_public',
+      'enhanced_error_serialization',
+    ],
     workers_dev: true,
     vars,
     d1_databases: [

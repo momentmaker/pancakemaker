@@ -6,9 +6,9 @@ import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
 import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 
-const DEFAULT_LIMIT = 50
+export const DEFAULT_LIMIT = 50
 // The tags and receipts of a page of expenses are looked up with one bound value per expense.
-const MAX_LIMIT = 100
+export const MAX_LIMIT = 100
 
 type RouteType = 'personal' | 'business'
 type Recurrence = 'monthly' | 'annual'
@@ -139,6 +139,13 @@ export class InvalidFilterError extends Error {
     super(message)
     this.name = 'InvalidFilterError'
   }
+}
+
+const ERRORS_FOR_THE_AI = new Set(['NothingSyncedError', 'InvalidFilterError'])
+
+// By name, because an error from the Durable Object isn't an instance of its class in the Worker.
+export function isForTheAi(error: unknown): error is Error {
+  return error instanceof Error && ERRORS_FOR_THE_AI.has(error.name)
 }
 
 // The rows the app's export counts.

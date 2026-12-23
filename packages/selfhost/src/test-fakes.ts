@@ -114,7 +114,7 @@ export function createMemoryFiles() {
       files.state = state
     },
     readWranglerToml: async () =>
-      'name = "pancakemaker-api"\nmain = "src/index.ts"\ncompatibility_date = "2025-02-01"\n',
+      'name = "pancakemaker-api"\nmain = "src/worker.ts"\ncompatibility_date = "2025-02-01"\n',
     writeWorkerConfig: async (content) => {
       files.workerConfig = content
     },

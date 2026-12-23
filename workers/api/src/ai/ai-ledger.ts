@@ -7,6 +7,7 @@ import {
   getOverview,
   getReceiptDetails,
   getTotals,
+  isForTheAi,
   listTrayReceipts,
   searchExpenses,
   type ExpenseFilter,
@@ -18,6 +19,14 @@ import {
   type TrayPage,
   type TrayQuery,
 } from './reads.js'
+
+// Cloudflare logs every error that leaves a Durable Object, and its text could hold expense data.
+function withoutDetails(error: unknown): Error {
+  if (isForTheAi(error)) return error
+  const bare = new Error('Something went wrong')
+  if (error instanceof Error) bare.name = error.name
+  return bare
+}
 
 export class AiLedger extends DurableObject<Bindings> {
   private queue: Promise<unknown> = Promise.resolve()
@@ -44,7 +53,11 @@ export class AiLedger extends DurableObject<Bindings> {
 
   // One call at a time, because reading the log lets another call in halfway through.
   private withCopy<T>(person: Person, work: (db: Database) => Promise<T>): Promise<T> {
-    const job = this.queue.then(() => this.refreshThen(person, work))
+    const job = this.queue
+      .then(() => this.refreshThen(person, work))
+      .catch((error: unknown) => {
+        throw withoutDetails(error)
+      })
     this.queue = job.catch(() => undefined)
     return job
   }
