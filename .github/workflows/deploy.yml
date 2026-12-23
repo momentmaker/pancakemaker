@@ -39,8 +39,8 @@ jobs:
 
       - run: npm ci
 
-      - name: Build shared
-        run: npm run build -w @pancakemaker/shared
+      - name: Build API dependencies
+        run: npx turbo build --filter=@pancakemaker/api^...
 
       - name: Apply D1 migrations
         working-directory: workers/api
