@@ -30,9 +30,15 @@ interface BatchedReceipt {
   isTouchedByOthers: boolean
 }
 
+/** Expenses that a batch added and that its undo kept, for more than a receipt. */
+export interface KeptAdditions {
+  surely: ReadonlySet<string>
+  maybe: ReadonlySet<string> // someone else wrote to it, which can also be only a receipt
+}
+
 export interface LastReceiptWriter {
   wrote: (batch?: string) => Promise<void>
-  aiUndid: (batch: string, kept: KeptChange[]) => Promise<UndoFaults>
+  aiUndid: (batch: string, kept: KeptChange[], additions: KeptAdditions) => Promise<UndoFaults>
 }
 
 async function readSeen(db: Database): Promise<Seen> {
@@ -180,10 +186,31 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
       .map(([id, { changes }]) => `receipt ${id} should be ${JSON.stringify(changes[0].before)}`)
   }
 
-  function isTrue(batch: string, { id, reason }: KeptChange, now: Seen): boolean {
+  function takenOffKept(batch: string, now: Seen, { surely }: KeptAdditions): string[] {
+    return [...batchOf(batch)]
+      .filter(([id, { changes }]) => {
+        const was = seen.receipts.get(id)!
+        const isAdded = changes[0].before === undefined && was.deleted === 0
+        return isAdded && surely.has(was.expense_key ?? '') && now.receipts.get(id)!.deleted === 1
+      })
+      .map(([id]) => `receipt ${id} was removed from an expense that was kept`)
+  }
+
+  function isTrue(
+    batch: string,
+    { id, reason }: KeptChange,
+    now: Seen,
+    { maybe }: KeptAdditions,
+  ): boolean {
     const batched = batchOf(batch).get(id)
-    const isLive = now.receipts.get(id)?.deleted === 0
+    const receipt = now.receipts.get(id)
+    const isLive = receipt?.deleted === 0
     if (!batched) return false
+    if (reason === 'Its expense was kept') {
+      const isSame = isLive && differences(seen.receipts.get(id), receipt).length === 0
+      const isAdded = batched.changes[0].before === undefined
+      return isSame && isAdded && maybe.has(receipt.expense_key ?? '')
+    }
     if (reason === 'It was changed later') return isLive && batched.isTouchedByOthers
     if (reason !== 'It was deleted later') return false
     return !isLive && (batched.isTouchedByOthers || isWaitingForExpense(batched, now))
@@ -204,15 +231,19 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
     }
   }
 
-  async function aiUndid(batch: string, kept: KeptChange[]): Promise<UndoFaults> {
+  async function aiUndid(
+    batch: string,
+    kept: KeptChange[],
+    additions: KeptAdditions,
+  ): Promise<UndoFaults> {
     const now = await readSeen(db)
     const keptReceipts = kept.filter(({ type }) => type === 'receipt')
     const keptIds = new Set(keptReceipts.map(({ id }) => id))
     const faults: UndoFaults = {
-      lost: findLost(batch, now),
+      lost: [...findLost(batch, now), ...takenOffKept(batch, now, additions)],
       leftBehind: findLeftBehind(batch, now, keptIds),
       wronglyKept: keptReceipts
-        .filter((change) => !isTrue(batch, change, now))
+        .filter((change) => !isTrue(batch, change, now, additions))
         .map(({ id, reason }) => `receipt ${id}: ${reason}`),
     }
     const undone = new Set<string>()

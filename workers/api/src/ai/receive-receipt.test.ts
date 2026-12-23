@@ -4,6 +4,7 @@ import {
   getEditableExpense,
   removeExpense,
 } from '@pancakemaker/ledger/expense-actions'
+import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { DatabaseRow } from '@pancakemaker/ledger/interface'
 import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
@@ -859,7 +860,8 @@ describe('undoing a batch with a received file', () => {
       })
 
     async function aiDeletes(id: string, batch: string): Promise<void> {
-      const [{ version }] = (await ledger.search(PERSON, {})).expenses
+      const { expenses } = await ledger.search(PERSON, {})
+      const { version } = expenses.find((expense) => expense.id === id)!
       await ledger.deleteExpenses(PERSON, CONNECTION, [{ id, version }], { batch })
       await nextMoment()
     }
@@ -872,11 +874,65 @@ describe('undoing a batch with a received file', () => {
       await personChanges(id, { deleted_at: null })
 
       // #then
-      for (const _ of [1, 2, 3]) {
-        expect(await ledger.undo(PERSON, batch)).toEqual(keptReceipt(id))
+      for (const undone of [1, 0, 0]) {
+        expect(await ledger.undo(PERSON, batch)).toEqual({ ...keptReceipt(id), undone })
       }
       expect(await onPhone(id)).toMatchObject({ expense_key: expense, deleted_at: null })
-      expect(await undoneValues()).toEqual([0, 0])
+      expect(await undoneValues()).toEqual([0, 2])
+      await everywhere()
+    })
+
+    it('doesn’t bring the expense back when the person deleted it after the first undo', async () => {
+      // #given
+      const { expense, id, batch } = await expenseWithReceipt()
+      await aiDeletes(expense, batch)
+      await personBringsBack(expense)
+      await personChanges(id, { deleted_at: null })
+      await ledger.undo(PERSON, batch)
+      await personDeletes(expense)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 1 })
+      expect((await ledger.search(PERSON, {})).expenses).toEqual([])
+      expect(await onPhone(id)).toMatchObject(removed)
+      await everywhere()
+    })
+
+    it('doesn’t bring another receipt back when the person removed it after the first undo', async () => {
+      // #given
+      const { expense, id, batch } = await expenseWithReceipt()
+      await personAttaches('receipt-1', expense)
+      await aiDeletes(expense, batch)
+      await personBringsBack(expense)
+      await personChanges(id, { deleted_at: null })
+      await personChanges('receipt-1', { deleted_at: null })
+      await ledger.undo(PERSON, batch)
+      await personChanges('receipt-1', { deleted_at: new Date().toISOString() })
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual(keptReceipt(id))
+      expect(await onPhone('receipt-1')).toMatchObject(removed)
+      await everywhere()
+    })
+
+    it('lets an earlier batch that edited the expense be undone afterwards', async () => {
+      // #given
+      const expense = await personAdds({ description: 'Coffee' })
+      const [{ version }] = (await ledger.search(PERSON, {})).expenses
+      const item = { id: expense, version, description: 'Tea' }
+      const edit = await ledger.updateExpenses(PERSON, CONNECTION, [item], SUMMARY)
+      const { id, batch } = await aiExpects(expense, DETAILS)
+      await personSends(id)
+      await aiDeletes(expense, batch)
+      await personBringsBack(expense)
+      await personChanges(id, { deleted_at: null })
+      await ledger.undo(PERSON, batch)
+
+      // #then
+      expect(await ledger.undo(PERSON, edit.batch!)).toEqual({ ...NONE_KEPT, undone: 1 })
+      expect((await ledger.search(PERSON, {})).expenses).toMatchObject([
+        { description: 'Coffee', receipts: [id] },
+      ])
       await everywhere()
     })
 
@@ -942,6 +998,202 @@ describe('undoing a batch with a received file', () => {
       expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 0, kept })
       expect((await ledger.search(PERSON, {})).expenses).toMatchObject([{ id: added }])
       expect(await onPhone(id)).toMatchObject(removed)
+      await everywhere()
+    })
+  })
+
+  describe('that also added the expense', () => {
+    async function addedWithReceipt(): Promise<{ added: string; id: string; batch: string }> {
+      const { id: added, batch } = await aiAdds()
+      const { id } = await aiExpects(added, { options: { batch }, ...DETAILS })
+      await personSends(id)
+      await nextMoment()
+      return { added, id, batch }
+    }
+
+    const versionOf = async (id: string): Promise<string> =>
+      (await ledger.search(PERSON, {})).expenses.find((expense) => expense.id === id)!.version
+
+    const personReviews = (id: string): Promise<unknown> =>
+      onLaptop(async () =>
+        saveExpenseReview(laptop.db, PERSON.id, await live(id), { planned_uses: 10 }),
+      )
+
+    const receiptStays = (id: string): object => ({
+      type: 'receipt',
+      id,
+      name: 'Corner Cafe',
+      reason: 'Its expense was kept',
+    })
+
+    const expenseStays = (id: string, reason = 'It was changed later'): object => ({
+      type: 'expense',
+      id,
+      name: 'expense',
+      reason,
+    })
+
+    it('keeps the receipt with an expense that the person changed, however often it is undone', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      await onLaptop(() => editOnLaptop(added, { amount: 500 }))
+
+      // #then
+      const kept = [receiptStays(id), expenseStays(added)]
+      for (const _ of [1, 2, 3]) {
+        expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 0, kept })
+      }
+      expect(await onPhone(id)).toMatchObject({ expense_key: added, deleted_at: null })
+      expect(await rowsOf('receipt_files')).toMatchObject([{ id, deleted_at: null }])
+      expect(await undoneValues()).toEqual([0, 0])
+      await everywhere()
+    })
+
+    it('keeps it with an expense that the person reviewed', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      await personReviews(added)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual({
+        ...NONE_KEPT,
+        undone: 0,
+        kept: [receiptStays(id), expenseStays(added, 'It has a review')],
+      })
+      expect(await onPhone(id)).toMatchObject({ deleted_at: null })
+    })
+
+    it('keeps it with an expense that a later batch changed, until that is undone', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      const item = { id: added, version: await versionOf(added), amount: '7' }
+      const edit = await ledger.updateExpenses(PERSON, CONNECTION, [item], SUMMARY)
+
+      // #then
+      const kept = [receiptStays(id), expenseStays(added)]
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 0, kept })
+      await ledger.undo(PERSON, edit.batch!)
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 2 })
+      expect(await onPhone(id)).toMatchObject(removed)
+      await everywhere()
+    })
+
+    it('has nothing left to do once the person deleted the kept expense', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      await onLaptop(() => editOnLaptop(added, { amount: 500 }))
+      await ledger.undo(PERSON, batch)
+      await personDeletes(added)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 2 })
+      expect(await undoneValues()).toEqual([2, 2])
+      expect(await onPhone(id)).toMatchObject(removed)
+      await everywhere()
+    })
+
+    it('keeps it as it is when the batch corrected it and moved it there', async () => {
+      // #given
+      const expense = await personAdds({ date: '2026-09-05' })
+      const { id: added, batch } = await aiAdds()
+      const { id } = await aiExpects(expense, { options: { batch }, ...DETAILS })
+      await personSends(id)
+      const move = { receipt_id: id, expense_id: added, from_expense_id: expense, total: '7' }
+      const version = await versionOf(added)
+      await ledger.linkReceipt(PERSON, CONNECTION, { ...move, version }, { batch })
+      await nextMoment()
+      await onLaptop(() => editOnLaptop(added, { amount: 700 }))
+
+      // #then
+      const kept = [receiptStays(id), expenseStays(added)]
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 0, kept })
+      expect(await onPhone(id)).toMatchObject({ expense_key: added, total: 700, deleted_at: null })
+      await everywhere()
+    })
+
+    it('undoes the rest of the batch', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      const expense = await personAdds()
+      const other = await aiExpects(expense, { options: { batch } })
+      await personSends(other.id)
+      await nextMoment()
+      await onLaptop(() => editOnLaptop(added, { amount: 500 }))
+
+      // #then
+      const kept = [receiptStays(id), expenseStays(added)]
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 1, kept })
+      expect(await onPhone(other.id)).toMatchObject(removed)
+      expect(await onPhone(id)).toMatchObject({ deleted_at: null })
+      const files = await rowsOf('receipt_files')
+      expect(files.filter((file) => file.deleted_at === null)).toMatchObject([{ id }])
+      await everywhere()
+    })
+
+    it('puts a receipt that it only linked back in the tray', async () => {
+      // #given
+      const { id: added, batch } = await aiAdds()
+      await personAttaches('receipt-1', added)
+      await personChanges('receipt-1', { expense_key: null })
+      const item = { receipt_id: 'receipt-1', expense_id: added, version: await versionOf(added) }
+      await ledger.linkReceipt(PERSON, CONNECTION, item, { batch })
+      await nextMoment()
+      await onLaptop(() => editOnLaptop(added, { amount: 500 }))
+
+      // #then
+      const kept = [expenseStays(added)]
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 1, kept })
+      expect(await onPhone('receipt-1')).toMatchObject({ expense_key: null, deleted_at: null })
+      await everywhere()
+    })
+
+    it('keeps it with a reviewed expense that also has a receipt of the person', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      await personAttaches('receipt-1', added)
+      await personReviews(added)
+
+      // #then
+      const kept = [receiptStays(id), expenseStays(added)]
+      expect(await ledger.undo(PERSON, batch)).toMatchObject({ undone: 0, kept })
+      expect(await receiptsOnPhone(added)).toEqual(expect.arrayContaining([id, 'receipt-1']))
+    })
+
+    it('says that a receipt was changed when the person changed it too', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      await personChanges(id, { total: 500 })
+      await onLaptop(() => editOnLaptop(added, { amount: 500 }))
+
+      // #then
+      const [receipt] = (await ledger.undo(PERSON, batch)).kept
+      expect(receipt).toEqual({ ...receiptStays(id), reason: 'It was changed later' })
+    })
+
+    it('removes its receipt from an expense that was there before', async () => {
+      // #given
+      const { expense, id, batch } = await expenseWithReceipt()
+      const item = { id: expense, version: await versionOf(expense), amount: '7' }
+      await ledger.updateExpenses(PERSON, CONNECTION, [item], { batch })
+      await nextMoment()
+      await onLaptop(() => editOnLaptop(expense, { amount: 500 }))
+
+      // #then
+      const kept = [{ ...expenseStays(expense), name: 'Coffee at Corner Cafe' }]
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 1, kept })
+      expect(await onPhone(id)).toMatchObject(removed)
+    })
+
+    it('removes its receipt when only the person’s own receipt keeps the expense', async () => {
+      // #given
+      const { added, id, batch } = await addedWithReceipt()
+      await personAttaches('receipt-1', added)
+
+      // #then
+      const kept = [expenseStays(added)]
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 1, kept })
+      expect(await onPhone(id)).toMatchObject(removed)
+      expect(await onPhone('receipt-1')).toMatchObject({ expense_key: added, deleted_at: null })
       await everywhere()
     })
   })

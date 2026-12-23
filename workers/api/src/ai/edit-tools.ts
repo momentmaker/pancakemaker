@@ -303,9 +303,10 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         `can undo any batch for ${UNDO_DAYS} days in Pancakemaker under Settings, AI activity. ` +
         'Deletes what the batch added and puts back what it changed or deleted. What was changed ' +
         'since then is kept and listed in kept with the reason; if that is every change and the ' +
-        'batch waits for no receipt files, nothing is saved. A receipt goes back to the expense it ' +
-        'was on, or off all expenses if that one is gone. Files it still waits for are refused ' +
-        'from then on, also when every change is kept; stopped_waiting counts them, and undone ' +
+        'batch waits for no receipt files, nothing is saved. An added expense that was changed ' +
+        'since then keeps the receipts the batch added to it. A receipt it moved or removed goes ' +
+        'back to the expense it was on, or off all expenses if that one is gone. Files it still ' +
+        'waits for are refused from then on, also when every change is kept; stopped_waiting counts them, and undone ' +
         'doesn’t. Returns how many changes are undone; list_activity says how many aren’t. To undo ' +
         'several batches, start with the newest. Receipt files are erased 30 days after they were ' +
         'removed, so those don’t come back; receipts_erased counts them. later_charges counts ' +

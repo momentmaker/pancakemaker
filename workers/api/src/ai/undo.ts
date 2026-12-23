@@ -65,14 +65,14 @@ const DELETED_LATER = 'It was deleted later'
 const OLD_PLACE_GONE = 'Its old category or panel was deleted'
 const WENT_WITH_PLACE = 'It can’t be restored, because its category or panel was deleted'
 const SERIES_STOPPED = 'It can’t be restored, because its series was stopped'
+const EXPENSE_KEPT = 'Its expense was kept'
 const HAS_EXPENSES = 'It has expenses'
 const HAS_RESTORABLE_EXPENSES = 'It has deleted expenses that can still be restored'
 
 type Step =
   | 'already_gone'
-  | 'receipt_came_back' // nothing is left to put back, but another undo has to know of the receipt
   | 'receipts_put_back' // the expense itself was already back
-  | { kept: string }
+  | { kept: string; onlyForReceipt?: boolean }
   | { undo: () => Promise<unknown> }
 
 /** What working out an undo needs from D1. */
@@ -100,6 +100,7 @@ interface Undoing extends Omit<UndoContext, 'restorable'> {
   erasedReceipts: Set<string>
   putInTray: Set<string> // receipts of this undo whose expense is gone
   broughtBack: Set<string> // receipts that the batch removed with an expense, and that came back
+  staying: ReadonlySet<string> // receipts that the batch added, on an expense that is kept
 }
 
 // With the first expense of a series, its deleted charges go for good from every category.
@@ -203,13 +204,14 @@ async function restore(
   await restoreReceipts(undoing, change, before.receipts)
 }
 
-function isAsLeft(
-  { erasedReceipts }: Undoing,
+function hasReceiptsAsLeft(
+  { erasedReceipts, staying }: Undoing,
   after: ExpenseSnapshot,
   current: ExpenseSnapshot,
 ): boolean {
-  const receipts = after.receipts.filter((id) => !erasedReceipts.has(id))
-  return isSameExpense({ ...after, receipts }, current)
+  const left = after.receipts.filter((id) => !erasedReceipts.has(id) && !staying.has(id))
+  const receipts = current.receipts.filter((id) => !staying.has(id))
+  return isSameExpense({ ...current, receipts: left }, { ...current, receipts })
 }
 
 // The values alone don't show it: the person may have set them back to those of this change.
@@ -229,15 +231,19 @@ async function undoAddition(
   const current = await readExpense(tx, change.id)
   const live = await getEditableExpense(tx, userId, change.id)
   if (!current || !live) return 'already_gone'
-  const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
-  if (isChanged) return { kept: CHANGED_LATER }
-  // An AI can't review an expense, and the receipts of this batch are already undone. An expense
-  // that was added again can come back with those of the person.
+  const { receipts } = current
+  const isAsAdded = isSameExpense({ ...after, receipts }, current)
+  if (isChangedByLaterBatch(undoing, change) || !isAsAdded) return { kept: CHANGED_LATER }
+  // An AI can't review an expense, and the receipts of this batch are already undone, or stay with
+  // it. An expense that was added again can come back with those of the person.
   const isReviewed = [live.buy_again, live.planned_uses, live.actual_uses].some(
     (answer) => answer !== null,
   )
+  if (!hasReceiptsAsLeft(undoing, after, current)) {
+    return { kept: CHANGED_LATER, onlyForReceipt: !isReviewed }
+  }
   if (isReviewed) return { kept: HAS_REVIEW }
-  if (current.receipts.length > 0) return { kept: HAD_RECEIPT }
+  if (receipts.length > 0) return { kept: HAD_RECEIPT, onlyForReceipt: true }
   return { undo: () => removeExpense(tx, userId, live) }
 }
 
@@ -278,13 +284,10 @@ async function undoDeletion(
   change: StoredChange,
   before: ExpenseSnapshot,
 ): Promise<Step> {
-  const { tx, addedInBatch, broughtBack } = undoing
   for (const receipt of before.receipts) {
-    if (await readReceipt(tx, receipt)) broughtBack.add(receipt)
+    if (await readReceipt(undoing.tx, receipt)) undoing.broughtBack.add(receipt)
   }
-  const step = await undoDeletionOfExpense(undoing, change, before)
-  const isKept = before.receipts.some((id) => addedInBatch.has(id) && broughtBack.has(id))
-  return step === 'already_gone' && isKept ? 'receipt_came_back' : step
+  return undoDeletionOfExpense(undoing, change, before)
 }
 
 async function undoDeletionOfExpense(
@@ -475,6 +478,7 @@ async function undoReceipt(
   undoing: Undoing,
   change: Extract<StoredChange, { table: 'receipts' }>,
 ): Promise<Step> {
+  if (undoing.staying.has(change.id)) return { kept: EXPENSE_KEPT }
   const { before, after } = change
   if (before && after) return undoReceiptChange(undoing, change, before, after)
   if (after) return undoReceiptAddition(undoing, change, after)
@@ -490,15 +494,19 @@ function nextStep(undoing: Undoing, change: StoredChange): Promise<Step> {
   return undoDeletion(undoing, change, before!)
 }
 
-/** Works out how to put back what the changes did, in the order of changesToUndo. */
-export async function planUndo(
+interface TriedUndo {
+  plan: UndoPlan
+  keptExpenses: string[] // without those that only a receipt keeps
+}
+
+async function tryUndo(
   db: Database,
   person: Person,
   changes: StoredChange[],
   now: Date,
-  context: UndoContext,
-): Promise<UndoPlan> {
-  const { result: plan, entries } = await planChanges(db, async (tx) => {
+  context: UndoContext & Pick<Undoing, 'staying'>,
+): Promise<TriedUndo> {
+  const { result: tried, entries } = await planChanges(db, async (tx) => {
     const undoing: Undoing = {
       ...context,
       restorable: new Set(context.restorable),
@@ -513,6 +521,7 @@ export async function planUndo(
     const already_gone: number[] = []
     const putBack: UndoneChange[] = []
     const kept = new Map<string, KeptChange>()
+    const keptExpenses: string[] = []
     for (const change of changes) {
       const { id, change_id } = change
       const step = await nextStep(undoing, change)
@@ -520,7 +529,6 @@ export async function planUndo(
         already_gone.push(change_id)
         continue
       }
-      if (step === 'receipt_came_back') continue
       if (step === 'receipts_put_back') {
         undone.push(change_id)
         continue
@@ -530,6 +538,7 @@ export async function planUndo(
       if ('kept' in step) {
         const type = RECORD_TYPES[change.table]
         kept.set(id, { type, id, name: await currentName(tx, change), reason: step.kept })
+        if (change.table === 'expenses' && !step.onlyForReceipt) keptExpenses.push(id)
       } else {
         await step.undo()
         undone.push(change_id)
@@ -542,7 +551,41 @@ export async function planUndo(
       receipts_erased: undoing.erasedReceipts.size,
       later_charges: await countLaterCharges(tx, putBack, context.startedAt),
     }
-    return { result, undone, already_gone }
+    return { result, undone, already_gone, keptExpenses }
   })
-  return { ...plan, entries }
+  const { keptExpenses, ...plan } = tried
+  return { plan: { ...plan, entries }, keptExpenses }
+}
+
+/** The receipts that a batch added, on expenses it added too and that its undo keeps. */
+async function receiptsOfKept(
+  db: Database,
+  { plan, keptExpenses }: TriedUndo,
+  { addedInBatch }: UndoContext,
+): Promise<Set<string>> {
+  const keptAlready = new Set(plan.result.kept.map(({ id }) => id))
+  const staying = new Set<string>()
+  for (const id of keptExpenses.filter((expense) => addedInBatch.has(expense))) {
+    for (const receipt of (await readExpense(db, id))?.receipts ?? []) {
+      if (addedInBatch.has(receipt) && !keptAlready.has(receipt)) staying.add(receipt)
+    }
+  }
+  return staying
+}
+
+/**
+ * Works out how to put back what the changes did, in the order of changesToUndo. Receipts come
+ * before the expense they were added to, so only a first try shows which expenses are kept.
+ */
+export async function planUndo(
+  db: Database,
+  person: Person,
+  changes: StoredChange[],
+  now: Date,
+  context: UndoContext,
+): Promise<UndoPlan> {
+  const tried = await tryUndo(db, person, changes, now, { ...context, staying: new Set() })
+  const staying = await receiptsOfKept(db, tried, context)
+  if (staying.size === 0) return tried.plan
+  return (await tryUndo(db, person, changes, now, { ...context, staying })).plan
 }

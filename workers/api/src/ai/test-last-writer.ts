@@ -10,7 +10,7 @@ import {
   type SeenExpense,
   type SeenRows,
 } from './test-seen-rows.js'
-import { trackLastReceiptWriter } from './test-last-receipt-writer.js'
+import { trackLastReceiptWriter, type KeptAdditions } from './test-last-receipt-writer.js'
 import type { KeptChange } from './undo.js'
 
 type Writer = 'person' | 'ai'
@@ -245,12 +245,26 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     }
   }
 
+  function keptAdditions(now: SeenRows, batch: Batch, keptIds: Set<string>): KeptAdditions {
+    const [surely, maybe] = [new Set<string>(), new Set<string>()]
+    for (const [id, change] of batch.expenses) {
+      const expense = now.expenses.get(id)
+      const added = change.changes.filter(({ before }) => before?.deleted !== 0).at(-1)?.after
+      if (!added || !keptIds.has(id) || expense?.deleted !== 0) continue
+      const isChanged = FIELDS.some((f) => f !== 'receipts' && added[f] !== expense[f])
+      if (isChanged) surely.add(id)
+      if (isChanged || change.isTouchedByOthers) maybe.add(id)
+    }
+    return { surely, maybe }
+  }
+
   async function aiUndid(batchId: string, allKept: KeptChange[]): Promise<UndoFaults> {
-    const ofReceipts = await receipts.aiUndid(batchId, allKept)
     const kept = allKept.filter(({ type }) => type !== 'receipt')
     const now = await readSeenRows(db)
     const batch = batchOf(batchId)
     const keptIds = new Set(kept.map(({ id }) => id))
+    const additions = keptAdditions(now, batch, keptIds)
+    const ofReceipts = await receipts.aiUndid(batchId, allKept, additions)
     const faults: UndoFaults = {
       lost: [
         ...[...seen.expenses.keys()].flatMap((id) =>

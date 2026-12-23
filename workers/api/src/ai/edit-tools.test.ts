@@ -210,6 +210,11 @@ describe('the edit tools', () => {
     expect(undo?.description).toContain('stopped_waiting counts them')
   })
 
+  it('say that a receipt stays with an added expense that was changed', async () => {
+    const undo = (await editTools()).find(({ name }) => name === 'undo_batch')
+    expect(undo?.description).toContain('keeps the receipts the batch added to it')
+  })
+
   it('leave out what was not given', async () => {
     // #given
     const { date, amount, currency, category_id } = NEW_COFFEE
