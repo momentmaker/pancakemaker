@@ -196,5 +196,6 @@ export async function ledgerRows(
       ? { ...row, deleted_at: 'deleted', updated_at: 'deleted' }
       : row,
   )
+  tables.users = await db.query('SELECT base_currency FROM users')
   return tables
 }

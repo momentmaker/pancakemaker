@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   duplicateExpense,
   editExpense,
@@ -13,7 +13,12 @@ import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { tagExpense, untagExpense } from '@pancakemaker/ledger/lenses'
 import { changePanel } from '@pancakemaker/ledger/panel-changes'
-import { createCategory, createPanel, logSyncEntry } from '@pancakemaker/ledger/queries'
+import {
+  createCategory,
+  createPanel,
+  logSyncEntry,
+  updateUserBaseCurrency,
+} from '@pancakemaker/ledger/queries'
 import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
@@ -23,6 +28,7 @@ import {
   CopyOutOfDateError,
   logReader,
   refreshCopy,
+  WrongPersonError,
   type Person,
   type ReadLogPage,
 } from './ledger-copy.js'
@@ -65,6 +71,19 @@ function refresh(
     () => refreshCopy(db, person, logReader(d1, person.id)),
     expectedFailures,
   )
+}
+
+// Vitest can't load AiLedger. Like it, this empties an out-of-date copy and refreshes again.
+async function refreshOrRebuild(expectedFailures: string[]): Promise<'refreshed' | 'rebuilt'> {
+  try {
+    await refresh(copy, PERSON, expectedFailures)
+    return 'refreshed'
+  } catch (error) {
+    if (!(error instanceof CopyOutOfDateError)) throw error
+    copy = emptyCopy()
+    await refresh(copy, PERSON, expectedFailures)
+    return 'rebuilt'
+  }
 }
 
 async function sync(device: TestDevice): Promise<void> {
@@ -199,6 +218,20 @@ describe('a copy and a device', () => {
     // #then
     await expectSameRowsEverywhere([device])
     expect(await count(copy, 'panels')).toBe(6)
+  })
+
+  it('have the same base currency after it was changed before the first sign-in', async () => {
+    // #given
+    await refresh(copy)
+    const device = await localDevice()
+    await updateUserBaseCurrency(device.db, device.userId, 'JPY')
+
+    // #when
+    await signInFirstDevice(d1, device, PERSON)
+
+    // #then
+    await expectSameRowsEverywhere([device])
+    expect(await copy.query('SELECT base_currency FROM users')).toEqual([{ base_currency: 'JPY' }])
   })
 
   it('have one default panel after it was changed before the first sign-in', async () => {
@@ -517,7 +550,7 @@ describe('a copy and a device', () => {
     await changeAmount(phone, (await occurrence(phone, '2026-12-05')).id, 7300)
     await removeRecurringSeries(laptop.db, laptop.userId, await occurrence(laptop, '2026-12-05'))
     for (const device of [laptop, phone, laptop]) {
-      await syncDevice(d1, device)
+      await sync(device)
       await generateRecurringExpenses(device.db, TODAY)
     }
 
@@ -526,8 +559,8 @@ describe('a copy and a device', () => {
       'SELECT id FROM expenses WHERE source_expense_id IS NULL',
     )
     await removeExpense(laptop.db, laptop.userId, await editable(laptop, first))
-    await syncDevice(d1, laptop)
-    await syncDevice(d1, phone)
+    await sync(laptop)
+    await sync(phone)
 
     // #then
     await expectSameRowsEverywhere([laptop, phone])
@@ -680,6 +713,71 @@ describe('a log longer than one page', () => {
   })
 })
 
+describe('a copy with entries that failed to apply', () => {
+  const TAG_FAILURE = ['expense_tags create']
+
+  // Read in one go, the expense is gone before its tag is added.
+  async function deviceWithHarmlessFailure(): Promise<TestDevice> {
+    const device = await firstDevice(d1, PERSON)
+    const start = await place(device)
+    const categoryId = await addCategory(device, start.routeId, 'Cafes')
+    await addExpense(device, { ...start, categoryId }, 'Corner Cafe +trip')
+    await syncDevice(d1, device)
+    await deleteGroup(device.db, device.userId, 'categories', categoryId)
+    await syncDevice(d1, device)
+    return device
+  }
+
+  it('has every expense after a refresh between the batches of a first push', async () => {
+    // #given
+    const device = await localDevice()
+    const start = await place(device)
+    for (let i = 0; i < 600; i++) await addExpense(device, start, `Coffee ${i}`)
+    const batch = d1.batch.bind(d1)
+    vi.spyOn(d1, 'batch').mockImplementationOnce(async (statements) => {
+      const results = await batch(statements)
+      await refresh(copy, PERSON, ['expenses create'])
+      return results as never
+    })
+    await signInFirstDevice(d1, device, PERSON)
+
+    // #when
+    const outcome = await refreshOrRebuild([])
+
+    // #then
+    expect(outcome).toBe('rebuilt')
+    expect(await count(copy, 'expenses')).toBe(600)
+    await expectSameRowsEverywhere([device])
+  })
+
+  it('is not rebuilt while nothing new is logged', async () => {
+    // #given
+    await deviceWithHarmlessFailure()
+    await refresh(copy, PERSON, TAG_FAILURE)
+
+    // #when
+    const outcomes = [await refreshOrRebuild([]), await refreshOrRebuild([])]
+
+    // #then
+    expect(outcomes).toEqual(['refreshed', 'refreshed'])
+  })
+
+  it('is rebuilt once when something new is logged', async () => {
+    // #given
+    const device = await deviceWithHarmlessFailure()
+    await refresh(copy, PERSON, TAG_FAILURE)
+    await addExpense(device, await place(device), 'Train')
+    await syncDevice(d1, device)
+
+    // #when
+    const outcomes = [await refreshOrRebuild(TAG_FAILURE), await refreshOrRebuild([])]
+
+    // #then
+    expect(outcomes).toEqual(['rebuilt', 'refreshed'])
+    await expectSameRowsEverywhere([device], TAG_FAILURE)
+  })
+})
+
 describe('refreshCopy', () => {
   it('knows the person before anything is logged', async () => {
     // #when
@@ -721,6 +819,39 @@ describe('refreshCopy', () => {
 
     // #then
     await expect(refreshed).rejects.toBeInstanceOf(CopyOutOfDateError)
+  })
+
+  it('refuses a copy made by another version before migrating it', async () => {
+    // #given
+    await refresh(copy)
+    await copy.execute("UPDATE copy_state SET value = 'another' WHERE key = 'version'")
+    await copy.execute('DELETE FROM schema_migrations')
+
+    // #when
+    const refreshed = refresh(copy)
+
+    // #then
+    await expect(refreshed).rejects.toBeInstanceOf(CopyOutOfDateError)
+  })
+
+  it("refuses to refresh one person's copy for another", async () => {
+    // #given
+    const other = testPerson('b')
+    const mine = await firstDevice(d1, PERSON)
+    await addExpense(mine, await place(mine), 'Corner Cafe')
+    await syncDevice(d1, mine)
+    await firstDevice(d1, other)
+    await refresh(copy)
+    const readTheirLog = vi.fn(logReader(d1, other.id))
+
+    // #when
+    const refreshed = refreshCopy(copy, other, readTheirLog)
+
+    // #then
+    await expect(refreshed).rejects.toBeInstanceOf(WrongPersonError)
+    expect(readTheirLog).not.toHaveBeenCalled()
+    expect(await copy.query('SELECT id FROM users')).toEqual([{ id: PERSON.id }])
+    await expectSameRowsEverywhere([mine])
   })
 
   it('never mixes two people', async () => {
