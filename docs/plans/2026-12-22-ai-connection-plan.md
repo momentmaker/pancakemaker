@@ -386,8 +386,8 @@ export class CopyOutOfDateError extends Error {}
   4. Recurring charges: generated, one edited, one deleted, the series stopped.
   5. Tags added, removed, and the same name made on two devices.
   6. A receipt linked, moved and removed.
-  7. More than one page of entries.
-  8. A page that fails halfway leaves the copy where it was, and the next refresh finishes.
+  7. More than one page of entries, with an expense logged a page before its category and panel.
+  8. A page that can't be read leaves the copy where it was, and the next refresh finishes.
 
 - [ ] **Step 2: Run them.** Expected: fail.
 - [ ] **Step 3: Implement**
@@ -396,6 +396,7 @@ export class CopyOutOfDateError extends Error {}
 import type { Database } from '@pancakemaker/ledger/interface'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
 import { applyEntries } from '@pancakemaker/ledger/apply-entries'
+import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import type { LogPage } from '../lib/sync-log.js'
 
 // Raise this when a change to the shared rules would give an existing copy different rows.
@@ -417,16 +418,23 @@ export async function refreshCopy(
     [person.id, person.email, person.base_currency, person.created_at, person.created_at],
   )
 
+  let cursor = await readState(db, 'cursor')
+  const entries: SyncPullEntry[] = []
   for (;;) {
-    const page = await readPage(await readState(db, 'cursor'))
+    const page = await readPage(cursor)
+    entries.push(...page.entries)
     const last = page.entries.at(-1)
-    if (!last) return
-    await db.transaction(async (tx) => {
-      await applyEntries(tx, page.entries, new Set())
-      await writeState(tx, 'cursor', `${last.server_timestamp}|${last.id}`)
-    })
-    if (!page.hasMore) return
+    if (last) cursor = `${last.server_timestamp}|${last.id}`
+    if (!page.hasMore) break
   }
+  if (cursor === null || entries.length === 0) return
+
+  // Applied together, like a device's first sign-in, because an expense can be logged
+  // pages before the category it needs.
+  await db.transaction(async (tx) => {
+    await applyEntries(tx, entries, new Set())
+    await writeState(tx, 'cursor', cursor)
+  })
 }
 ```
 
