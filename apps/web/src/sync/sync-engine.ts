@@ -82,7 +82,8 @@ export function createSyncEngine(db: Database): SyncEngine {
       ? 'pending'
       : statusWithoutToken()
   let syncing = false
-  let waitingForSync: (() => void)[] = []
+  let nextSync: Promise<void> | null = null
+  let startNextSync: (() => void) | null = null
   let consecutiveFailures = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   const listeners = new Set<(status: SyncStatus) => void>()
@@ -246,13 +247,20 @@ export function createSyncEngine(db: Database): SyncEngine {
     }, delayMs)
   }
 
-  async function sync(force?: boolean): Promise<void> {
-    if (syncing) {
-      if (!force) return
-      // The one under way may already have pulled, and so miss what this one is for.
-      await new Promise<void>((resolve) => waitingForSync.push(resolve))
+  // The sync under way may already have pulled, and so miss what a forced one is for. One more
+  // is enough for everyone who asks before it starts.
+  function syncAfterThisOne(): Promise<void> {
+    nextSync ??= new Promise<void>((resolve) => {
+      startNextSync = resolve
+    }).then(() => {
+      nextSync = null
       return sync(true)
-    }
+    })
+    return nextSync
+  }
+
+  async function sync(force?: boolean): Promise<void> {
+    if (syncing || nextSync) return force ? syncAfterThisOne() : undefined
     if (!navigator.onLine) {
       setStatus('offline')
       return
@@ -324,9 +332,8 @@ export function createSyncEngine(db: Database): SyncEngine {
       }
     } finally {
       syncing = false
-      const waiting = waitingForSync
-      waitingForSync = []
-      for (const resume of waiting) resume()
+      startNextSync?.()
+      startNextSync = null
       for (const fn of attemptedListeners) fn()
     }
     if (completed) for (const fn of syncedListeners) fn()
