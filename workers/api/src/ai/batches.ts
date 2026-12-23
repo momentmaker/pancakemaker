@@ -602,6 +602,25 @@ export async function receiptsRemovedInOtherBatches(
   return new Map(results.map((row) => [row.id, row.change_id]))
 }
 
+/** The receipts that went with an expense whose deletion by this batch an earlier undo took back. */
+export async function receiptsOfUndoneDeletions(
+  db: D1Database,
+  userId: string,
+  batch: string,
+): Promise<Set<string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT receipt.value AS id
+       FROM ai_batches b CROSS JOIN ai_batch_changes c ON c.batch_id = b.id
+       CROSS JOIN json_each(c.before, '$.receipts') receipt
+       WHERE b.id = ? AND b.user_id = ? AND c.table_name = 'expenses' AND c.after IS NULL
+         AND c.undone <> 0`,
+    )
+    .bind(batch, userId)
+    .all<{ id: string }>()
+  return new Set(results.map((row) => row.id))
+}
+
 /** Which of these deleted expenses undoing another batch can still restore. */
 export async function restorableDeletions(
   db: D1Database,

@@ -26,7 +26,10 @@ import type { FailedEntry } from './test-device.js'
 // 7. Undo of a change fails when the expense changed on another device, or when its old category
 //    or panel was deleted there.
 
-/** Case 2: whether this category or panel has charges of a series on one of the devices. */
+/**
+ * Case 2: whether this category or panel has charges of a series on one of the devices. One that
+ * is always online has those that the others only get, and copy, at their next sync.
+ */
 export async function hasSeries(
   devices: { db: Database }[],
   table: GroupTable,

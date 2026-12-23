@@ -108,14 +108,15 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const laptop: PersonDevice = { ...first, name: 'laptop', undoLast: null }
   await sync(laptop)
   const phone = { ...(await anotherDevice(d1, PERSON)), name: 'phone', undoLast: null }
+  const alwaysOnline = await anotherDevice(d1, PERSON)
   const devices: PersonDevices = {
     all: [laptop, phone],
+    alwaysOnline,
     syncAll: async () => {
       for (const device of [laptop, phone, laptop, phone]) await sync(device)
     },
   }
 
-  const alwaysOnline = await anotherDevice(d1, PERSON)
   const lastWriter = await trackLastWriter(alwaysOnline.db)
   async function syncAlwaysOnline(): Promise<void> {
     await syncDevice(d1, alwaysOnline, isExpected)

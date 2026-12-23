@@ -14,6 +14,7 @@ import {
   MAX_BATCH_CHANGES,
   MAX_BATCH_ENTRIES,
   OWN_BATCH_HOURS,
+  receiptsOfUndoneDeletions,
   receiptsRemovedInOtherBatches,
   restorableDeletions,
   saveChanges,
@@ -513,6 +514,7 @@ export class AiLedger extends DurableObject<Bindings> {
       startedAt,
       addedInBatch: await addedInBatch(d1, userId, batch),
       changesInOtherBatches: await lastChangesInOtherBatches(d1, userId, batch),
+      receiptsOfUndoneDeletions: await receiptsOfUndoneDeletions(d1, userId, batch),
       removedInOtherBatches: await receiptsRemovedInOtherBatches(d1, userId, batch),
       restorable: await restorableDeletions(d1, userId, deleted, { exceptBatch: batch, now }),
     }

@@ -1,10 +1,15 @@
 import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
-import { EXPENSE_KEY_SQL, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
+import {
+  EXPENSE_KEY_SQL,
+  expenseOccurrenceKey,
+  type ExpenseOccurrence,
+} from '@pancakemaker/ledger/expense-key'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { logSyncEntry, restoreExpense } from '@pancakemaker/ledger/queries'
 import {
   changeReceipt,
+  getExpenseReceipts,
   getReceipt,
   unlinkReceiptsFromExpenses,
   type ReceiptChange,
@@ -65,6 +70,7 @@ const HAS_RESTORABLE_EXPENSES = 'It has deleted expenses that can still be resto
 
 type Step =
   | 'already_gone'
+  | 'receipt_came_back' // nothing is left to put back, but another undo has to know of the receipt
   | 'receipts_put_back' // the expense itself was already back
   | { kept: string }
   | { undo: () => Promise<unknown> }
@@ -78,6 +84,9 @@ export interface UndoContext {
   // The newest one still in place of each receipt that this batch removed too, by itself or with
   // its expense.
   removedInOtherBatches: ReadonlyMap<string, number>
+  // Receipts that went with an expense, when an earlier undo took that deletion back. One that the
+  // batch had added is only still there because it was kept, so it stays.
+  receiptsOfUndoneDeletions: ReadonlySet<string>
   // Deleted expenses that undoing another batch can still restore. A category with one of them
   // stays, because deleting it would remove them for good.
   restorable: ReadonlySet<string>
@@ -90,7 +99,7 @@ interface Undoing extends Omit<UndoContext, 'restorable'> {
   now: Date
   erasedReceipts: Set<string>
   putInTray: Set<string> // receipts of this undo whose expense is gone
-  broughtBack: Set<string> // receipts that came back after this batch removed them with an expense
+  broughtBack: Set<string> // receipts that the batch removed with an expense, and that came back
 }
 
 // With the first expense of a series, its deleted charges go for good from every category.
@@ -269,6 +278,20 @@ async function undoDeletion(
   change: StoredChange,
   before: ExpenseSnapshot,
 ): Promise<Step> {
+  const { tx, addedInBatch, broughtBack } = undoing
+  for (const receipt of before.receipts) {
+    if (await readReceipt(tx, receipt)) broughtBack.add(receipt)
+  }
+  const step = await undoDeletionOfExpense(undoing, change, before)
+  const isKept = before.receipts.some((id) => addedInBatch.has(id) && broughtBack.has(id))
+  return step === 'already_gone' && isKept ? 'receipt_came_back' : step
+}
+
+async function undoDeletionOfExpense(
+  undoing: Undoing,
+  change: StoredChange,
+  before: ExpenseSnapshot,
+): Promise<Step> {
   const { id } = change
   const [row] = await undoing.tx.query<DeletedExpense>(
     `SELECT e.date, e.amount, e.description, e.deleted_at,
@@ -278,9 +301,6 @@ async function undoDeletion(
     [id],
   )
   if (!row) return undoing.addedInBatch.has(id) ? 'already_gone' : { kept: WENT_WITH_PLACE }
-  for (const receipt of before.receipts) {
-    if (await readReceipt(undoing.tx, receipt)) undoing.broughtBack.add(receipt)
-  }
   if (row.deleted_at === null) {
     // The expense stays, so putting back a receipt that the batch had added to it is no use: undoing
     // that addition would remove it again.
@@ -320,12 +340,35 @@ async function undoCategory(
   }
   return {
     undo: async () => {
-      // A device can put a receipt on an expense that another one deleted meanwhile. In the tray
-      // it isn't lost with that expense.
-      await unlinkReceiptsFromExpenses(tx, userId, deleted)
+      const onLiveCopies = await receiptsToTray(tx, userId, deleted)
       await deleteGroup(tx, userId, 'categories', id)
+      for (const receipt of onLiveCopies) {
+        if (!(await readReceipt(tx, receipt))) {
+          await changeReceipt(tx, userId, receipt, { deleted_at: null })
+        }
+      }
     },
   }
+}
+
+// A device can put a receipt on an expense that another one deleted meanwhile. In the tray it isn't
+// lost with that expense. Older versions gave a charge another ID on each device, so one with the
+// same key can be live. Its receipts stay, and are returned because deleteGroup can remove them.
+async function receiptsToTray(
+  tx: Database,
+  userId: string,
+  deleted: ExpenseOccurrence[],
+): Promise<string[]> {
+  const onLiveCopies: string[] = []
+  for (const expense of deleted) {
+    const key = expenseOccurrenceKey(expense)
+    if (await findExpenseByKey(tx, key)) {
+      onLiveCopies.push(...(await getExpenseReceipts(tx, key)).map((receipt) => receipt.id))
+    } else {
+      await unlinkReceiptsFromExpenses(tx, userId, [expense])
+    }
+  }
+  return onLiveCopies
 }
 
 function isReceiptAsLeft(
@@ -464,7 +507,7 @@ export async function planUndo(
       now,
       erasedReceipts: new Set(),
       putInTray: new Set(),
-      broughtBack: new Set(),
+      broughtBack: new Set(context.receiptsOfUndoneDeletions),
     }
     const undone: number[] = []
     const already_gone: number[] = []
@@ -477,6 +520,7 @@ export async function planUndo(
         already_gone.push(change_id)
         continue
       }
+      if (step === 'receipt_came_back') continue
       if (step === 'receipts_put_back') {
         undone.push(change_id)
         continue

@@ -7,7 +7,11 @@ import {
   type EditableExpense,
   type ExpenseEdit,
 } from '@pancakemaker/ledger/expense-actions'
-import { EXPENSE_KEY_SQL, expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
+import {
+  EXPENSE_KEY_SQL,
+  expenseOccurrenceKey,
+  type ExpenseOccurrence,
+} from '@pancakemaker/ledger/expense-key'
 import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { deleteGroup, type GroupTable } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
@@ -40,6 +44,7 @@ export interface PersonDevice extends TestDevice {
 
 export interface PersonDevices {
   all: PersonDevice[]
+  alwaysOnline: TestDevice // has what the others will get
   syncAll: () => Promise<void>
 }
 
@@ -157,12 +162,35 @@ const undoLast: Action = async (device) => {
   }
 }
 
-const attach = onExpense(async (expense, { db, userId }) => {
+async function attachTo(
+  expense: ExpenseOccurrence,
+  { db, userId }: PersonDevice,
+): Promise<{ text: string }> {
   const id = crypto.randomUUID()
   const expenseKey = expenseOccurrenceKey(expense)
   await createReceipt(db, userId, { id, expenseKey, contentType: 'image/jpeg', byteSize: 100 })
   return { text: `attaches ${short(id)} to ${short(expense.id)}` }
-})
+}
+
+const attach = onExpense(attachTo)
+
+// In a category that an AI added, so that an undo can delete it.
+const removeWhileAttaching: Action = async (device, random, { all }) => {
+  const other = all.find((another) => another !== device)!
+  const inAiCategory = (db: Database): Promise<{ id: string }[]> =>
+    db.query(
+      `SELECT e.id FROM expenses e JOIN categories c ON c.id = e.category_id
+       WHERE e.deleted_at IS NULL AND c.name LIKE 'Ai %' ORDER BY e.id`,
+    )
+  const there = new Set((await inAiCategory(other.db)).map(({ id }) => id))
+  const onBoth = (await inAiCategory(device.db)).filter(({ id }) => there.has(id))
+  if (onBoth.length === 0) return null
+  const { id } = random.pick(onBoth)
+  const expense = (await getEditableExpense(device.db, device.userId, id))!
+  const { undo } = await removeExpense(device.db, device.userId, expense)
+  const { text } = await attachTo(expense, other)
+  return { text: `deletes ${short(id)} while the ${other.name} ${text}`, undo }
+}
 
 const receiptsOf = (db: Database, where: string): Promise<{ id: string }[]> =>
   db.query(
@@ -261,7 +289,7 @@ const removeGroup: Action = async ({ db, userId }, random, devices) => {
   const table = categoriesOrPanels(random)
   const groupsOf = table === 'panels' ? panelsOf : categoriesOf
   const { id } = random.pick(await groupsOf(db))
-  const mustBeOnline = await hasSeries(devices.all, table, id)
+  const mustBeOnline = await hasSeries([...devices.all, devices.alwaysOnline], table, id)
   if (mustBeOnline) await devices.syncAll()
 
   const [group] = await db.query<Group & { is_default?: number }>(
@@ -309,6 +337,7 @@ const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [2, tag],
   [3, remove],
   [1, attach],
+  [4, removeWhileAttaching],
   [4, detach],
   [3, bringBack],
   [2, photograph],

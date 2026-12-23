@@ -1075,6 +1075,44 @@ describe('undoing a deletion', () => {
       await everywhere()
     })
 
+    describe('that another device has under another ID, as older versions made it', () => {
+      const DATE = '2026-10-05'
+
+      beforeEach(async () => {
+        await onLaptop(async () => {
+          const [row] = await laptop.db.query('SELECT * FROM expenses WHERE id = ?', [october])
+          const copy = { ...row, id: 'october-copy' }
+          const columns = Object.keys(copy)
+          await laptop.db.execute(
+            `INSERT INTO expenses (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+            Object.values(copy),
+          )
+          await logSyncEntry(laptop.db, PERSON.id, 'expenses', 'october-copy', 'create', copy)
+        })
+      })
+
+      it.each<[string, () => string[]]>([
+        ['its series', () => [first]],
+        ['the deleted one', () => [october]],
+        ['both', () => [first, october]],
+      ])('leaves its receipt there when %s goes with a category', async (_name, moved) => {
+        // #given
+        const { batch, id } = await aiAddsCategory()
+        for (const charge of moved()) await aiChanges(charge, { category_id: id })
+        for (const charge of new Set([october, ...moved()])) await personDeletes(charge)
+        await personAttaches('receipt-1', `${first}:${DATE}`)
+        expect(await onPhone('october-copy')).toMatchObject({ deleted: 0 })
+
+        // #then
+        expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+        expect(await categoryOnPhone(id)).toEqual([])
+        expect(await onPhone('october-copy')).toMatchObject({ deleted: 0 })
+        expect(await placeOnPhone('receipt-1')).toBe(`${first}:${DATE}`)
+        expect(await erasedAt('receipt-1')).toBeNull()
+        await everywhere()
+      })
+    })
+
     it('restores it before the category that its series was moved to goes', async () => {
       // #given
       const { batch } = await aiDeletes(october)

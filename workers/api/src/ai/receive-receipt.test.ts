@@ -4,6 +4,7 @@ import {
   getEditableExpense,
   removeExpense,
 } from '@pancakemaker/ledger/expense-actions'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { DatabaseRow } from '@pancakemaker/ledger/interface'
 import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
@@ -854,7 +855,7 @@ describe('undoing a batch with a received file', () => {
       await nextMoment()
     }
 
-    it('keeps the receipt when the person brought that back too', async () => {
+    it('keeps the receipt when the person brought that back too, however often it is undone', async () => {
       // #given
       const { expense, id, batch } = await expenseWithReceipt()
       await aiDeletes(expense, batch)
@@ -862,9 +863,59 @@ describe('undoing a batch with a received file', () => {
       await personChanges(id, { deleted_at: null })
 
       // #then
-      expect(await ledger.undo(PERSON, batch)).toEqual({ ...keptReceipt(id), undone: 1 })
+      for (const _ of [1, 2, 3]) {
+        expect(await ledger.undo(PERSON, batch)).toEqual(keptReceipt(id))
+      }
       expect(await onPhone(id)).toMatchObject({ expense_key: expense, deleted_at: null })
+      expect(await undoneValues()).toEqual([0, 0])
       await everywhere()
+    })
+
+    it('keeps it also after an undo that put back another receipt or the expense', async () => {
+      // #given
+      const { expense, id, batch } = await expenseWithReceipt()
+      await personAttaches('receipt-1', expense)
+      await aiDeletes(expense, batch)
+      await personBringsBack(expense)
+      await personChanges(id, { deleted_at: null })
+      const other = await expenseWithReceipt()
+      await aiDeletes(other.expense, other.batch)
+      await personChanges(other.id, { deleted_at: null })
+
+      // #then
+      for (const undone of [1, 0, 0]) {
+        expect(await ledger.undo(PERSON, batch)).toEqual({ ...keptReceipt(id), undone })
+        expect(await ledger.undo(PERSON, other.batch)).toEqual({ ...keptReceipt(other.id), undone })
+      }
+      expect(await onPhone('receipt-1')).toMatchObject({ deleted_at: null })
+      expect((await ledger.search(PERSON, {})).expenses).toHaveLength(2)
+      await everywhere()
+    })
+
+    it('keeps the receipt when the expense went for good with its category', async () => {
+      // #given
+      const { expense, id, batch } = await expenseWithReceipt()
+      await aiDeletes(expense, batch)
+      await syncDevice(d1, phone)
+      await onLaptop(() => deleteGroup(laptop.db, PERSON.id, 'categories', place.categoryId))
+      await changeReceipt(phone.db, PERSON.id, id, { deleted_at: null })
+      await syncDevice(d1, phone)
+
+      // #then
+      const gone = {
+        type: 'expense',
+        id: expense,
+        name: 'Coffee at Corner Cafe',
+        reason: 'It can’t be restored, because its category or panel was deleted',
+      }
+      for (const _ of [1, 2, 3]) {
+        const { undone, kept } = await ledger.undo(PERSON, batch)
+        expect([undone, kept]).toEqual([
+          0,
+          [gone, { type: 'receipt', id, name: 'Corner Cafe', reason: 'It was changed later' }],
+        ])
+      }
+      expect(await onPhone(id)).toMatchObject({ expense_key: expense, deleted_at: null })
     })
 
     it('keeps an added expense, and its added receipt stays removed', async () => {

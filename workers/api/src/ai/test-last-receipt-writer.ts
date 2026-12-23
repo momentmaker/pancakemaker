@@ -215,14 +215,19 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
         .filter((change) => !isTrue(batch, change, now))
         .map(({ id, reason }) => `receipt ${id}: ${reason}`),
     }
+    const undone = new Set<string>()
     for (const [id, batched] of batchOf(batch)) {
-      if (!keptIds.has(id) && !isWaitingForExpense(batched, now)) batchOf(batch).delete(id)
+      if (keptIds.has(id) || isWaitingForExpense(batched, now)) continue
+      undone.add(id)
+      batchOf(batch).delete(id)
     }
     for (const [id, was] of seen.receipts) {
       const receipt = now.receipts.get(id)
-      if (!receipt || differences(was, receipt).length === 0) continue
-      touch(id, batch)
-      goBack(id, receipt, batch, keptIds.has(id))
+      if (!receipt) continue
+      const isSame = differences(was, receipt).length === 0
+      if (!isSame) touch(id, batch)
+      // A receipt that the batch moved away and back looks the same after the undo.
+      if (!isSame || undone.has(id)) goBack(id, receipt, batch, keptIds.has(id))
     }
     seen = now
     return faults
