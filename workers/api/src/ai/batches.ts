@@ -65,10 +65,9 @@ export interface OwnBatch {
 }
 
 // An AI can add to a batch and undo it for this long, and only with the connection that started it.
-const IS_OWN_RECENT = 'b.id = ? AND b.user_id = ? AND b.connection_id = ? AND b.created_at >= ?'
+const IS_OWN_RECENT = 'b.user_id = ? AND b.connection_id = ? AND b.created_at >= ?'
 
-const ownRecentValues = ({ userId, connectionId, batch, now }: OwnBatch): string[] => [
-  batch,
+const ownRecentValues = ({ userId, connectionId, now }: Omit<OwnBatch, 'batch'>): string[] => [
   userId,
   connectionId,
   timeBefore(now, OWN_MS),
@@ -78,17 +77,17 @@ export async function findOpenBatch(db: D1Database, where: OwnBatch): Promise<Am
   return db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id) AS changes, b.entries
-       FROM ai_batches b WHERE ${IS_OWN_RECENT} AND b.undone_at IS NULL`,
+       FROM ai_batches b WHERE b.id = ? AND ${IS_OWN_RECENT} AND b.undone_at IS NULL`,
     )
-    .bind(...ownRecentValues(where))
+    .bind(where.batch, ...ownRecentValues(where))
     .first<Amounts>()
 }
 
 /** Whether this connection started the batch in the last 24 hours, undone or not. */
 export async function isOwnRecentBatch(db: D1Database, where: OwnBatch): Promise<boolean> {
   const row = await db
-    .prepare(`SELECT 1 FROM ai_batches b WHERE ${IS_OWN_RECENT}`)
-    .bind(...ownRecentValues(where))
+    .prepare(`SELECT 1 FROM ai_batches b WHERE b.id = ? AND ${IS_OWN_RECENT}`)
+    .bind(where.batch, ...ownRecentValues(where))
     .first()
   return row !== null
 }
@@ -96,13 +95,11 @@ export async function isOwnRecentBatch(db: D1Database, where: OwnBatch): Promise
 /** The batches this connection started in the last 24 hours, undone or not. */
 export async function ownRecentBatches(
   db: D1Database,
-  { userId, connectionId, now }: Omit<OwnBatch, 'batch'>,
+  where: Omit<OwnBatch, 'batch'>,
 ): Promise<Set<string>> {
   const { results } = await db
-    .prepare(
-      'SELECT id FROM ai_batches WHERE user_id = ? AND connection_id = ? AND created_at >= ?',
-    )
-    .bind(userId, connectionId, timeBefore(now, OWN_MS))
+    .prepare(`SELECT b.id FROM ai_batches b WHERE ${IS_OWN_RECENT}`)
+    .bind(...ownRecentValues(where))
     .all<{ id: string }>()
   return new Set(results.map(({ id }) => id))
 }

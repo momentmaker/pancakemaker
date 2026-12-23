@@ -1192,6 +1192,56 @@ describe('later charges of a series', () => {
     expect(await amounts()).toEqual([100_000, 100_000, 120_000, 120_000, 100_000])
   })
 
+  it('are counted for each batch when a charge between them was deleted at the time', async () => {
+    // #given
+    const edit = await aiChanges(await chargeOf('2026-09'), { amount: '1' })
+    const deletion = await aiDeletes(await chargeOf('2026-10'))
+    await personSyncsOn('2026-11-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, deletion.batch)).toEqual(counted(1))
+    expect(await ledger.undo(PERSON, edit.batch)).toEqual(counted(1))
+    expect(await amounts()).toEqual([100_000, 100_000, 100_000, 100])
+  })
+
+  it('are counted when the person brought back the charge between them', async () => {
+    // #given
+    const october = await chargeOf('2026-10')
+    await syncDevice(d1, phone)
+    const { batch } = await aiChanges(await chargeOf('2026-09'), { amount: '1' })
+    await aiDeletes(october, { batch })
+    await personSyncsOn('2026-11-20')
+    await phoneBringsBack(october, {})
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(1, 2))
+    expect(await undoneValues(batch)).toEqual([1, 2])
+    expect(await amounts()).toEqual([100_000, 100_000, 100_000, 100])
+  })
+
+  it('aren’t counted when they equal the restored charge they would have copied', async () => {
+    // #given
+    await personEdits(await chargeOf('2026-09'), { amount: 120_000 })
+    const { batch } = await aiDeletes(await chargeOf('2026-09'))
+    await aiDeletes(await chargeOf('2026-10'), { batch })
+    await personSyncsOn('2026-11-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0, 2))
+    expect(await amounts()).toEqual([100_000, 120_000, 100_000, 100_000])
+  })
+
+  it('aren’t counted when the person gave them the value after they copied another', async () => {
+    // #given
+    await personSyncsOn('2026-11-20')
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1200' })
+    await personSyncsOn('2026-12-20')
+    await personEdits(await chargeOf('2026-12'), { amount: 120_000 })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
+  })
+
   it.each<[string, (october: string) => Promise<{ batch: string }>]>([
     ['an edit', (october) => aiChanges(october, { amount: '1' })],
     ['a deletion', (october) => aiDeletes(october)],

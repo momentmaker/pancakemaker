@@ -14,6 +14,7 @@ interface Charge {
   description: string | null
   category_id: string
   created_at: string
+  updated_at: string
 }
 
 // What a new charge of a series copies from the newest one.
@@ -23,27 +24,12 @@ const COPIED_VALUES = ['amount', 'description', 'category_id'] as const
 function liveChargesOfSeries(tx: Database, id: string): Promise<Charge[]> {
   return tx.query<Charge>(
     `WITH series AS (SELECT COALESCE(source_expense_id, id) AS id FROM expenses WHERE id = ?)
-     SELECT id, date, amount, description, category_id, created_at FROM expenses
+     SELECT id, date, amount, description, category_id, created_at, updated_at FROM expenses
      WHERE deleted_at IS NULL
        AND (id IN (SELECT id FROM series) OR source_expense_id IN (SELECT id FROM series))
      ORDER BY date`,
     [id],
   )
-}
-
-// The app copies the newest charge. So when one of these was there before the batch, those after
-// it copied that one instead, unless the batch had deleted it.
-function addedFromUndone(
-  later: Charge[],
-  startedAt: string,
-  putBack: ReadonlySet<string>,
-): Charge[] {
-  const added: Charge[] = []
-  for (const charge of later) {
-    if (charge.created_at >= startedAt) added.push(charge)
-    else if (!putBack.has(charge.id)) break
-  }
-  return added
 }
 
 /**
@@ -57,18 +43,26 @@ export async function countLaterCharges(
   startedAt: string,
 ): Promise<number> {
   const counted = new Set<string>()
-  const putBack = new Set(undone.filter(({ after }) => after === null).map(({ id }) => id))
   for (const { id, after } of undone) {
     const charges = await liveChargesOfSeries(tx, id)
     const position = charges.findIndex((charge) => charge.id === id)
     const copied = after ?? charges[position - 1]
     if (position === -1 || !copied) continue
     const now = charges[position]
-    for (const later of addedFromUndone(charges.slice(position + 1), startedAt, putBack)) {
-      const hasCopied = COPIED_VALUES.some(
-        (field) => later[field] === copied[field] && later[field] !== now[field],
+    const later = charges.slice(position + 1)
+    const earlierThanBatch = later.filter((charge) => charge.created_at < startedAt)
+    // One that nothing touched since then was live all along, so the app copied it or a newer one.
+    if (earlierThanBatch.some((charge) => charge.updated_at < startedAt)) continue
+    // Any other may have been deleted for a while. Without that, the app would have copied it.
+    const newest = earlierThanBatch.at(-1) ?? now
+    for (const charge of later.filter(({ created_at }) => created_at >= startedAt)) {
+      const needsCorrection = COPIED_VALUES.some(
+        (field) =>
+          charge[field] === copied[field] &&
+          charge[field] !== now[field] &&
+          charge[field] !== newest[field],
       )
-      if (hasCopied) counted.add(later.id)
+      if (needsCorrection) counted.add(charge.id)
     }
   }
   return counted.size
