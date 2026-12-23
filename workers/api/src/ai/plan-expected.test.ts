@@ -430,7 +430,21 @@ describe('asking again', () => {
     expense_id = await personAdds()
   })
 
-  it('without extra, also with another name, updates the row and moves it to this batch', async () => {
+  it('with the same name keeps the row and moves it to this batch with the new details', async () => {
+    // #given
+    const first = await expectFiles([{ expense_id, file_name: 'a.jpg', vendor: 'Corner Cafe' }])
+
+    // #when
+    const second = await expectFiles([{ expense_id, file_name: 'a.jpg', date: '2026-10-05' }])
+
+    // #then
+    expect(second.receipts).toEqual(first.receipts)
+    expect(await rows()).toMatchObject([
+      { batch_id: second.batch, vendor: null, receipt_date: '2026-10-05' },
+    ])
+  })
+
+  it('without extra, with another name, replaces the row and says so', async () => {
     // #given
     const first = await expectFiles([{ expense_id, file_name: 'a.jpg', vendor: 'Corner Cafe' }])
     daysLater(29)
@@ -440,9 +454,14 @@ describe('asking again', () => {
 
     // #then
     expect(second.batch).not.toBe(first.batch)
-    expect(second.receipts).toEqual([{ ...first.receipts[0], file_name: 'b.jpg' }])
+    const [{ id }] = second.receipts
+    expect(id).not.toBe(first.receipts[0].id)
+    expect(second.receipts).toEqual([
+      { item: 0, id, expense_id, file_name: 'b.jpg', replaces: 'a.jpg' },
+    ])
     expect(await rows()).toMatchObject([
       {
+        id,
         batch_id: second.batch,
         file_name: 'b.jpg',
         vendor: null,
@@ -452,6 +471,24 @@ describe('asking again', () => {
     ])
     expect(await batchOf(first.batch)).toMatchObject({ waiting_receipts: 0, can_undo: false })
     expect(await batchOf(second.batch)).toMatchObject({ waiting_receipts: 1 })
+  })
+
+  it('erases the file of a replaced row that never became a receipt', async () => {
+    // #given
+    const { receipts } = await expectFiles([{ expense_id, file_name: 'a.jpg' }])
+    await d1
+      .prepare(
+        `INSERT INTO receipt_files (id, user_id, content_type, byte_size, created_at)
+         VALUES (?, ?, 'image/jpeg', 8, '2026-01-01T00:00:00.000Z')`,
+      )
+      .bind(receipts[0].id, PERSON.id)
+      .run()
+
+    // #when
+    await expectFiles([{ expense_id, file_name: 'b.jpg' }])
+
+    // #then
+    expect(await rowsOf('receipt_files')).toMatchObject([{ deleted_at: expect.any(String) }])
   })
 
   it('with extra updates the row of the same name, in any case, and adds another name', async () => {
@@ -506,7 +543,7 @@ describe('asking again', () => {
       await expectFiles([{ expense_id, file_name: 'front.jpg' }])
 
       // #then
-      expect(await names()).toEqual(['front.jpg', 'back.jpg'])
+      expect(await names()).toEqual(['back.jpg', 'front.jpg'])
     })
 
     it('or else adds a row', async () => {
@@ -677,7 +714,9 @@ describe('an expense that has a receipt', () => {
 describe('the same expense twice in one call', () => {
   const REPEATED =
     'This expense is in the call more than once. Set extra on all of its items but one'
-  const REPEATED_FILE = 'This expense and file_name are in the call more than once'
+  const REPEATED_FILE =
+    'This expense and file_name are in the call more than once. Give each file once. If two ' +
+    'different files have the same name, give one of them another name, such as image-2.jpg, and extra'
 
   it.each<[string, [string, boolean][], string | null]>([
     [
@@ -732,8 +771,10 @@ describe('the same expense twice in one call', () => {
 describe('a preview', () => {
   it('shows what would be saved, with IDs only for what waits already, and saves nothing', async () => {
     // #given
-    const [first, second] = [await personAdds(), await personAdds()]
-    const { receipts } = await expectFiles([{ expense_id: first, file_name: 'a.jpg' }])
+    const [first, second, third] = [await personAdds(), await personAdds(), await personAdds()]
+    await expectFiles([{ expense_id: first, file_name: 'a.jpg' }])
+    await expectFiles([{ expense_id: third, file_name: 'd.jpg' }])
+    const [, waiting] = await rows()
     const before = await everythingSaved()
 
     // #when
@@ -741,6 +782,7 @@ describe('a preview', () => {
       [
         { expense_id: first, file_name: 'b.jpg' },
         { expense_id: second, file_name: 'c.jpg' },
+        { expense_id: third, file_name: 'd.jpg' },
       ],
       { preview: true },
     )
@@ -750,8 +792,9 @@ describe('a preview', () => {
       status: 'preview',
       batch: null,
       receipts: [
-        { item: 0, id: receipts[0].id, expense_id: first, file_name: 'b.jpg' },
+        { item: 0, id: null, expense_id: first, file_name: 'b.jpg', replaces: 'a.jpg' },
         { item: 1, id: null, expense_id: second, file_name: 'c.jpg' },
+        { item: 2, id: waiting.id, expense_id: third, file_name: 'd.jpg' },
       ],
       skipped: [],
       problems: [],
@@ -792,6 +835,20 @@ describe('the limits', () => {
 
     // #then
     expect([await today(), await entriesOf(batch)]).toEqual([{ changes: 2, entries: 2 }, 2])
+  })
+
+  it('count a replaced row like an updated one', async () => {
+    // #given
+    const other = { ...file(0), file_name: 'other.jpg' }
+    const first = await expectFiles([file(0)])
+
+    // #when
+    await expectFiles([other], { batch: first.batch! })
+    const second = await expectFiles([file(0)])
+
+    // #then
+    expect(await today()).toEqual({ changes: 1, entries: 1 })
+    expect([await entriesOf(first.batch), await entriesOf(second.batch)]).toEqual([1, 1])
   })
 
   it.each([false, true])('of a batch hold with what it waits for, preview: %s', async (preview) => {

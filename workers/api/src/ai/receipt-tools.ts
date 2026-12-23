@@ -10,7 +10,7 @@ import { MAX_EXPECTED, type ExpectResult, type ReceiptToExpect } from './plan-ex
 import type { ReceiptLink, ReceiptRemoval } from './plan-receipts.js'
 import { LINK_MINUTES, makeUploadLink } from './receipt-links.js'
 import type { AiBindings } from './setup.js'
-import { answer, refusal, toolRunner } from './tool-answers.js'
+import { answer, toolRunner } from './tool-answers.js'
 
 /** The receipts of one person, for a connection that can edit. */
 export interface ReceiptLedger {
@@ -20,9 +20,6 @@ export interface ReceiptLedger {
   link(item: ReceiptLink, options: EditOptions): Promise<EditResult>
   remove(item: ReceiptRemoval, options: EditOptions): Promise<EditResult>
 }
-
-const NO_RECEIPTS =
-  'This server doesn’t keep receipts. You can still add and change expenses without them.'
 
 const expectInput = z.strictObject({
   items: z
@@ -42,7 +39,7 @@ const expectInput = z.strictObject({
         file_name: z
           .string()
           .describe(
-            `The file’s original name, also for a converted or smaller copy, up to ${MAX_FILE_NAME_LENGTH} characters. Folders in front of it are left out.`,
+            `The file’s original name, also for a converted or smaller copy, up to ${MAX_FILE_NAME_LENGTH} characters. Folders in front of it are left out. Only two different files with the same name for one expense need different ones.`,
           ),
         vendor: z
           .string()
@@ -111,7 +108,6 @@ async function expectReceipts(
   env: AiBindings,
   { items, ...rest }: z.infer<typeof expectInput>,
 ): Promise<CallToolResult> {
-  if (!env.RECEIPTS) return refusal(NO_RECEIPTS)
   const { userId, connectionId } = ledger
   const result = await ledger.expect(items, rest)
   const receipt_storage = await receiptStorage(env, userId)
@@ -132,7 +128,7 @@ async function expectReceipts(
   })
 }
 
-/** Without a ledger, today's calls are used up. */
+/** For a server that keeps receipts. Without a ledger, today's calls are used up. */
 export function registerReceiptTools(
   server: McpServer,
   ledger: ReceiptLedger | null,
@@ -148,25 +144,30 @@ export function registerReceiptTools(
         `Says which receipt file belongs to which expense, for up to ${MAX_EXPECTED} files, and ` +
         'returns the ways to send them. The files themselves can’t go through this tool. Always ' +
         'give the original file_name, never a new one: files for different expenses can have the ' +
-        'same name. ' +
+        'same name. The only exception is two different files with the same name for one expense: ' +
+        'give one of them a name that differs, such as image-2.jpg, and extra. On the page, the ' +
+        'person then picks the expense for that photo. ' +
         'If you can send files, send each with an HTTP PUT of its raw bytes to its upload_link: ' +
         'curl -T FILE "LINK". Send them one after another, not at the same time. A link takes one ' +
         'JPEG, PNG, WebP or PDF of at most 5 MB. Send a photo as a JPEG of up to 2,000 pixels on ' +
-        'the long side. If you convert a file or make it smaller for this, file_name is still the ' +
-        'original name; delete any copies you made once they are sent. A link works for ' +
+        'the long side. Work on a copy to convert a file or make it smaller, and never change or ' +
+        'delete the person’s own files. file_name is still the original name; delete the copies ' +
+        'you made once they are sent. A link works for ' +
         `${LINK_MINUTES} minutes without a sign-in, so don’t share it. The answer is attached, or ` +
         'in_tray when the expense was deleted meanwhile; an error says what to do. ' +
         'If you can’t send files, give the person page instead: they open it, signed in, and add ' +
         'all the files there. Files go to their expenses by their original file names. When some ' +
         'have the same name, the page shows the person each photo and asks which expense it’s ' +
-        'for. It also converts photos and makes them smaller, so the person never has to change a ' +
-        'photo first; only a PDF has to be at most 5 MB there too. ' +
+        'for. It makes photos smaller and converts them where it can, and tells the person if it ' +
+        'can’t, so don’t ask them to change photos first. A PDF can be at most 5 MB there too. ' +
         `Files can arrive for ${EXPECTED_DAYS} days. To go on after an interruption, call ` +
         'list_activity with the batch: waiting shows which files are still missing. For new ' +
         'links, repeat the call, with batch if it can still be continued: files that arrived are ' +
-        'skipped as already_received. Give the details again too, because each call replaces ' +
-        'them. An expense waits for one file unless you set extra, so another file_name replaces ' +
-        'the one it waits for. An expense that already has a receipt is refused without extra. ' +
+        'recognized by their expense and name, and skipped as already_received. Give the details ' +
+        'again too, because each call replaces them. An expense waits for one file unless you set ' +
+        'extra. Without it, another file_name replaces the file it waited for: replaces gives its ' +
+        'name, and its link stops working. If the expense needs both, ask for that file again ' +
+        'with extra. An expense that already has a receipt is refused without extra. ' +
         'Each file counts as one change and one log entry when ' +
         'you first ask for it, not when it arrives. receipt_storage, in bytes, is the space for ' +
         `receipts. ${ITEMS}${SKIPS}${BATCH}`,
@@ -179,8 +180,7 @@ export function registerReceiptTools(
   const change = (
     tool: string,
     save: (to: ReceiptLedger) => Promise<EditResult>,
-  ): Promise<CallToolResult> =>
-    run(tool, async (to) => (env.RECEIPTS ? answer(await save(to)) : refusal(NO_RECEIPTS)))
+  ): Promise<CallToolResult> => run(tool, async (to) => answer(await save(to)))
 
   server.registerTool(
     'link_receipt',

@@ -677,6 +677,51 @@ it('keeps the file when the daily job erases the row just before the save', asyn
   expect(await rowsOf('receipt_files')).toMatchObject([{ id, deleted_at: null }])
 })
 
+describe('another file for the same expense', () => {
+  const OTHER_SHOP = { ...DETAILS, vendor: 'Other Shop', total: '9.00' }
+
+  it('replaces the first, so that its link never saves that file with the new details', async () => {
+    // #given
+    const expense = await personAdds()
+    const first = await aiExpects(expense, { file_name: 'a.jpg', ...DETAILS })
+    const options = { batch: first.batch }
+    const second = await aiExpects(expense, { file_name: 'b.pdf', ...OTHER_SHOP, options })
+
+    // #then
+    expect(await aiSends(first.id)).toEqual(NOT_EXPECTED)
+    expect(await personSends(first.id)).toEqual(NOT_EXPECTED)
+    expect(await rowsOf('receipt_files')).toEqual([])
+    expect(await aiSends(second.id, PDF)).toMatchObject({ status: 'attached' })
+    expect(await onPhone(second.id)).toMatchObject({ vendor: 'Other Shop', total: 900 })
+  })
+
+  it('can be asked for as extra after that, and both arrive', async () => {
+    // #given
+    const expense = await personAdds()
+    const { batch } = await aiExpects(expense, { file_name: 'a.jpg' })
+    const second = await aiExpects(expense, { file_name: 'b.pdf', options: { batch } })
+    const first = await aiExpects(expense, { file_name: 'a.jpg', extra: true, options: { batch } })
+
+    // #when
+    await aiSends(first.id)
+    await aiSends(second.id, PDF)
+
+    // #then
+    expect((await receiptsOnPhone(expense)).sort()).toEqual([first.id, second.id].sort())
+  })
+
+  it('leaves the link of a file whose details were corrected', async () => {
+    // #given
+    const expense = await personAdds()
+    const { id, batch } = await aiExpects(expense, DETAILS)
+    await aiExpects(expense, { ...OTHER_SHOP, options: { batch } })
+
+    // #then
+    expect(await aiSends(id)).toMatchObject({ status: 'attached' })
+    expect(await onPhone(id)).toMatchObject({ vendor: 'Other Shop', total: 900 })
+  })
+})
+
 describe('the files a batch waits for', () => {
   const waiting = async (batch: string) => (await ledger.waitingReceipts(PERSON, batch))?.waiting
 
@@ -760,6 +805,15 @@ describe('the files a batch waits for', () => {
       batch: expect.objectContaining({ undone_at: expect.any(String) }),
       waiting: [],
     })
+  })
+
+  it('are looked for in an unknown batch without making a copy', async () => {
+    // #given
+    const unused = createStorage()
+
+    // #then
+    expect(await ledgerWith(unused).waitingReceipts(PERSON, 'unknown')).toBeNull()
+    expect(unused.sql.exec('SELECT name FROM sqlite_master').toArray()).toEqual([])
   })
 
   it('can’t be seen for an unknown batch or another person’s', async () => {

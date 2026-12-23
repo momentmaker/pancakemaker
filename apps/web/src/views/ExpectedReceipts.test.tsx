@@ -1037,8 +1037,25 @@ describe('a file that fails', () => {
 
     // #then
     await waitFor(() => expect(server.lists).toBe(before + 1))
-    expect(unpairedList()).toHaveTextContent('Its expense isn’t waiting for a receipt any more.')
+    expect(unpairedList()).toHaveTextContent('Its expense isn’t waiting for this file any more.')
     expect(optionTexts('tea.pdf')).toHaveLength(3)
+  })
+
+  it('offers its expense again when the AI asked for another file in its place', async () => {
+    // #given
+    await openPage(...waitFor3)
+    server.files = { tea: refused('not_expected', 404) }
+    const replaced = { ...waitFor3[0], id: 'tea-2', file_name: 'tea-new.pdf' }
+    server.list = listing(replaced, ...waitFor3.slice(1))
+
+    // #when
+    await chooseFiles(pdf('tea.pdf'))
+
+    // #then
+    await waitFor(() =>
+      expect(unpairedList()).toHaveTextContent('Its expense isn’t waiting for this file any more.'),
+    )
+    expect(optionTexts('tea.pdf')).toHaveLength(4)
   })
 })
 

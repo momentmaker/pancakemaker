@@ -599,13 +599,15 @@ describe('list_activity', () => {
       expect(copy.waitingReceipts).not.toHaveBeenCalled()
     })
 
-    it.each(['the first page also has waiting', 'up to limit', 'extra'])(
-      'are described with %j',
-      async (words) => {
-        const { tools } = await client.listTools()
-        expect(tools.find(({ name }) => name === 'list_activity')?.description).toContain(words)
-      },
-    )
+    it.each([
+      'the first page also has waiting',
+      'up to limit',
+      'extra',
+      'More follow once these have arrived, or with a higher limit',
+    ])('are described with %j', async (words) => {
+      const { tools } = await client.listTools()
+      expect(tools.find(({ name }) => name === 'list_activity')?.description).toContain(words)
+    })
   })
 
   it.each([

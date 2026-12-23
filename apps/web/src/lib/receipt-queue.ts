@@ -52,7 +52,7 @@ export const EMPTY_QUEUE: QueueState = {
   nextKey: 0,
 }
 
-const NO_LONGER_WAITING = 'Its expense isn’t waiting for a receipt any more.'
+const NO_LONGER_WAITING = 'Its expense isn’t waiting for this file any more.'
 const GOT_ANOTHER_FILE = 'Its expense got another file.'
 const RECEIVED_ANOTHER = 'Another file arrived for this expense already.'
 

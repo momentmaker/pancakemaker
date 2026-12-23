@@ -134,10 +134,12 @@ const BAD_LINK = {
 }
 const NOT_EXPECTED = {
   ai:
-    'This file isn’t expected any more: its batch was undone, or it was asked for over 30 days ago. ' +
-    'If the person still wants it, call expect_receipts again.',
+    'This file isn’t expected any more, so it wasn’t saved: its batch was undone, another file was ' +
+    'asked for in its place, or it was asked for over 30 days ago. If the person still wants it, ' +
+    'call expect_receipts again, with extra: true if the expense has or waits for another file.',
   person:
-    'This receipt isn’t expected any more: what the AI did was undone, or it asked over 30 days ago. ' +
+    'This receipt isn’t expected any more: what the AI did was undone, it asked for another file ' +
+    'instead, or it asked over 30 days ago. ' +
     'You can still add the file to its expense yourself.',
 }
 // Connecting again makes a new connection, so the link of the old one never works again.
@@ -147,7 +149,15 @@ const CANNOT_EDIT = {
     'page from expect_receipts, or connect the app again; then call expect_receipts for a new link.',
   code: 'cannot_edit',
 }
-const ALREADY_RECEIVED = 'The file for this receipt already arrived, so there’s nothing left to do.'
+const ALREADY_RECEIVED = {
+  ai:
+    'A file already arrived for this receipt, so this one wasn’t saved. If it’s the same file, ' +
+    'there’s nothing left to do. If it’s another file for the same expense, call expect_receipts ' +
+    'with extra: true, and with another file_name if the names are the same.',
+  person:
+    'A file already arrived for this receipt, so this one wasn’t saved. If it’s the same file, ' +
+    'there’s nothing left to do.',
+}
 
 // Only for an AI, because the app has its own words for what to do about a refused file.
 const NEXT_FOR_AI: Partial<Record<string, string>> = {
@@ -168,7 +178,7 @@ function refused(c: Context<AiEnv>, sender: Sender, refusal: ReceiveRefusal): Re
   const { code } = refusal
   return code === 'not_expected'
     ? c.json({ error: NOT_EXPECTED[sender], code }, 404)
-    : c.json({ error: ALREADY_RECEIVED, code }, 409)
+    : c.json({ error: ALREADY_RECEIVED[sender], code }, 409)
 }
 
 interface Upload {

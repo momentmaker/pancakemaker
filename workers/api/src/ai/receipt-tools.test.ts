@@ -26,8 +26,6 @@ const ITEM = {
   extra: true,
 }
 const OPTIONS = { summary: 'Add October receipts', batch: 'batch-1', preview: false }
-const NO_RECEIPTS =
-  'This server doesn’t keep receipts. You can still add and change expenses without them.'
 const UPLOADS = `${API_URL}/ai/uploads/`
 
 const expected = (overrides: Partial<ExpectResult> = {}): ExpectResult => ({
@@ -73,6 +71,24 @@ const json = (result: CallToolResult): Record<string, unknown> => JSON.parse(tex
 
 const tool = async () =>
   (await client.listTools()).tools.find(({ name }) => name === 'expect_receipts')
+
+describe('on a server that doesn’t keep receipts', () => {
+  it.each(['edit', 'read'])(
+    'no tool is, or speaks of, one for them, with access to %s',
+    async (access) => {
+      // #given
+      ai.env.RECEIPTS = undefined
+      await ai.db.prepare('UPDATE ai_connections SET access = ?').bind(access).run()
+
+      // #when
+      const { tools } = await client.listTools()
+
+      // #then
+      expect(tools.length).toBeGreaterThan(5)
+      expect(JSON.stringify(tools)).not.toMatch(/expect_receipts|link_receipt|remove_receipt/)
+    },
+  )
+})
 
 describe('expect_receipts', () => {
   it('passes its input on for the person and connection of the token', async () => {
@@ -142,18 +158,6 @@ describe('expect_receipts', () => {
     })
   })
 
-  it('says so when the server doesn’t keep receipts, and saves nothing', async () => {
-    // #given
-    ai.env.RECEIPTS = undefined
-
-    // #when
-    const result = await expectReceipts()
-
-    // #then
-    expect([result.isError, textOf(result)]).toEqual([true, NO_RECEIPTS])
-    expect(copy.expectReceipts).not.toHaveBeenCalled()
-  })
-
   it.each([0, 51])('refuses %i items', async (length) => {
     // #when
     const result = await expectReceipts({ items: Array(length).fill(ITEM) })
@@ -198,8 +202,13 @@ describe('expect_receipts', () => {
     'can have the same name',
     'never a new one',
     'asks which expense it’s for',
-    'never has to change a photo first',
-    'delete any copies you made',
+    'converts them where it can, and tells the person if it can’t',
+    'Work on a copy',
+    'never change or delete the person’s own files',
+    'delete the copies you made',
+    'such as image-2.jpg',
+    'the person then picks the expense for that photo',
+    'replaces gives its name',
   ])('is described with %j', async (words) => {
     expect((await tool())?.description).toContain(words)
   })
@@ -297,18 +306,6 @@ describe.each([
 
     // #then
     expect([result.isError, textOf(result)]).toEqual([true, expect.stringContaining('user_id')])
-    expect(copy[method]).not.toHaveBeenCalled()
-  })
-
-  it('says so when the server doesn’t keep receipts, and saves nothing', async () => {
-    // #given
-    ai.env.RECEIPTS = undefined
-
-    // #when
-    const result = await call()
-
-    // #then
-    expect([result.isError, textOf(result)]).toEqual([true, NO_RECEIPTS])
     expect(copy[method]).not.toHaveBeenCalled()
   })
 

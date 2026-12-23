@@ -2,6 +2,7 @@ import { appendToLog, decodeCursor, type LogEntry } from '../lib/sync-log.js'
 import { day, idleCutoff, IS_LIVE } from './connections.js'
 import { EditingEndedError } from './errors.js'
 import {
+  eraseReplaced,
   eraseWaiting,
   eraseWaitingFor,
   expectedCutoff,
@@ -288,16 +289,18 @@ export async function saveExpected(
   db: D1Database,
   saving: Omit<SavingInBatch, 'entries'> & {
     receipts: ExpectedReceipt[]
+    replaced: string[]
     addedToBatch: number
     addedToday: number // without those that moved from another batch
   },
 ): Promise<void> {
-  const { receipts, addedToBatch, addedToday, now } = saving
+  const { userId, receipts, replaced, addedToBatch, addedToday, now } = saving
   const counted = {
     batchEntries: addedToBatch,
     today: { changes: addedToday, entries: addedToday },
   }
   await saveInBatch(db, { ...saving, entries: [] }, counted, (batch) => [
+    ...eraseReplaced(db, { userId, ids: replaced, now }),
     putExpected(db, batch, receipts, now),
   ])
 }

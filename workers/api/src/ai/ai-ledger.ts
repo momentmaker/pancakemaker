@@ -316,10 +316,11 @@ export class AiLedger extends DurableObject<Bindings> {
 
   /** The receipt files that a batch waits for. Null for an unknown batch. */
   waitingReceipts(person: Person, batch: string): Promise<WaitingReceipts | null> {
-    return this.withCopy(person, async (db) => {
+    return this.inTurn(async () => {
       const now = new Date()
       const found = await getBatch(this.env.DB, person.id, batch, now)
       if (!found) return null
+      const db = await this.refreshedCopy(person)
       const rows = await listWaiting(this.env.DB, { userId: person.id, batch, now })
       return { batch: found, waiting: await describeWaiting(db, rows) }
     })
@@ -447,6 +448,7 @@ export class AiLedger extends DurableObject<Bindings> {
     }
 
     const receipts = plan.receipts.map(({ row }) => row)
+    const replaced = plan.receipts.flatMap(({ replaces }) => replaces?.id ?? [])
     const addedToBatch = receipts.filter((row) => row.batch_id !== batch.id).length
     const addedToday = receipts.filter((row) => row.batch_id === null).length
     const limits = {
@@ -458,7 +460,16 @@ export class AiLedger extends DurableObject<Bindings> {
     if (options.preview) return expectResult(plan, 'preview', null)
 
     const cursor = await readCursor(db)
-    await saveExpected(d1, { userId, cursor, now, batch, receipts, addedToBatch, addedToday })
+    await saveExpected(d1, {
+      userId,
+      cursor,
+      now,
+      batch,
+      receipts,
+      replaced,
+      addedToBatch,
+      addedToday,
+    })
     return expectResult(plan, 'saved', batch.id)
   }
 

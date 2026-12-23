@@ -152,6 +152,22 @@ export function eraseWaiting(
   ]
 }
 
+/** Stops waiting for these files, because others are expected in their place. */
+export function eraseReplaced(
+  db: D1Database,
+  { userId, ids, now }: { userId: string; ids: string[]; now: Date },
+): D1PreparedStatement[] {
+  if (ids.length === 0) return []
+  const which = 'r.user_id = ? AND r.id IN (SELECT value FROM json_each(?))'
+  const values = [userId, JSON.stringify(ids)]
+  return [
+    removeFilesOfWaiting(db, which).bind(now.toISOString(), ...values),
+    db
+      .prepare(`DELETE FROM ai_expected_receipts AS r WHERE ${which} AND r.received_at IS NULL`)
+      .bind(...values),
+  ]
+}
+
 /** Stops waiting for the files of these expenses, except for extra ones. */
 export function eraseWaitingFor(
   db: D1Database,

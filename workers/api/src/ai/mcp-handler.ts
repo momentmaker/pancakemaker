@@ -153,11 +153,10 @@ export async function serveMcp(
     if (canEdit) {
       const { connectionId } = props
       registerEditTools(server, isOverLimit ? null : editLedger(env, person, connectionId))
-      registerReceiptTools(
-        server,
-        isOverLimit ? null : receiptLedger(env, person, connectionId),
-        env,
-      )
+      if (env.RECEIPTS) {
+        const receipts = isOverLimit ? null : receiptLedger(env, person, connectionId)
+        registerReceiptTools(server, receipts, env)
+      }
     }
     return server
   }).fetch(message.request, { parsedBody: message.parsedBody })

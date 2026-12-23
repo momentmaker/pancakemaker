@@ -703,6 +703,19 @@ describe('sending an expected file', () => {
     }
   })
 
+  it.each([
+    ['already_received', 'this one wasn’t saved'],
+    ['already_received', 'call expect_receipts with extra: true, and with another file_name'],
+    ['not_expected', 'another file was asked for in its place'],
+  ])('tells an AI after %s that %s', async (code, words) => {
+    // #given
+    receive().mockResolvedValue({ status: 'refused', code })
+
+    // #then
+    const [, body] = await statusAndBody(await upload(await linkFor()))
+    expect(body).toMatchObject({ code, error: expect.stringContaining(words) })
+  })
+
   it('says how to go on when the connection of the link can’t edit any more', async () => {
     // #given
     useRealCopies(ai.env)

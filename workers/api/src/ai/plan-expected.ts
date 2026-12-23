@@ -32,7 +32,13 @@ export interface ExpectResult {
   status: 'saved' | 'preview' | 'nothing_saved'
   batch: string | null
   // In a preview, the ID of a new one is null, because it isn't final.
-  receipts: { item: number; id: string | null; expense_id: string; file_name: string }[]
+  receipts: {
+    item: number
+    id: string | null
+    expense_id: string
+    file_name: string
+    replaces?: string // the file that the expense waited for until now
+  }[]
   skipped: { item: number; id: string; reason: 'already_received' }[]
   problems: { item: number; message: string }[]
 }
@@ -40,7 +46,8 @@ export interface ExpectResult {
 interface PlannedReceipt {
   item: number
   expenseId: string
-  row: ExpectedReceipt // still with the batch it was in, if any
+  row: ExpectedReceipt // still with the batch it was in, or the one it replaces, if any
+  replaces?: ExpectedReceipt
 }
 
 export interface ExpectPlan extends Pick<ExpectResult, 'skipped' | 'problems'> {
@@ -51,7 +58,9 @@ const ONE_ID = 'Give either expense_id or external_id'
 const UNKNOWN_EXTERNAL_ID =
   'No expense was added with this external_id, or it was deleted. Use expense_id for other expenses'
 const NO_CURRENCY = 'total needs a currency'
-const REPEATED_FILE = 'This expense and file_name are in the call more than once'
+const REPEATED_FILE =
+  'This expense and file_name are in the call more than once. Give each file once. If two ' +
+  'different files have the same name, give one of them another name, such as image-2.jpg, and extra'
 const REPEATED_EXPENSE =
   'This expense is in the call more than once. Set extra on all of its items but one'
 export const HAS_RECEIPT = 'This expense already has a receipt. Set extra if this is another one'
@@ -159,7 +168,11 @@ async function readRequests(
   return { requests, problems }
 }
 
-type Match = { received: string } | { problem: string } | { waiting: ExpectedReceipt | undefined } // without one, the file is a new one
+type Match =
+  | { received: string }
+  | { problem: string }
+  | { waiting: ExpectedReceipt }
+  | { replaces: ExpectedReceipt | undefined } // without one, the file is just a new one
 
 function matchRow({ expense, fileName, isExtra }: Request, rows: ExpectedReceipt[]): Match {
   const forExpense = rows.filter((row) => row.expense_key === expense.key)
@@ -174,13 +187,14 @@ function matchRow({ expense, fileName, isExtra }: Request, rows: ExpectedReceipt
   // An extra file can arrive before the main one, which then still waits.
   const stillWaits = sameFile !== undefined && attached.length === expense.receipts.size
   if (!isExtra && expense.receipts.size > 0 && !stillWaits) return { problem: HAS_RECEIPT }
-  if (sameFile || isExtra) return { waiting: sameFile }
-  return { waiting: waiting.find((row) => row.is_extra === 0) }
+  if (sameFile) return { waiting: sameFile }
+  return { replaces: isExtra ? undefined : waiting.find((row) => row.is_extra === 0) }
 }
 
 /**
  * Works out which rows to save. An expense waits for one file, and for more only when those are
- * extra: asking again with another name corrects the name it waits for.
+ * extra: another file replaces the one it waits for. It gets a row of its own, so that a link of
+ * the earlier file can't save that one with the new details.
  */
 export async function planExpected(
   db: Database,
@@ -202,10 +216,11 @@ export async function planExpected(
     } else if ('problem' in match) {
       problems.push({ item, message: match.problem })
     } else {
-      const { waiting } = match
+      const waiting = 'waiting' in match ? match.waiting : undefined
+      const replaces = 'replaces' in match ? match.replaces : undefined
       const row: ExpectedReceipt = {
         id: waiting?.id ?? crypto.randomUUID(),
-        batch_id: waiting?.batch_id ?? null,
+        batch_id: (waiting ?? replaces)?.batch_id ?? null,
         expense_key: expense.key,
         file_name: fileName,
         ...details,
@@ -214,8 +229,8 @@ export async function planExpected(
         received_at: null,
       }
       // A later item of the call has to see what this one asked for.
-      rows = [...rows.filter(({ id }) => id !== row.id), row]
-      plan.receipts.push({ item, expenseId: expense.id, row })
+      rows = [...rows.filter(({ id }) => id !== row.id && id !== replaces?.id), row]
+      plan.receipts.push({ item, expenseId: expense.id, row, replaces })
     }
   }
   problems.sort((a, b) => a.item - b.item)
@@ -231,11 +246,12 @@ export function expectResult(
   return {
     status,
     batch,
-    receipts: shown.map(({ item, expenseId, row }) => ({
+    receipts: shown.map(({ item, expenseId, row, replaces }) => ({
       item,
-      id: status === 'preview' && row.batch_id === null ? null : row.id,
+      id: status === 'preview' && (replaces || row.batch_id === null) ? null : row.id,
       expense_id: expenseId,
       file_name: row.file_name,
+      ...(replaces && { replaces: replaces.file_name }),
     })),
     skipped,
     problems,
