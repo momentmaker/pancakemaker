@@ -12,7 +12,14 @@ export class InvalidFilterError extends Error {
   }
 }
 
-const ERRORS_FOR_THE_AI = new Set(['NothingSyncedError', 'InvalidFilterError'])
+export class InvalidEditError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'InvalidEditError'
+  }
+}
+
+const ERRORS_FOR_THE_AI = new Set(['NothingSyncedError', 'InvalidFilterError', 'InvalidEditError'])
 
 // By name, because an error from the Durable Object isn't an instance of its class in the Worker.
 export function isForTheAi(error: unknown): error is Error {

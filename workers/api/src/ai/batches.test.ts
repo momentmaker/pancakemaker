@@ -1,0 +1,822 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { appendToLog, type LogEntry } from '../lib/sync-log.js'
+import { createTestD1 } from '../test-d1.js'
+import {
+  changesToday,
+  changesToUndo,
+  eraseOldBatches,
+  findOpenBatch,
+  getBatch,
+  listBatches,
+  listChanges,
+  LogMovedError,
+  removedByUndo,
+  saveChanges,
+  saveUndo,
+  UNDO_DAYS,
+  type BatchView,
+  type StoredChange,
+} from './batches.js'
+import { addConnection } from './connections.js'
+import { InvalidFilterError } from './errors.js'
+import type { Change, ExpenseSnapshot } from './snapshots.js'
+
+const USER_ID = 'user-1'
+const OTHER_USER_ID = 'user-2'
+const CONNECTION_ID = 'connection-1'
+const NOW = new Date('2026-03-01T12:00:00.000Z')
+const HOUR = 60 * 60 * 1000
+const DAY = 24 * HOUR
+const EMPTY_LOG = ''
+
+let db: D1Database
+
+beforeEach(async () => {
+  db = createTestD1().db
+  await connect(CONNECTION_ID, USER_ID)
+  await connect('connection-2', OTHER_USER_ID)
+})
+
+function connect(id: string, userId: string): Promise<void> {
+  return addConnection(db, {
+    id,
+    userId,
+    clientId: `client-of-${id}`,
+    clientName: 'Example AI',
+    redirectHost: 'ai.example.com',
+    access: 'edit',
+    now: NOW,
+  })
+}
+
+const after = (ms: number): Date => new Date(NOW.getTime() + ms)
+
+function snapshot(overrides: Partial<ExpenseSnapshot> = {}): ExpenseSnapshot {
+  return {
+    date: '2026-02-28',
+    amount: 1250,
+    currency: 'USD',
+    description: 'Corner Cafe',
+    category_id: 'category-1',
+    category: 'Food',
+    panel_id: 'panel-1',
+    panel: 'Daily',
+    route: 'personal',
+    tags: ['coffee'],
+    receipts: [],
+    ...overrides,
+  }
+}
+
+const added = (id: string): Change => ({
+  table: 'expenses',
+  id,
+  before: null,
+  after: snapshot(),
+})
+
+const edited = (id: string): Change => ({
+  table: 'expenses',
+  id,
+  before: snapshot(),
+  after: snapshot({ amount: 900 }),
+})
+
+const deleted = (id: string): Change => ({
+  table: 'expenses',
+  id,
+  before: snapshot(),
+  after: null,
+})
+
+function logEntry(id: string): LogEntry {
+  return {
+    id,
+    table_name: 'expenses',
+    record_id: `expense-of-${id}`,
+    action: 'create',
+    payload: '{}',
+    local_timestamp: NOW.toISOString(),
+  }
+}
+
+async function push(userId: string, id: string): Promise<void> {
+  await db.batch(appendToLog(db, userId, [logEntry(id)], NOW.toISOString()))
+}
+
+async function cursorOf(userId: string): Promise<string> {
+  const row = await db
+    .prepare(
+      `SELECT server_timestamp || '|' || id AS cursor FROM sync_log
+       WHERE user_id = ? ORDER BY server_timestamp DESC, id DESC LIMIT 1`,
+    )
+    .bind(userId)
+    .first<{ cursor: string }>()
+  return row?.cursor ?? EMPTY_LOG
+}
+
+interface SaveOptions {
+  id?: string
+  userId?: string
+  connectionId?: string
+  summary?: string | null
+  cursor?: string
+  entries?: LogEntry[]
+  changes?: Change[]
+  now?: Date
+}
+
+async function save(options: SaveOptions = {}): Promise<void> {
+  const { userId = USER_ID, id = 'batch-1', summary = 'Add February coffees' } = options
+  await saveChanges(db, {
+    userId,
+    cursor: options.cursor ?? (await cursorOf(userId)),
+    entries: options.entries ?? [],
+    now: options.now ?? NOW,
+    batch: { id, connectionId: options.connectionId ?? CONNECTION_ID, summary },
+    changes: options.changes ?? [added('expense-1')],
+  })
+}
+
+interface UndoOptions {
+  userId?: string
+  batch?: string
+  undone?: number[]
+  cursor?: string
+  entries?: LogEntry[]
+  now?: Date
+}
+
+async function undo(options: UndoOptions = {}): Promise<void> {
+  const { userId = USER_ID, batch = 'batch-1' } = options
+  await saveUndo(db, {
+    userId,
+    cursor: options.cursor ?? (await cursorOf(userId)),
+    entries: options.entries ?? [],
+    now: options.now ?? NOW,
+    batch,
+    undone: options.undone ?? (await changesToUndo(db, userId, batch)).map((c) => c.change_id),
+  })
+}
+
+async function rowsOf(table: string): Promise<Record<string, unknown>[]> {
+  return (await db.prepare(`SELECT * FROM ${table}`).bind().all<Record<string, unknown>>()).results
+}
+
+async function everythingSaved(): Promise<Record<string, unknown>> {
+  return {
+    log: await rowsOf('sync_log'),
+    batches: await rowsOf('ai_batches'),
+    changes: await rowsOf('ai_batch_changes'),
+    usage: await rowsOf('ai_usage'),
+  }
+}
+
+async function changesOf(batch: string, userId = USER_ID): Promise<StoredChange[]> {
+  return (await listChanges(db, userId, batch, {})).changes
+}
+
+describe('saveChanges', () => {
+  it('writes the entries, the batch, its changes and the count together', async () => {
+    // #given
+    const category: Change = {
+      table: 'categories',
+      id: 'category-9',
+      before: null,
+      after: { name: 'Books', color: '#aabbcc', route: 'personal' },
+    }
+    const changes = [category, added('expense-1'), edited('expense-2'), deleted('expense-3')]
+
+    // #when
+    await save({ entries: [logEntry('entry-1'), logEntry('entry-2')], changes })
+
+    // #then
+    const log = await rowsOf('sync_log')
+    expect(log.map((row) => [row.id, row.user_id, row.server_timestamp !== null])).toEqual([
+      ['entry-1', USER_ID, true],
+      ['entry-2', USER_ID, true],
+    ])
+    expect(await getBatch(db, USER_ID, 'batch-1', NOW)).toEqual({
+      id: 'batch-1',
+      app: 'Example AI',
+      summary: 'Add February coffees',
+      created_at: NOW.toISOString(),
+      undone_at: null,
+      changes: 4,
+      not_undone: 4,
+      can_undo: true,
+    })
+    const stored = await changesOf('batch-1')
+    expect(stored).toEqual(
+      changes.map((change, index) => ({
+        ...change,
+        change_id: stored[0].change_id + index,
+        undone: false,
+      })),
+    )
+    expect(await changesToday(db, USER_ID, NOW)).toBe(4)
+  })
+
+  it('keeps text exactly as it was', async () => {
+    // #given
+    const description = 'Café "№1" \\ 50% ☕\n\u0000end'
+
+    // #when
+    await save({
+      changes: [
+        { table: 'expenses', id: 'expense-1', before: null, after: snapshot({ description }) },
+      ],
+    })
+
+    // #then
+    const [change] = await changesOf('batch-1')
+    expect(change.after).toEqual(snapshot({ description }))
+  })
+
+  it('adds to the calls and changes already counted that day', async () => {
+    // #given
+    await db
+      .prepare('INSERT INTO ai_usage (user_id, day, calls, changes) VALUES (?, ?, 7, 5)')
+      .bind(USER_ID, '2026-03-01')
+      .run()
+
+    // #when
+    await save({ changes: [added('expense-1'), added('expense-2')] })
+
+    // #then
+    expect(await rowsOf('ai_usage')).toEqual([
+      { user_id: USER_ID, day: '2026-03-01', calls: 7, changes: 7 },
+    ])
+  })
+
+  it('continues a batch without a summary', async () => {
+    // #given
+    await save({ changes: [added('expense-1')] })
+
+    // #when
+    await save({ summary: null, changes: [added('expense-2')], now: after(HOUR) })
+
+    // #then
+    expect((await changesOf('batch-1')).map((change) => change.id)).toEqual([
+      'expense-1',
+      'expense-2',
+    ])
+    expect(await getBatch(db, USER_ID, 'batch-1', NOW)).toMatchObject({
+      summary: 'Add February coffees',
+      created_at: NOW.toISOString(),
+    })
+  })
+
+  it.each([
+    ['another person', { userId: OTHER_USER_ID, connectionId: 'connection-2' }],
+    ['another connection', { connectionId: 'connection-3' }],
+  ])('saves nothing when the batch to continue belongs to %s', async (_name, owner) => {
+    // #given
+    await connect('connection-3', USER_ID)
+    await save()
+    const before = await everythingSaved()
+
+    // #when
+    const saved = save({ ...owner, summary: null, entries: [logEntry('entry-1')] })
+
+    // #then
+    await expect(saved).rejects.toThrow('ai_batch_changes.batch_id')
+    expect(await everythingSaved()).toEqual(before)
+  })
+
+  it('saves nothing when the batch to continue was undone', async () => {
+    // #given
+    await save()
+    await undo()
+    const before = await everythingSaved()
+
+    // #when
+    const saved = save({ summary: null, entries: [logEntry('entry-1')] })
+
+    // #then
+    await expect(saved).rejects.toThrow('ai_batch_changes.batch_id')
+    expect(await everythingSaved()).toEqual(before)
+  })
+
+  it.each([
+    ['is unknown', 'unknown'],
+    ['belongs to another person', 'connection-2'],
+  ])('saves nothing when the connection %s', async (_name, connectionId) => {
+    // #given
+    const before = await everythingSaved()
+
+    // #when
+    const saved = save({ connectionId, entries: [logEntry('entry-1')] })
+
+    // #then
+    await expect(saved).rejects.toThrow('ai_batches.client_name')
+    expect(await everythingSaved()).toEqual(before)
+  })
+
+  it('passes on the error of a failing statement and leaves nothing', async () => {
+    // #given
+    await push(USER_ID, 'entry-0')
+    const before = await everythingSaved()
+    const broken = { ...logEntry('entry-2'), action: 'rename' } as unknown as LogEntry
+
+    // #when
+    const saved = save({ entries: [logEntry('entry-1'), broken] })
+
+    // #then
+    await expect(saved).rejects.toThrow('CHECK constraint failed')
+    await expect(saved).rejects.not.toThrow(LogMovedError)
+    expect(await everythingSaved()).toEqual(before)
+  })
+})
+
+describe('the check that the log has not grown', () => {
+  const EARLIER_USAGE = { user_id: USER_ID, day: '2026-03-01', calls: 3, changes: 2 }
+
+  async function countEarlierUse(): Promise<void> {
+    await db
+      .prepare('INSERT INTO ai_usage (user_id, day, calls, changes) VALUES (?, ?, 3, 2)')
+      .bind(USER_ID, '2026-03-01')
+      .run()
+  }
+
+  it('stops a change when a device pushed after the cursor', async () => {
+    // #given
+    await push(USER_ID, 'entry-0')
+    const cursor = await cursorOf(USER_ID)
+    await push(USER_ID, 'entry-1')
+    const before = await everythingSaved()
+
+    // #when
+    const saved = save({ cursor, entries: [logEntry('entry-2')] })
+
+    // #then
+    await expect(saved).rejects.toThrow(LogMovedError)
+    await expect(saved).rejects.toMatchObject({ name: 'LogMovedError' })
+    expect(await everythingSaved()).toEqual(before)
+  })
+
+  it('stops a change on a day that was already counted', async () => {
+    // #given
+    await countEarlierUse()
+    await push(USER_ID, 'entry-1')
+
+    // #when
+    const saved = save({ cursor: EMPTY_LOG })
+
+    // #then
+    await expect(saved).rejects.toThrow(LogMovedError)
+    expect(await rowsOf('ai_usage')).toEqual([EARLIER_USAGE])
+  })
+
+  it('stops on an entry that shares the time of the cursor', async () => {
+    // #given
+    await db.batch(
+      appendToLog(db, USER_ID, [logEntry('entry-1'), logEntry('entry-2')], NOW.toISOString()),
+    )
+    const cursor = (await cursorOf(USER_ID)).replace('entry-2', 'entry-1')
+
+    // #then
+    await expect(save({ cursor })).rejects.toThrow(LogMovedError)
+  })
+
+  it('saves when only another person pushed', async () => {
+    // #given
+    await push(USER_ID, 'entry-0')
+    const cursor = await cursorOf(USER_ID)
+    await push(OTHER_USER_ID, 'entry-1')
+
+    // #when
+    await save({ cursor, entries: [logEntry('entry-2')] })
+
+    // #then
+    expect(await changesOf('batch-1')).toHaveLength(1)
+  })
+
+  it('stops an undo when a device pushed after the cursor', async () => {
+    // #given
+    await save({ entries: [logEntry('entry-0')] })
+    const cursor = await cursorOf(USER_ID)
+    await push(USER_ID, 'entry-1')
+    const before = await everythingSaved()
+
+    // #when
+    const undone = undo({ cursor, entries: [logEntry('entry-2')] })
+
+    // #then
+    await expect(undone).rejects.toThrow(LogMovedError)
+    expect(await everythingSaved()).toEqual(before)
+  })
+
+  it("recognizes D1's own message", async () => {
+    // #given
+    const message =
+      'D1_ERROR: NOT NULL constraint failed: ai_usage.changes: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_NOTNULL)'
+    const batch = () => Promise.reject(new Error(message))
+    const failing = { ...db, batch } as unknown as D1Database
+
+    // #when
+    const saved = saveUndo(failing, {
+      userId: USER_ID,
+      cursor: EMPTY_LOG,
+      entries: [],
+      now: NOW,
+      batch: 'batch-1',
+      undone: [],
+    })
+
+    // #then
+    await expect(saved).rejects.toThrow(LogMovedError)
+  })
+})
+
+describe('changesToday', () => {
+  it('counts only that person and that day', async () => {
+    // #given
+    await save()
+
+    // #then
+    expect(await changesToday(db, USER_ID, NOW)).toBe(1)
+    expect(await changesToday(db, USER_ID, after(DAY))).toBe(0)
+    expect(await changesToday(db, OTHER_USER_ID, NOW)).toBe(0)
+  })
+})
+
+describe('saveUndo', () => {
+  it('writes the entries and marks the changes, without counting them', async () => {
+    // #given
+    await save({ changes: [added('expense-1'), added('expense-2')] })
+    const [first] = await changesOf('batch-1')
+
+    // #when
+    await undo({ entries: [logEntry('entry-1')], undone: [first.change_id], now: after(HOUR) })
+
+    // #then
+    expect((await rowsOf('sync_log')).map((row) => row.id)).toEqual(['entry-1'])
+    expect((await changesOf('batch-1')).map((change) => change.undone)).toEqual([true, false])
+    expect(await getBatch(db, USER_ID, 'batch-1', NOW)).toMatchObject({
+      undone_at: after(HOUR).toISOString(),
+      changes: 2,
+      not_undone: 1,
+      can_undo: true,
+    })
+    expect(await changesToday(db, USER_ID, NOW)).toBe(2)
+  })
+
+  it('keeps the time of the first undo', async () => {
+    // #given
+    await save({ changes: [added('expense-1'), added('expense-2')] })
+    const [first] = await changesOf('batch-1')
+    await undo({ undone: [first.change_id], now: after(HOUR) })
+
+    // #when
+    await undo({ now: after(2 * HOUR) })
+
+    // #then
+    expect(await getBatch(db, USER_ID, 'batch-1', NOW)).toMatchObject({
+      undone_at: after(HOUR).toISOString(),
+      not_undone: 0,
+    })
+  })
+
+  it('works on a day without any calls', async () => {
+    // #given
+    await save()
+
+    // #when
+    await undo({ now: after(3 * DAY) })
+
+    // #then
+    expect((await changesOf('batch-1')).map((change) => change.undone)).toEqual([true])
+  })
+
+  it("leaves another person's batch alone", async () => {
+    // #given
+    await save()
+    const ids = (await changesOf('batch-1')).map((change) => change.change_id)
+
+    // #when
+    await undo({ userId: OTHER_USER_ID, undone: ids })
+
+    // #then
+    expect(await getBatch(db, USER_ID, 'batch-1', NOW)).toMatchObject({
+      undone_at: null,
+      not_undone: 1,
+    })
+  })
+
+  it('leaves the changes of another batch alone', async () => {
+    // #given
+    await save({ id: 'batch-1' })
+    await save({ id: 'batch-2' })
+    const ids = (await changesOf('batch-2')).map((change) => change.change_id)
+
+    // #when
+    await undo({ batch: 'batch-1', undone: ids })
+
+    // #then
+    expect((await changesOf('batch-2')).map((change) => change.undone)).toEqual([false])
+  })
+})
+
+describe('findOpenBatch', () => {
+  const find = (
+    where: Partial<Parameters<typeof findOpenBatch>[1]> = {},
+  ): Promise<{ changes: number } | null> =>
+    findOpenBatch(db, {
+      userId: USER_ID,
+      connectionId: CONNECTION_ID,
+      batch: 'batch-1',
+      now: NOW,
+      ...where,
+    })
+
+  beforeEach(() => save({ changes: [added('expense-1'), added('expense-2')] }))
+
+  it('counts the changes of an open batch', async () => {
+    expect(await find({ now: after(23 * HOUR) })).toEqual({ changes: 2 })
+  })
+
+  it.each([
+    ['another connection', { connectionId: 'connection-2' }],
+    ['another person', { userId: OTHER_USER_ID }],
+    ['an unknown batch', { batch: 'unknown' }],
+    ['a batch older than 24 hours', { now: after(DAY + 1) }],
+  ])('finds nothing for %s', async (_name, where) => {
+    expect(await find(where)).toBeNull()
+  })
+
+  it('finds nothing after an undo', async () => {
+    // #given
+    await undo()
+
+    // #then
+    expect(await find()).toBeNull()
+  })
+})
+
+describe('listBatches', () => {
+  async function everyPage(limit: number): Promise<BatchView[]> {
+    const batches: BatchView[] = []
+    let cursor: string | undefined
+    do {
+      const page = await listBatches(db, USER_ID, { cursor, limit, now: NOW })
+      expect(page.batches.length).toBeLessThanOrEqual(limit)
+      batches.push(...page.batches)
+      cursor = page.next_cursor ?? undefined
+    } while (cursor)
+    return batches
+  }
+
+  it('pages from the newest without repeating or skipping any that share a time', async () => {
+    // #given
+    await save({ id: 'batch-0', now: after(-HOUR) })
+    for (const id of ['batch-3', 'batch-1', 'batch-4', 'batch-2']) await save({ id })
+    await save({ id: 'batch-5', now: after(HOUR) })
+
+    // #then
+    expect((await everyPage(2)).map((batch) => batch.id)).toEqual([
+      'batch-5',
+      'batch-4',
+      'batch-3',
+      'batch-2',
+      'batch-1',
+      'batch-0',
+    ])
+  })
+
+  it('counts what is left to undo', async () => {
+    // #given
+    await save({ changes: [added('expense-1'), added('expense-2'), added('expense-3')] })
+    const [first] = await changesOf('batch-1')
+    await undo({ undone: [first.change_id] })
+
+    // #then
+    const { batches } = await listBatches(db, USER_ID, { now: NOW })
+    expect(batches).toMatchObject([{ changes: 3, not_undone: 2, can_undo: true }])
+  })
+
+  it('cannot undo when nothing is left', async () => {
+    // #given
+    await save()
+    await undo()
+
+    // #then
+    const { batches } = await listBatches(db, USER_ID, { now: NOW })
+    expect(batches).toMatchObject([{ not_undone: 0, can_undo: false }])
+  })
+
+  it.each([
+    [UNDO_DAYS * DAY, true],
+    [UNDO_DAYS * DAY + 1, false],
+  ])('after %d ms, can undo: %s', async (ms, canUndo) => {
+    // #given
+    await save()
+
+    // #then
+    const { batches } = await listBatches(db, USER_ID, { now: after(ms) })
+    expect(batches).toMatchObject([{ can_undo: canUndo }])
+  })
+
+  it("leaves out another person's batches", async () => {
+    // #given
+    await save()
+
+    // #then
+    expect(await listBatches(db, OTHER_USER_ID, { now: NOW })).toEqual({
+      batches: [],
+      next_cursor: null,
+    })
+  })
+
+  it('gives 50 unless asked for another number', async () => {
+    // #given
+    for (let i = 0; i < 51; i++) await save({ id: `batch-${i}` })
+
+    // #then
+    const page = await listBatches(db, USER_ID, { now: NOW })
+    expect(page.batches).toHaveLength(50)
+    expect(page.next_cursor).not.toBeNull()
+  })
+
+  it.each([
+    { cursor: 'batch-1' },
+    { cursor: '2026-03-01' },
+    { limit: 0 },
+    { limit: 101 },
+    { limit: 1.5 },
+  ])('refuses %j', async (page) => {
+    await expect(listBatches(db, USER_ID, { ...page, now: NOW })).rejects.toThrow(
+      InvalidFilterError,
+    )
+  })
+})
+
+describe('getBatch', () => {
+  it("gives nothing for another person's batch or an unknown one", async () => {
+    // #given
+    await save()
+
+    // #then
+    expect(await getBatch(db, OTHER_USER_ID, 'batch-1', NOW)).toBeNull()
+    expect(await getBatch(db, USER_ID, 'unknown', NOW)).toBeNull()
+  })
+})
+
+describe('listChanges', () => {
+  it('pages in order', async () => {
+    // #given
+    await save({ changes: ['a', 'b', 'c'].map(added) })
+
+    // #when
+    const first = await listChanges(db, USER_ID, 'batch-1', { limit: 2 })
+    const second = await listChanges(db, USER_ID, 'batch-1', {
+      limit: 2,
+      cursor: first.next_cursor!,
+    })
+
+    // #then
+    expect(first.changes.map((change) => change.id)).toEqual(['a', 'b'])
+    expect(second.changes.map((change) => change.id)).toEqual(['c'])
+    expect(first.next_cursor).toBe(String(first.changes[1].change_id))
+    expect(second.next_cursor).toBeNull()
+  })
+
+  it("gives nothing for another person's batch", async () => {
+    // #given
+    await save()
+
+    // #then
+    expect(await listChanges(db, OTHER_USER_ID, 'batch-1', {})).toEqual({
+      changes: [],
+      next_cursor: null,
+    })
+  })
+
+  it.each([{ cursor: 'expense-1' }, { cursor: '-1' }, { limit: 0 }, { limit: 101 }])(
+    'refuses %j',
+    async (page) => {
+      await expect(listChanges(db, USER_ID, 'batch-1', page)).rejects.toThrow(InvalidFilterError)
+    },
+  )
+})
+
+describe('changesToUndo', () => {
+  it('gives what is left, from the last change', async () => {
+    // #given
+    await save({ changes: ['a', 'b', 'c'].map(added) })
+    const second = (await changesOf('batch-1'))[1]
+    await undo({ undone: [second.change_id] })
+
+    // #then
+    const left = await changesToUndo(db, USER_ID, 'batch-1')
+    expect(left.map((change) => change.id)).toEqual(['c', 'a'])
+  })
+
+  it("gives nothing for another person's batch", async () => {
+    // #given
+    await save()
+
+    // #then
+    expect(await changesToUndo(db, OTHER_USER_ID, 'batch-1')).toEqual([])
+  })
+})
+
+describe('removedByUndo', () => {
+  const removed = (ids: string[], userId = USER_ID): Promise<Set<string>> =>
+    removedByUndo(db, userId, ids)
+
+  it('holds an expense that was added and then undone', async () => {
+    // #given
+    await save()
+    await undo()
+
+    // #then
+    expect(await removed(['expense-1', 'unknown'])).toEqual(new Set(['expense-1']))
+  })
+
+  it('leaves out one that was added again', async () => {
+    // #given
+    await save({ id: 'batch-1' })
+    await undo({ batch: 'batch-1' })
+    await save({ id: 'batch-2' })
+
+    // #then
+    expect(await removed(['expense-1'])).toEqual(new Set())
+  })
+
+  it('holds one that was added, changed and then undone', async () => {
+    // #given
+    await save({ changes: [added('expense-1'), edited('expense-1')] })
+    await undo()
+
+    // #then
+    expect(await removed(['expense-1'])).toEqual(new Set(['expense-1']))
+  })
+
+  it.each([
+    ['is still there', added('expense-1')],
+    ['was deleted', deleted('expense-1')],
+  ])('leaves out one that %s', async (_name, change) => {
+    // #given
+    await save({ changes: [change] })
+
+    // #then
+    expect(await removed(['expense-1'])).toEqual(new Set())
+  })
+
+  it('leaves out an expense whose deletion was undone', async () => {
+    // #given
+    await save({ changes: [deleted('expense-1')] })
+    await undo()
+
+    // #then
+    expect(await removed(['expense-1'])).toEqual(new Set())
+  })
+
+  it("ignores another person's changes", async () => {
+    // #given
+    await save()
+    await undo()
+
+    // #then
+    expect(await removed(['expense-1'], OTHER_USER_ID)).toEqual(new Set())
+  })
+
+  it('takes 100 ids', async () => {
+    // #given
+    const ids = Array.from({ length: 100 }, (_, index) => `expense-${index}`)
+    await save({ changes: ids.map(added) })
+    await undo()
+
+    // #then
+    expect((await removed(ids)).size).toBe(100)
+  })
+})
+
+describe('eraseOldBatches', () => {
+  it('erases batches older than 90 days with their changes, and nothing newer', async () => {
+    // #given
+    for (let i = 0; i < 45; i++) {
+      await save({ id: `old-${i}`, changes: ['a', 'b'].map(added), now: after(-1) })
+    }
+    await save({ id: 'recent' })
+
+    // #when
+    await eraseOldBatches(db, after(UNDO_DAYS * DAY))
+
+    // #then
+    expect((await rowsOf('ai_batches')).map((row) => row.id)).toEqual(['recent'])
+    expect((await rowsOf('ai_batch_changes')).map((row) => row.batch_id)).toEqual(['recent'])
+  })
+
+  it('does nothing when there is nothing to erase', async () => {
+    // #given
+    await save()
+
+    // #when
+    await eraseOldBatches(db, NOW)
+
+    // #then
+    expect(await rowsOf('ai_batches')).toHaveLength(1)
+  })
+})

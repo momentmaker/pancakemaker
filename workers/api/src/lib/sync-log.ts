@@ -95,7 +95,7 @@ export function appendToLog(
 const PULL_PAGE_SIZE = 1000
 const PULL_COLUMNS = 'id, table_name, record_id, action, payload, local_timestamp, server_timestamp'
 
-function decodeCursor(cursor: string): { timestamp: string; id: string } {
+export function decodeCursor(cursor: string): { timestamp: string; id: string } {
   const separator = cursor.lastIndexOf('|')
   if (separator === -1) return { timestamp: cursor, id: '' }
   return { timestamp: cursor.slice(0, separator), id: cursor.slice(separator + 1) }

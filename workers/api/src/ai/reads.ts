@@ -131,7 +131,7 @@ export interface ReceiptDetails extends ReceiptView {
 }
 
 // The rows the app's export counts.
-const LIVE_EXPENSES = `FROM expenses e
+export const LIVE_EXPENSES = `FROM expenses e
   JOIN panels p ON p.id = e.panel_id
   JOIN categories c ON c.id = e.category_id
   JOIN routes r ON r.id = p.route_id`
@@ -198,7 +198,7 @@ function routeValue(value: RouteType | undefined): RouteType | undefined {
   return route
 }
 
-function limitValue(limit: number = DEFAULT_LIMIT): number {
+export function limitValue(limit: number = DEFAULT_LIMIT): number {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
     throw new InvalidFilterError(`limit must be a whole number from 1 to ${MAX_LIMIT}`)
   }
@@ -206,9 +206,9 @@ function limitValue(limit: number = DEFAULT_LIMIT): number {
 }
 
 const EXPENSE_CURSOR = /^(\d{4}-\d{2}-\d{2})\|(.+)$/
-const RECEIPT_CURSOR = /^(\d{4}-\d{2}-\d{2}[^|]*)\|(.+)$/
+export const TIME_CURSOR = /^(\d{4}-\d{2}-\d{2}[^|]*)\|(.+)$/
 
-function cursorValue(value: string | undefined, shape: RegExp): string[] | undefined {
+export function cursorValue(value: string | undefined, shape: RegExp): string[] | undefined {
   const cursor = given(value)
   if (cursor === undefined) return undefined
   const match = shape.exec(cursor)
@@ -477,7 +477,7 @@ function receiptView(receipt: ReceiptRow): ReceiptView {
 export async function listTrayReceipts(db: Database, query: TrayQuery = {}): Promise<TrayPage> {
   await requireSynced(db)
   const limit = limitValue(query.limit)
-  const cursor = cursorValue(query.cursor, RECEIPT_CURSOR)
+  const cursor = cursorValue(query.cursor, TIME_CURSOR)
   const rows = await db.query<ReceiptRow>(
     `SELECT * FROM receipts
      WHERE expense_key IS NULL AND deleted_at IS NULL

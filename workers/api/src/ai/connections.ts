@@ -29,7 +29,7 @@ export interface NewConnection {
 // Apps verified by their domain use one web address as their ID on every computer.
 const isSharedClientId = (clientId: string): boolean => /^https:\/\//i.test(clientId)
 
-const day = (now: Date): string => now.toISOString().slice(0, 10)
+export const day = (now: Date): string => now.toISOString().slice(0, 10)
 
 const idleCutoff = (now: Date): string =>
   new Date(now.getTime() - MAX_IDLE_DAYS * 24 * 60 * 60 * 1000).toISOString()
