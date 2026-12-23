@@ -1,21 +1,12 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../types.js'
 import { createToken } from '../lib/jwt.js'
-import { sendEmail } from '../lib/resend.js'
-import { createAuthToken, MAX_UNUSED, MAX_UNUSED_EMAILED } from '../lib/auth-code.js'
+import { createAuthToken, MAX_UNUSED, TOKEN_EXPIRY_MINUTES } from '../lib/auth-code.js'
+import { checkSignInCode, checkTokenRow, type AuthTokenRow } from '../lib/sign-in-code.js'
+import { emailSignInCode } from '../lib/sign-in-email.js'
 import { requireAuth } from '../middleware/auth.js'
 import { limitSignIn } from '../middleware/sign-in-limit.js'
 import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
-
-const TOKEN_EXPIRY_MINUTES = 15
-const MAX_FAILED_ATTEMPTS = 5
-
-interface AuthTokenRow {
-  id: string
-  email: string
-  expires_at: string
-  used_at: string | null
-}
 
 async function completeVerification(
   db: D1Database,
@@ -56,45 +47,6 @@ async function completeVerification(
   }
 }
 
-function validateTokenRow(
-  row: AuthTokenRow | null,
-): { valid: false; error: string; status: 401 } | { valid: true; row: AuthTokenRow } {
-  if (!row) {
-    return { valid: false, error: 'Invalid token', status: 401 }
-  }
-  if (row.used_at) {
-    return { valid: false, error: 'Token already used', status: 401 }
-  }
-  if (new Date(row.expires_at) < new Date()) {
-    return { valid: false, error: 'Token expired', status: 401 }
-  }
-  return { valid: true, row }
-}
-
-async function chargeAttempt(db: D1Database, email: string, now: string): Promise<void> {
-  await db
-    .prepare(
-      'UPDATE auth_tokens SET failed_attempts = failed_attempts + 1 WHERE email = ? AND used_at IS NULL AND expires_at > ?',
-    )
-    .bind(email, now)
-    .run()
-}
-
-async function failureReason(
-  db: D1Database,
-  email: string,
-  now: string,
-): Promise<'invalid' | 'locked'> {
-  const counts = await db
-    .prepare(
-      'SELECT COUNT(*) AS outstanding, COALESCE(SUM(CASE WHEN failed_attempts <= ? THEN 1 ELSE 0 END), 0) AS usable FROM auth_tokens WHERE email = ? AND used_at IS NULL AND expires_at > ?',
-    )
-    .bind(MAX_FAILED_ATTEMPTS, email, now)
-    .first<{ outstanding: number; usable: number }>()
-
-  return counts && counts.outstanding > 0 && counts.usable === 0 ? 'locked' : 'invalid'
-}
-
 export const authRoutes = new Hono<AppEnv>()
 
 authRoutes.post('/magic-link', limitSignIn, async (c) => {
@@ -117,34 +69,12 @@ authRoutes.post('/magic-link', limitSignIn, async (c) => {
     return c.json({ error: 'EMAIL_FROM must be set when RESEND_API_KEY is set' }, 500)
   }
 
-  const created = await createAuthToken(
+  const sent = await emailSignInCode(
     c.env.DB,
+    { apiKey, from: emailFrom, appUrl: c.env.APP_URL },
     email,
-    TOKEN_EXPIRY_MINUTES,
-    MAX_UNUSED_EMAILED,
-    ({ token, code }) =>
-      sendEmail({
-        apiKey,
-        from: emailFrom,
-        to: email,
-        subject: 'Sign in to Pancakemaker',
-        html: `
-        <div style="font-family: monospace; background: #0a0a0f; color: #e8e8f0; padding: 40px; text-align: center;">
-          <h1 style="color: #00ffcc;">Pancakemaker</h1>
-          <p>Click below to sign in:</p>
-          <a href="${c.env.APP_URL}/auth/verify?token=${token}" style="display: inline-block; margin: 20px 0; padding: 12px 32px; background: #00ffcc; color: #0a0a0f; text-decoration: none; border-radius: 6px; font-weight: bold;">
-            Sign In
-          </a>
-          <div style="margin: 24px 0; padding: 16px; background: #12121a; border-radius: 8px;">
-            <p style="color: #8888aa; font-size: 12px; margin: 0 0 8px 0;">Or enter this code in the app:</p>
-            <p style="font-size: 32px; letter-spacing: 8px; font-weight: bold; color: #00ffcc; margin: 0;">${code}</p>
-          </div>
-          <p style="color: #8888aa; font-size: 12px;">This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
-        </div>
-      `,
-      }),
   )
-  if (!created) {
+  if (!sent) {
     return c.json(
       {
         error:
@@ -170,12 +100,12 @@ authRoutes.post('/verify', async (c) => {
     .bind(token)
     .first<AuthTokenRow>()
 
-  const validation = validateTokenRow(row)
-  if (!validation.valid) {
-    return c.json({ error: validation.error }, validation.status)
+  const checked = checkTokenRow(row)
+  if (!checked.ok) {
+    return c.json({ error: checked.error }, 401)
   }
 
-  const result = await completeVerification(db, validation.row, c.env.JWT_SECRET)
+  const result = await completeVerification(db, checked.row, c.env.JWT_SECRET)
   return c.json(result)
 })
 
@@ -188,30 +118,12 @@ authRoutes.post('/verify-code', limitSignIn, async (c) => {
     return c.json({ error: 'Email and code are required' }, 400)
   }
 
-  const db = c.env.DB
-  const now = new Date().toISOString()
-  await chargeAttempt(db, email, now)
-  const row = await db
-    .prepare(
-      'SELECT id, email, expires_at, used_at FROM auth_tokens WHERE email = ? AND code = ? AND used_at IS NULL AND failed_attempts <= ? ORDER BY created_at DESC LIMIT 1',
-    )
-    .bind(email, code, MAX_FAILED_ATTEMPTS)
-    .first<AuthTokenRow>()
-
-  if (!row) {
-    const outcome = await failureReason(db, email, now)
-    return c.json(
-      { error: outcome === 'locked' ? 'Too many attempts. Request a new code.' : 'Invalid code' },
-      401,
-    )
+  const checked = await checkSignInCode(c.env.DB, email, code)
+  if (!checked.ok) {
+    return c.json({ error: checked.error }, 401)
   }
 
-  const validation = validateTokenRow(row)
-  if (!validation.valid) {
-    return c.json({ error: validation.error }, validation.status)
-  }
-
-  const result = await completeVerification(db, validation.row, c.env.JWT_SECRET)
+  const result = await completeVerification(c.env.DB, checked.row, c.env.JWT_SECRET)
   return c.json(result)
 })
 

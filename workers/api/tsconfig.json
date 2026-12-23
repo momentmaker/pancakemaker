@@ -9,6 +9,7 @@
   "include": ["src"],
   "exclude": [
     "src/**/*.test.ts",
+    "src/test-cloudflare-workers.ts",
     "src/test-d1.ts",
     "src/ai/test-device.ts",
     "src/ai/test-sql-store.ts",

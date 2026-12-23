@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import type { AppEnv } from './types.js'
 import { authRoutes } from './routes/auth.js'
+import { authorizeRoutes } from './routes/authorize.js'
 import { syncRoutes } from './routes/sync.js'
 import { receiptRoutes } from './routes/receipts.js'
 import { eraseDeletedReceipts } from './lib/receipt-cleanup.js'
@@ -30,6 +31,7 @@ app.use(
 app.get('/health', (c) => c.json({ status: 'ok', receipts: Boolean(c.env?.RECEIPTS) }))
 
 app.route('/auth', authRoutes)
+app.route('/authorize', authorizeRoutes)
 app.route('/sync', syncRoutes)
 app.route('/receipts', receiptRoutes)
 
