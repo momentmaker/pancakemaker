@@ -216,6 +216,7 @@ describe('saveChanges', () => {
       undone_at: null,
       changes: 4,
       not_undone: 4,
+      waiting_receipts: 0,
       can_undo: true,
     })
     const stored = await changesOf('batch-1')
@@ -625,6 +626,28 @@ describe('findOpenBatch', () => {
 
     // #then
     expect(await find()).toEqual({ changes: 3, entries: 3 })
+  })
+
+  it('counts each receipt it waits for as a change, until the file arrives', async () => {
+    // #given
+    const at = NOW.toISOString()
+    for (const [id, receivedAt] of [
+      ['a', null],
+      ['b', null],
+      ['c', at],
+    ]) {
+      await db
+        .prepare(
+          `INSERT INTO ai_expected_receipts (
+             id, user_id, batch_id, expense_key, file_name, created_at, received_at
+           ) VALUES (?, ?, 'batch-1', 'expense-1', 'a.jpg', ?, ?)`,
+        )
+        .bind(id, USER_ID, at, receivedAt)
+        .run()
+    }
+
+    // #then
+    expect(await find()).toEqual({ changes: 4, entries: 1 })
   })
 
   it.each([

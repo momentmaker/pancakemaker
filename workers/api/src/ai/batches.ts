@@ -1,6 +1,14 @@
 import { appendToLog, decodeCursor, type LogEntry } from '../lib/sync-log.js'
 import { day, idleCutoff, IS_LIVE } from './connections.js'
 import { EditingEndedError } from './errors.js'
+import {
+  eraseWaiting,
+  expectedCutoff,
+  putExpected,
+  waitingCount,
+  type ExpectedReceipt,
+} from './expected-receipts.js'
+import { OPEN_BATCH_ID, openBatchValues, type OpenBatch } from './open-batch.js'
 import { cursorValue, limitValue, TIME_CURSOR } from './reads.js'
 import type { Change } from './snapshots.js'
 
@@ -31,6 +39,7 @@ export interface BatchView {
   undone_at: string | null
   changes: number
   not_undone: number
+  waiting_receipts: number // files that were asked for and can still arrive
   can_undo: boolean
 }
 
@@ -73,10 +82,12 @@ const ownRecentValues = ({ userId, connectionId, now }: Omit<OwnBatch, 'batch'>)
   timeBefore(now, OWN_MS),
 ]
 
+/** With each receipt it waits for as a change, because its file adds one without being refused. */
 export async function findOpenBatch(db: D1Database, where: OwnBatch): Promise<Amounts | null> {
   return db
     .prepare(
-      `SELECT (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id) AS changes, b.entries
+      `SELECT (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id)
+                + ${waitingCount()} AS changes, b.entries
        FROM ai_batches b WHERE b.id = ? AND ${IS_OWN_RECENT} AND b.undone_at IS NULL`,
     )
     .bind(where.batch, ...ownRecentValues(where))
@@ -214,43 +225,68 @@ function jsonParts(changes: Change[]): string[] {
   return parts.map((part) => `[${part.join(',')}]`)
 }
 
-// Without a batch of this person and connection that can still grow, batch_id is null and the
-// whole save fails.
-function insertChanges(
-  db: D1Database,
-  userId: string,
-  batch: { id: string; connectionId: string },
-  changes: Change[],
-): D1PreparedStatement[] {
+function insertChanges(db: D1Database, batch: OpenBatch, changes: Change[]): D1PreparedStatement[] {
   const insert = db.prepare(
     `INSERT INTO ai_batch_changes (batch_id, table_name, record_id, before, after)
-     SELECT (SELECT id FROM ai_batches
-             WHERE id = ? AND user_id = ? AND connection_id = ? AND undone_at IS NULL),
+     SELECT ${OPEN_BATCH_ID},
             json_extract(value, '$.table'), json_extract(value, '$.id'),
             json_extract(value, '$.before'), json_extract(value, '$.after')
      FROM json_each(?) ORDER BY key`,
   )
-  return jsonParts(changes).map((part) => insert.bind(batch.id, userId, batch.connectionId, part))
+  return jsonParts(changes).map((part) => insert.bind(...openBatchValues(batch), part))
+}
+
+interface SavingInBatch extends Saving {
+  batch: { id: string; connectionId: string; summary: string | null } // null continues it
+}
+
+async function saveInBatch(
+  db: D1Database,
+  saving: SavingInBatch,
+  counted: { batchEntries: number; today: Amounts },
+  statementsFor: (batch: OpenBatch) => D1PreparedStatement[],
+): Promise<void> {
+  const { batch, userId } = saving
+  const { id, connectionId, summary } = batch
+  const statements = [requireEditor(db, saving, connectionId)]
+  if (summary !== null) statements.push(insertBatch(db, saving, { ...batch, summary }))
+  statements.push(
+    ...statementsFor({ id, userId, connectionId }),
+    db
+      .prepare('UPDATE ai_batches SET entries = entries + ? WHERE id = ? AND user_id = ?')
+      .bind(counted.batchEntries, id, userId),
+  )
+  await save(db, saving, counted.today, statements)
 }
 
 export async function saveChanges(
   db: D1Database,
-  saving: Saving & {
-    batch: { id: string; connectionId: string; summary: string | null } // null continues it
-    changes: Change[]
+  saving: SavingInBatch & { changes: Change[] },
+): Promise<void> {
+  const { changes, entries } = saving
+  const today = { changes: changes.length, entries: entries.length }
+  await saveInBatch(db, saving, { batchEntries: entries.length, today }, (batch) =>
+    insertChanges(db, batch, changes),
+  )
+}
+
+/** Each receipt counts as the change and the log entry that its file will add. */
+export async function saveExpected(
+  db: D1Database,
+  saving: Omit<SavingInBatch, 'entries'> & {
+    receipts: ExpectedReceipt[]
+    addedToBatch: number
+    addedToday: number // without those that moved from another batch
   },
 ): Promise<void> {
-  const { batch, changes, entries, userId } = saving
-  const { summary } = batch
-  const statements = [requireEditor(db, saving, batch.connectionId)]
-  if (summary !== null) statements.push(insertBatch(db, saving, { ...batch, summary }))
-  statements.push(
-    ...insertChanges(db, userId, batch, changes),
-    db
-      .prepare('UPDATE ai_batches SET entries = entries + ? WHERE id = ? AND user_id = ?')
-      .bind(entries.length, batch.id, userId),
-  )
-  await save(db, saving, { changes: changes.length, entries: entries.length }, statements)
+  const { receipts, addedToBatch, addedToday, now } = saving
+  const counted = {
+    batchEntries: addedToBatch,
+    today: { changes: addedToday, entries: addedToday },
+  }
+  await saveInBatch(db, { ...saving, entries: [] }, counted, (batch) => [
+    putExpected(db, batch, receipts, now),
+  ])
 }
 
 const NOT_COUNTED: Amounts = { changes: 0, entries: 0 }
@@ -289,6 +325,7 @@ export async function saveUndo(
     requireBatch(db, userId, batch),
     mark(1, undone),
     mark(2, already_gone),
+    ...eraseWaiting(db, { userId, batch, now: saving.now }),
     db
       .prepare('UPDATE ai_batches SET undone_at = ? WHERE id = ? AND undone_at IS NULL')
       .bind(saving.now.toISOString(), batch),
@@ -297,16 +334,19 @@ export async function saveUndo(
 
 type BatchRow = Omit<BatchView, 'can_undo'>
 
+// Its first value is the time from expectedCutoff.
 const withCounts = (batches: string): string =>
   `SELECT b.id, b.client_name AS app, b.summary, b.created_at, b.undone_at,
-          COUNT(c.id) AS changes, COALESCE(SUM(c.undone = 0), 0) AS not_undone
+          COUNT(c.id) AS changes, COALESCE(SUM(c.undone = 0), 0) AS not_undone,
+          ${waitingCount('AND r.created_at >= ?')} AS waiting_receipts
    FROM (${batches}) b LEFT JOIN ai_batch_changes c ON c.batch_id = b.id
    GROUP BY b.id
    ORDER BY b.created_at DESC, b.id DESC`
 
 const batchView = (row: BatchRow, now: Date): BatchView => ({
   ...row,
-  can_undo: row.not_undone > 0 && row.created_at >= timeBefore(now, UNDO_MS),
+  can_undo:
+    (row.not_undone > 0 || row.waiting_receipts > 0) && row.created_at >= timeBefore(now, UNDO_MS),
 })
 
 export async function listBatches(
@@ -325,7 +365,7 @@ export async function listBatches(
          LIMIT ?`,
       ),
     )
-    .bind(userId, ...(cursor ?? []), limit + 1)
+    .bind(expectedCutoff(page.now), userId, ...(cursor ?? []), limit + 1)
     .all<BatchRow>()
   const rows = results.slice(0, limit)
   const last = rows.at(-1)
@@ -343,7 +383,7 @@ export async function getBatch(
 ): Promise<BatchView | null> {
   const row = await db
     .prepare(withCounts('SELECT * FROM ai_batches WHERE id = ? AND user_id = ?'))
-    .bind(id, userId)
+    .bind(expectedCutoff(now), id, userId)
     .first<BatchRow>()
   return row ? batchView(row, now) : null
 }

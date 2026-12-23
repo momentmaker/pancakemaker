@@ -12,6 +12,8 @@ const MAX_TAG_LENGTH = 50
 export const MAX_EXTERNAL_ID_LENGTH = 200
 export const MAX_NAME_LENGTH = 50
 export const MAX_SUMMARY_LENGTH = 200
+export const MAX_FILE_NAME_LENGTH = 255
+export const MAX_VENDOR_LENGTH = 200
 
 export interface Problem {
   message: string
@@ -30,6 +32,13 @@ export function readAmount(value: string, problems: Problem[]): number {
   if (cents <= 0) {
     problems.push({ message: `amount must be more than 0, ${AMOUNT_FORMAT}` })
   }
+  return cents
+}
+
+/** What a receipt says was paid, which can be nothing. */
+export function readTotal(value: string, problems: Problem[]): number {
+  const cents = parsePlainAmount(value) ?? -1
+  if (cents < 0) problems.push({ message: `total must be 0 or more, ${AMOUNT_FORMAT}` })
   return cents
 }
 
@@ -82,6 +91,22 @@ export function readExternalId(value: string, problems: Problem[]): string | und
   if (isLengthUpTo(externalId, MAX_EXTERNAL_ID_LENGTH)) return externalId
   problems.push({ message: `external_id must have 1 to ${MAX_EXTERNAL_ID_LENGTH} characters` })
   return undefined
+}
+
+/** The name of a file without the folders it was in. */
+export function readFileName(value: string, problems: Problem[]): string | undefined {
+  const name = value.replace(/^.*[/\\]/s, '').trim()
+  if (isLengthUpTo(name, MAX_FILE_NAME_LENGTH)) return name
+  problems.push({ message: `file_name must have 1 to ${MAX_FILE_NAME_LENGTH} characters` })
+  return undefined
+}
+
+export function readVendor(value: string, problems: Problem[]): string | null {
+  const vendor = value.trim()
+  if (vendor.length > MAX_VENDOR_LENGTH) {
+    problems.push({ message: `vendor can have at most ${MAX_VENDOR_LENGTH} characters` })
+  }
+  return vendor || null
 }
 
 export function readCategoryName(value: string, problems: Problem[]): string {

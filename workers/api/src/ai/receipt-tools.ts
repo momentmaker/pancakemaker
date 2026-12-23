@@ -1,0 +1,127 @@
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import { z } from 'zod'
+import { receiptStorage } from '../lib/receipt-files.js'
+import { MAX_EXTERNAL_ID_LENGTH, MAX_FILE_NAME_LENGTH, MAX_VENDOR_LENGTH } from './edit-input.js'
+import { ADD, BATCH, FAILED, ITEMS, options, SKIPS } from './edit-tools.js'
+import type { EditOptions } from './edits.js'
+import { EXPECTED_DAYS } from './expected-receipts.js'
+import { AMOUNT_FORMAT } from './plain-amount.js'
+import { MAX_EXPECTED, type ExpectResult, type ReceiptToExpect } from './plan-expected.js'
+import { LINK_MINUTES, makeUploadLink } from './receipt-links.js'
+import type { AiBindings } from './setup.js'
+import { answer, refusal, toolRunner } from './tool-answers.js'
+
+/** The receipts of one person, for a connection that can edit. */
+export interface ReceiptLedger {
+  userId: string
+  connectionId: string
+  expect(items: ReceiptToExpect[], options: EditOptions): Promise<ExpectResult>
+}
+
+const NO_RECEIPTS = 'This server doesn’t keep receipts.'
+
+const expectInput = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        expense_id: z
+          .string()
+          .optional()
+          .describe('ID of the expense. Give this or external_id, not both.'),
+        external_id: z
+          .string()
+          .optional()
+          .describe(
+            'The external_id you gave the expense in add_expenses, up to ' +
+              `${MAX_EXTERNAL_ID_LENGTH} characters, instead of expense_id.`,
+          ),
+        file_name: z
+          .string()
+          .describe(
+            `The file’s original name, up to ${MAX_FILE_NAME_LENGTH} characters. Folders in front of it are left out.`,
+          ),
+        vendor: z
+          .string()
+          .optional()
+          .describe(`Shop on the receipt, up to ${MAX_VENDOR_LENGTH} characters.`),
+        date: z.string().optional().describe('Date on the receipt, like 2026-01-31.'),
+        total: z
+          .string()
+          .optional()
+          .describe(`Total on the receipt, 0 or more, ${AMOUNT_FORMAT}. Give currency too.`),
+        currency: z.string().optional().describe('Currency code of the total, like USD.'),
+        extra: z
+          .boolean()
+          .optional()
+          .describe(
+            'true for one more receipt of an expense that has one or waits for another file.',
+          ),
+      }),
+    )
+    .min(1)
+    .max(MAX_EXPECTED)
+    .describe(`1 to ${MAX_EXPECTED} of them, one for each file.`),
+  ...options,
+})
+
+async function expectReceipts(
+  ledger: ReceiptLedger,
+  env: AiBindings,
+  { items, ...rest }: z.infer<typeof expectInput>,
+): Promise<CallToolResult> {
+  if (!env.RECEIPTS) return refusal(NO_RECEIPTS)
+  const { userId, connectionId } = ledger
+  const result = await ledger.expect(items, rest)
+  const receipt_storage = await receiptStorage(env, userId)
+  if (result.status !== 'saved') return answer({ ...result, receipt_storage })
+
+  const receipts = await Promise.all(
+    result.receipts.map(async (receipt) => ({
+      ...receipt,
+      upload_link: await makeUploadLink(env, { userId, connectionId, expectedId: receipt.id! }),
+    })),
+  )
+  return answer({
+    ...result,
+    receipts,
+    links_last_minutes: LINK_MINUTES,
+    page: `${env.APP_URL}/receipts/from-ai/${result.batch}`,
+    receipt_storage,
+  })
+}
+
+/** Without a ledger, today's calls are used up. */
+export function registerReceiptTools(
+  server: McpServer,
+  ledger: ReceiptLedger | null,
+  env: AiBindings,
+): void {
+  const run = toolRunner(ledger, FAILED)
+
+  server.registerTool(
+    'expect_receipts',
+    {
+      title: 'Expect receipt files',
+      description:
+        `Says which receipt file belongs to which expense, for up to ${MAX_EXPECTED} files, and ` +
+        'returns the ways to send them. The files themselves can’t go through this tool. If you ' +
+        'can send files, send each with an HTTP PUT of its raw bytes to its upload_link: ' +
+        'curl -T FILE "LINK". Send a JPEG, PNG, WebP or PDF of at most 5 MB. Send a photo as a ' +
+        'JPEG of up to 2,000 pixels on the long side. A link takes one file and works for ' +
+        `${LINK_MINUTES} minutes without a sign-in, so don’t share it. If you can’t send files, ` +
+        'give the person page instead: they open it, signed in, and add all the files there. Tell ' +
+        'them to use the original file names, because each file goes to its expense by its name. ' +
+        `Files can arrive for ${EXPECTED_DAYS} days. waiting_receipts in list_activity shows how ` +
+        'many are still missing. For new links, repeat the call, with batch if it can still be ' +
+        'continued: files that arrived are skipped as already_received. Give the details again ' +
+        'too, because each call replaces them. An expense waits for one file unless you set ' +
+        'extra, so another file_name replaces the one it waits for. An expense that already has a ' +
+        'receipt is refused without extra. Each file counts as one change and one log entry when ' +
+        'you first ask for it, not when it arrives. receipt_storage, in bytes, is the space for ' +
+        `receipts. ${ITEMS}${SKIPS}${BATCH}`,
+      inputSchema: expectInput,
+      annotations: ADD,
+    },
+    (input) => run('expect_receipts', (to) => expectReceipts(to, env, input)),
+  )
+}

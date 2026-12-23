@@ -274,7 +274,14 @@ const undoneValues = async (batch: string): Promise<unknown[]> =>
   ).results.map((row) => row.undone)
 
 async function everythingSaved(): Promise<unknown[]> {
-  const tables = ['sync_log', 'ai_batches', 'ai_batch_changes', 'ai_usage', 'receipt_files']
+  const tables = [
+    'sync_log',
+    'ai_batches',
+    'ai_batch_changes',
+    'ai_usage',
+    'receipt_files',
+    'ai_expected_receipts',
+  ]
   return Promise.all(
     tables.map(async (table) => (await d1.prepare(`SELECT * FROM ${table}`).bind().all()).results),
   )
@@ -287,6 +294,104 @@ const keeps = (name: string, reason: string, type = 'expense'): object => ({
   kept: [{ type, id: expect.any(String), name, reason }],
   receipts_erased: 0,
   later_charges: 0,
+})
+
+describe('undoing a batch that waits for receipt files', () => {
+  const aiExpects = async (
+    expense: string,
+    options = SUMMARY,
+  ): Promise<{ batch: string; receipt: string }> => {
+    const item = { expense_id: expense, file_name: `${expense}.jpg` }
+    const { batch, receipts } = await ledger.expectReceipts(PERSON, CONNECTION, [item], options)
+    return { batch: batch!, receipt: receipts[0].id! }
+  }
+  const addFile = (id: string, user = PERSON.id): Promise<unknown> =>
+    d1
+      .prepare(
+        `INSERT INTO receipt_files (id, user_id, content_type, byte_size, created_at)
+         VALUES (?, ?, 'image/jpeg', 100, '2026-10-05T10:00:00.000Z')`,
+      )
+      .bind(id, user)
+      .run()
+  const waiting = async (): Promise<string[]> =>
+    (
+      await d1
+        .prepare('SELECT id FROM ai_expected_receipts ORDER BY rowid')
+        .bind()
+        .all<{ id: string }>()
+    ).results.map((row) => row.id)
+
+  it('stops waiting for them, and leaves those of other batches', async () => {
+    // #given
+    const { batch, id } = await aiAdds()
+    await aiExpects(id, { batch })
+    const other = await aiExpects(await personAdds())
+
+    // #when
+    const result = await ledger.undo(PERSON, batch)
+
+    // #then
+    expect(result).toEqual(ALL_UNDONE)
+    expect(await waiting()).toEqual([other.receipt])
+    expect(await getBatch(d1, PERSON.id, batch, new Date())).toMatchObject({
+      waiting_receipts: 0,
+      can_undo: false,
+    })
+  })
+
+  it.each<[string, (batch: string) => Promise<unknown>]>([
+    ['the person', (batch) => ledger.undo(PERSON, batch)],
+    ['its connection', (batch) => ledger.undoOwn(PERSON, CONNECTION, batch)],
+  ])('works for %s when the batch did nothing else', async (_name, undo) => {
+    // #given
+    const { batch } = await aiExpects(await personAdds())
+
+    // #then
+    expect(await undo(batch)).toEqual({ ...ALL_UNDONE, undone: 0 })
+    expect(await waiting()).toEqual([])
+    expect(await getBatch(d1, PERSON.id, batch, new Date())).toMatchObject({
+      undone_at: expect.any(String),
+    })
+    await expect(undo(batch)).rejects.toThrow('Everything in this batch was already undone')
+    await everywhere()
+  })
+
+  it('stops waiting also when everything else is kept', async () => {
+    // #given
+    const { batch, id } = await aiAdds()
+    await aiExpects(id, { batch })
+    await personEdits(id, { amount: 700 })
+
+    // #then
+    expect((await ledger.undo(PERSON, batch)).kept).toMatchObject([{ id }])
+    expect(await waiting()).toEqual([])
+    expect(await undoneValues(batch)).toEqual([0])
+  })
+
+  it('marks a file that is there without its receipt as deleted, and no other', async () => {
+    // #given
+    const { batch, receipt } = await aiExpects(await personAdds())
+    const received = await aiExpects(await personAdds(), { batch })
+    const ofAnother = await aiExpects(await personAdds(), { batch })
+    await d1
+      .prepare("UPDATE ai_expected_receipts SET received_at = '2026-10-06' WHERE id = ?")
+      .bind(received.receipt)
+      .run()
+    await addFile(receipt)
+    await addFile(received.receipt)
+    await addFile(ofAnother.receipt, 'person-b')
+    await addFile('unrelated')
+
+    // #when
+    await ledger.undo(PERSON, batch)
+
+    // #then
+    expect(await erasedAt(receipt)).toEqual(expect.any(String))
+    for (const kept of [received.receipt, ofAnother.receipt, 'unrelated']) {
+      expect(await erasedAt(kept)).toBeNull()
+    }
+    expect(await waiting()).toEqual([received.receipt])
+  })
 })
 
 describe('undoing an addition', () => {

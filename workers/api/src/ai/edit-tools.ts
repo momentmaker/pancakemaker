@@ -31,16 +31,16 @@ export interface EditLedger {
   undo(batch: string): Promise<UndoResult>
 }
 
-const FAILED =
+export const FAILED =
   'Something went wrong. Check list_activity before trying again, because it may have been saved.'
 
 const count = (value: number): string => value.toLocaleString('en-US')
 
-const ADD = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+export const ADD = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 // By MCP's definition, everything that does more than add.
 const CHANGE = { ...ADD, destructiveHint: true }
 
-const options = {
+export const options = {
   summary: z
     .string()
     .optional()
@@ -185,14 +185,14 @@ const undoInput = z.strictObject({
     .describe('ID of a batch you started, from an earlier answer or from list_activity.'),
 })
 
-const ITEMS =
+export const ITEMS =
   'If an item has a problem, nothing in the call is saved: status is nothing_saved, and problems ' +
   'says why. item is an item’s place in the call, from 0. '
 
-const SKIPS =
+export const SKIPS =
   'Skipped items don’t stop the others, but if all are skipped, status is nothing_saved too. '
 
-const BATCH =
+export const BATCH =
   'batch is null when nothing was saved and for a preview, but a batch you gave can still be ' +
   `continued. A batch holds up to ${count(MAX_BATCH_CHANGES)} changes and ` +
   `${count(MAX_BATCH_ENTRIES)} log entries, and a person’s AI apps can make ` +
@@ -303,7 +303,8 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         `can undo any batch for ${UNDO_DAYS} days in Pancakemaker under Settings, AI activity. ` +
         'Deletes what the batch added and puts back what it changed or deleted. What was changed ' +
         'since then is kept and listed in kept with the reason; if that is everything, nothing is ' +
-        'saved. Returns how many changes are undone; list_activity says how many aren’t. To undo ' +
+        'saved. Receipt files the batch still waits for are refused from then on, and aren’t ' +
+        'counted. Returns how many changes are undone; list_activity says how many aren’t. To undo ' +
         'several batches, start with the newest. Receipt files are erased 30 days after they were ' +
         'removed, so those don’t come back; receipts_erased counts them. later_charges counts ' +
         'later charges of a recurring series that still have values from before the undo, because ' +

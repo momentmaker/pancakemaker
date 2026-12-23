@@ -403,7 +403,13 @@ describe('list_activity', () => {
     const result = await call('list_activity')
 
     // #then
-    const batch = { app: 'Example AI', summary: 'Tidy October', undone_at: null, can_undo: false }
+    const batch = {
+      app: 'Example AI',
+      summary: 'Tidy October',
+      undone_at: null,
+      waiting_receipts: 0,
+      can_undo: false,
+    }
     expect(firstJson(result)).toEqual({
       batches: [
         { ...batch, id: 'batch-2', created_at: at(7).toISOString(), changes: 1, not_undone: 1 },

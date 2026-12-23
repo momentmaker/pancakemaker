@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { findFile, receiptKey, receiptLimits, storageUsed } from '../lib/receipt-files.js'
+import { findFile, receiptKey, receiptStorage } from '../lib/receipt-files.js'
 import { readBatchActivity } from './activity.js'
 import {
   listBatches,
@@ -12,6 +12,7 @@ import {
 } from './batches.js'
 import type { AiAccess } from './connections.js'
 import { UnknownBatchError } from './errors.js'
+import { EXPECTED_DAYS } from './expected-receipts.js'
 import { AMOUNT_FORMAT } from './plain-amount.js'
 import {
   DEFAULT_LIMIT,
@@ -129,9 +130,7 @@ const activityInput = z.strictObject({
 async function overviewWithStorage(ledger: ReadLedger, env: AiBindings): Promise<CallToolResult> {
   const overview = await ledger.overview()
   if (!env.RECEIPTS) return answer(overview)
-  const used = await storageUsed(env.DB, ledger.userId)
-  const left = Math.max(0, receiptLimits(env).storageBytes - used)
-  return answer({ ...overview, receipt_storage: { used_bytes: used, left_bytes: left } })
+  return answer({ ...overview, receipt_storage: await receiptStorage(env, ledger.userId) })
 }
 
 async function receiptWithFile(
@@ -295,6 +294,9 @@ export function registerReadTools(
         `edit, it started the batch in the last ${OWN_BATCH_HOURS} hours, and something is left to ` +
         'undo. The person may still be able to undo the others in Pancakemaker under Settings, AI ' +
         'activity. ' +
+        'waiting_receipts is how many receipt files the batch still waits for: an AI asked for ' +
+        `them with expect_receipts in the last ${EXPECTED_DAYS} days, and they haven’t arrived. An ` +
+        'undo stops waiting for them. ' +
         'With batch, returns the changes of that batch, also newest first: before is null ' +
         'for something added and after is null for something deleted, and a change shows only the ' +
         'fields that differ. Category and panel names are the ones from the time of the change. ' +

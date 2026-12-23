@@ -125,7 +125,7 @@ type Outcome =
   | { existing: SimilarExpense[] }
   | null // it has problems
 
-const UNKNOWN_EXPENSE = 'No expense has this ID. It may have been deleted'
+export const UNKNOWN_EXPENSE = 'No expense has this ID. It may have been deleted'
 const CHANGED_EXPENSE = 'This expense changed since you read it'
 const REPEATED_EXPENSE = 'This expense is in the call more than once'
 const REPEATED_EXTERNAL_ID = 'external_id is used more than once in this call'
@@ -192,7 +192,10 @@ const externalExpenseId = (userId: string, externalId: string): Promise<string> 
   derivedId(`ai:${userId}:${externalId}`)
 
 /** The IDs that additions with an external_id get. */
-export function externalExpenseIds(userId: string, items: NewExpense[]): Promise<string[]> {
+export function externalExpenseIds(
+  userId: string,
+  items: Pick<NewExpense, 'external_id'>[],
+): Promise<string[]> {
   const externalIds = items.flatMap((item) => item.external_id?.trim() || [])
   return Promise.all(externalIds.map((externalId) => externalExpenseId(userId, externalId)))
 }
@@ -256,7 +259,7 @@ async function bringBack(
   return id
 }
 
-const ifGiven = <T, R>(value: T | undefined, read: (given: T) => R): R | undefined =>
+export const ifGiven = <T, R>(value: T | undefined, read: (given: T) => R): R | undefined =>
   value === undefined ? undefined : read(value)
 
 export async function planAdditions(

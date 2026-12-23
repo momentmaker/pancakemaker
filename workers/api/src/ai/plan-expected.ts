@@ -1,0 +1,240 @@
+import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
+import type { Database } from '@pancakemaker/ledger/interface'
+import { getExpenseReceipts } from '@pancakemaker/ledger/receipts'
+import {
+  readCurrency,
+  readDate,
+  readExternalId,
+  readFileName,
+  readTotal,
+  readVendor,
+  type Problem,
+} from './edit-input.js'
+import { externalExpenseIds, ifGiven, UNKNOWN_EXPENSE } from './edits.js'
+import { InvalidEditError } from './errors.js'
+import type { ExpectedReceipt } from './expected-receipts.js'
+import { LIVE_EXPENSES } from './reads.js'
+
+export const MAX_EXPECTED = 50
+
+export interface ReceiptToExpect {
+  expense_id?: string
+  external_id?: string // of an expense that was added with it. Exactly one of the two
+  file_name: string
+  vendor?: string
+  date?: string
+  total?: string
+  currency?: string // needed with total
+  extra?: boolean
+}
+
+export interface ExpectResult {
+  status: 'saved' | 'preview' | 'nothing_saved'
+  batch: string | null
+  // In a preview, the ID of a new one is null, because it isn't final.
+  receipts: { item: number; id: string | null; expense_id: string; file_name: string }[]
+  skipped: { item: number; id: string; reason: 'already_received' }[]
+  problems: { item: number; message: string }[]
+}
+
+interface PlannedReceipt {
+  item: number
+  expenseId: string
+  row: ExpectedReceipt // still with the batch it was in, if any
+}
+
+export interface ExpectPlan extends Pick<ExpectResult, 'skipped' | 'problems'> {
+  receipts: PlannedReceipt[]
+}
+
+const ONE_ID = 'Give either expense_id or external_id'
+const UNKNOWN_EXTERNAL_ID =
+  'No expense was added with this external_id, or it was deleted. Use expense_id for other expenses'
+const NO_CURRENCY = 'total needs a currency'
+const REPEATED_FILE = 'This expense and file_name are in the call more than once'
+const REPEATED_EXPENSE =
+  'This expense is in the call more than once. Set extra on all of its items but one'
+const HAS_RECEIPT = 'This expense already has a receipt. Set extra if this is another one'
+
+interface FoundExpense {
+  id: string
+  key: string
+  receipts: ReadonlySet<string>
+}
+
+type Details = Pick<ExpectedReceipt, 'vendor' | 'receipt_date' | 'total' | 'currency'>
+
+interface Request {
+  item: number
+  expense: FoundExpense
+  fileName: string
+  isExtra: boolean
+  details: Details
+}
+
+async function readExpenseId(
+  userId: string,
+  { expense_id, external_id }: ReceiptToExpect,
+  problems: Problem[],
+): Promise<string | undefined> {
+  if ((expense_id === undefined) === (external_id === undefined)) {
+    problems.push({ message: ONE_ID })
+    return undefined
+  }
+  if (external_id === undefined) return expense_id
+  if (readExternalId(external_id, problems) === undefined) return undefined
+  const [id] = await externalExpenseIds(userId, [{ external_id }])
+  return id
+}
+
+async function findExpense(
+  db: Database,
+  userId: string,
+  input: ReceiptToExpect,
+  problems: Problem[],
+): Promise<FoundExpense | undefined> {
+  const id = await readExpenseId(userId, input, problems)
+  if (id === undefined) return undefined
+  const [found] = await db.query<{ id: string; key: string }>(
+    `SELECT e.id, ${EXPENSE_KEY_SQL} AS key ${LIVE_EXPENSES}
+     WHERE e.id = ? AND e.deleted_at IS NULL`,
+    [id],
+  )
+  if (!found) {
+    problems.push({
+      message: input.external_id === undefined ? UNKNOWN_EXPENSE : UNKNOWN_EXTERNAL_ID,
+    })
+    return undefined
+  }
+  const receipts = await getExpenseReceipts(db, found.key)
+  return { ...found, receipts: new Set(receipts.map((receipt) => receipt.id)) }
+}
+
+function readDetails(input: ReceiptToExpect, problems: Problem[]): Details {
+  const details = {
+    vendor: ifGiven(input.vendor, (value) => readVendor(value, problems)) ?? null,
+    receipt_date: ifGiven(input.date, (value) => readDate(value, problems)) ?? null,
+    total: ifGiven(input.total, (value) => readTotal(value, problems)) ?? null,
+    currency: ifGiven(input.currency, (value) => readCurrency(value, problems)) ?? null,
+  }
+  if (input.total !== undefined && input.currency === undefined) {
+    problems.push({ message: NO_CURRENCY })
+  }
+  return details
+}
+
+const isSameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+function repeats({ expense, fileName, isExtra }: Request, earlier: Request[]): string | undefined {
+  const forExpense = earlier.filter((other) => other.expense.key === expense.key)
+  if (forExpense.some((other) => isSameName(other.fileName, fileName))) return REPEATED_FILE
+  if (!isExtra && forExpense.some((other) => !other.isExtra)) return REPEATED_EXPENSE
+  return undefined
+}
+
+// Every item is checked, also after one has a problem, so that one answer lists them all.
+async function readRequests(
+  db: Database,
+  userId: string,
+  items: ReceiptToExpect[],
+): Promise<{ requests: Request[]; problems: ExpectResult['problems'] }> {
+  const requests: Request[] = []
+  const problems: ExpectResult['problems'] = []
+  for (const [item, input] of items.entries()) {
+    const found: Problem[] = []
+    const expense = await findExpense(db, userId, input, found)
+    const fileName = readFileName(input.file_name, found)
+    const details = readDetails(input, found)
+    if (expense && fileName !== undefined) {
+      const request = { item, expense, fileName, isExtra: input.extra === true, details }
+      const repeated = repeats(request, requests)
+      if (repeated) found.push({ message: repeated })
+      requests.push(request)
+    }
+    problems.push(...found.map(({ message }) => ({ item, message })))
+  }
+  return { requests, problems }
+}
+
+type Match = { received: string } | { problem: string } | { waiting: ExpectedReceipt | undefined } // without one, the file is a new one
+
+function matchRow({ expense, fileName, isExtra }: Request, rows: ExpectedReceipt[]): Match {
+  const forExpense = rows.filter((row) => row.expense_key === expense.key)
+  const received = forExpense.find(
+    (row) =>
+      row.received_at !== null &&
+      expense.receipts.has(row.id) &&
+      isSameName(row.file_name, fileName),
+  )
+  if (received) return { received: received.id }
+  if (!isExtra && expense.receipts.size > 0) return { problem: HAS_RECEIPT }
+
+  const waiting = forExpense.filter((row) => row.received_at === null)
+  const sameFile = waiting.find((row) => isSameName(row.file_name, fileName))
+  if (sameFile || isExtra) return { waiting: sameFile }
+  return { waiting: waiting.find((row) => row.is_extra === 0) }
+}
+
+/**
+ * Works out which rows to save. An expense waits for one file, and for more only when those are
+ * extra: asking again with another name corrects the name it waits for.
+ */
+export async function planExpected(
+  db: Database,
+  userId: string,
+  items: ReceiptToExpect[],
+  findRows: (expenseKeys: string[]) => Promise<ExpectedReceipt[]>,
+): Promise<ExpectPlan> {
+  if (items.length < 1 || items.length > MAX_EXPECTED) {
+    throw new InvalidEditError(`A call takes 1 to ${MAX_EXPECTED} items`)
+  }
+  const { requests, problems } = await readRequests(db, userId, items)
+  let rows = await findRows([...new Set(requests.map(({ expense }) => expense.key))])
+  const plan: ExpectPlan = { receipts: [], skipped: [], problems }
+  for (const request of requests) {
+    const { item, expense, fileName, isExtra, details } = request
+    const match = matchRow(request, rows)
+    if ('received' in match) {
+      plan.skipped.push({ item, id: match.received, reason: 'already_received' })
+    } else if ('problem' in match) {
+      problems.push({ item, message: match.problem })
+    } else {
+      const { waiting } = match
+      const row: ExpectedReceipt = {
+        id: waiting?.id ?? crypto.randomUUID(),
+        batch_id: waiting?.batch_id ?? null,
+        expense_key: expense.key,
+        file_name: fileName,
+        ...details,
+        // An extra one stays one, so that an expense never waits for two that aren't.
+        is_extra: isExtra || waiting?.is_extra === 1 ? 1 : 0,
+        received_at: null,
+      }
+      // A later item of the call has to see what this one asked for.
+      rows = [...rows.filter(({ id }) => id !== row.id), row]
+      plan.receipts.push({ item, expenseId: expense.id, row })
+    }
+  }
+  problems.sort((a, b) => a.item - b.item)
+  return plan
+}
+
+export function expectResult(
+  { receipts, skipped, problems }: ExpectPlan,
+  status: ExpectResult['status'],
+  batch: string | null,
+): ExpectResult {
+  const shown = status === 'nothing_saved' ? [] : receipts
+  return {
+    status,
+    batch,
+    receipts: shown.map(({ item, expenseId, row }) => ({
+      item,
+      id: status === 'preview' && row.batch_id === null ? null : row.id,
+      expense_id: expenseId,
+      file_name: row.file_name,
+    })),
+    skipped,
+    problems,
+  }
+}

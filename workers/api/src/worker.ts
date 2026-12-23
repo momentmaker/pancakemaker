@@ -5,6 +5,7 @@ import {
 } from '@cloudflare/workers-oauth-provider'
 import { eraseOldBatches } from './ai/batches.js'
 import { isConnected } from './ai/connections.js'
+import { eraseOldExpected } from './ai/expected-receipts.js'
 import { serveMcp, type AiProps } from './ai/mcp-handler.js'
 import { aiIsSetUp, type AiBindings } from './ai/setup.js'
 import app from './index.js'
@@ -109,7 +110,12 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Bindings): Promise<void> {
-    const cleanUps = [app.scheduled(event, env), eraseOldBatches(env.DB, new Date())]
+    const now = new Date()
+    const cleanUps = [
+      app.scheduled(event, env),
+      eraseOldBatches(env.DB, now),
+      eraseOldExpected(env.DB, now),
+    ]
     if (aiIsSetUp(env)) cleanUps.push(purgeOldAccess(env))
     const errors = (await Promise.allSettled(cleanUps)).flatMap((result) =>
       result.status === 'rejected' ? [result.reason as unknown] : [],

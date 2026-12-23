@@ -1,7 +1,7 @@
 import { sign, verify } from 'hono/jwt'
 import type { AiBindings } from './setup.js'
 
-const LINK_MINUTES = 15
+export const LINK_MINUTES = 15
 const DOWNLOAD = 'receipt-link'
 const UPLOAD = 'receipt-upload'
 

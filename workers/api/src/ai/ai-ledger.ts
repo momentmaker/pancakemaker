@@ -16,6 +16,7 @@ import {
   restorableDeletions,
   saveChanges,
   savedToday,
+  saveExpected,
   saveUndo,
   UNDO_DAYS,
   type Amounts,
@@ -44,6 +45,7 @@ import {
   type NewExpense,
 } from './edits.js'
 import { EditingEndedError, InvalidEditError, isForTheAi, UnknownBatchError } from './errors.js'
+import { findExpected } from './expected-receipts.js'
 import {
   CopyOutOfDateError,
   logReader,
@@ -52,6 +54,12 @@ import {
   type Person,
 } from './ledger-copy.js'
 import { planChanges } from './plan-changes.js'
+import {
+  expectResult,
+  planExpected,
+  type ExpectResult,
+  type ReceiptToExpect,
+} from './plan-expected.js'
 import {
   getOverview,
   getReceiptDetails,
@@ -126,8 +134,11 @@ const WHAT_COUNTS =
 async function checkLimits(
   db: D1Database,
   userId: string,
-  inBatch: Amounts,
-  added: Amounts,
+  {
+    inBatch,
+    added,
+    addedToday = added,
+  }: { inBatch: Amounts; added: Amounts; addedToday?: Amounts },
   now: Date,
 ): Promise<void> {
   if (inBatch.changes + added.changes > MAX_BATCH_CHANGES) {
@@ -144,12 +155,12 @@ async function checkLimits(
     )
   }
   const today = await savedToday(db, userId, now)
-  if (today.changes + added.changes > MAX_CHANGES_PER_DAY) {
+  if (today.changes + addedToday.changes > MAX_CHANGES_PER_DAY) {
     throw new InvalidEditError(
       `Today’s limit of ${count(MAX_CHANGES_PER_DAY)} changes would be passed. Nothing was saved. It resets at ${limitsReset(now)}.`,
     )
   }
-  if (today.entries + added.entries > MAX_ENTRIES_PER_DAY) {
+  if (today.entries + addedToday.entries > MAX_ENTRIES_PER_DAY) {
     throw new InvalidEditError(
       `Today’s limit of ${count(MAX_ENTRIES_PER_DAY)} log entries would be passed. Nothing was saved. ` +
         `${WHAT_COUNTS} Use fewer tags or items, or go on after it resets at ${limitsReset(now)}.`,
@@ -165,7 +176,7 @@ async function checkCanUndo(
 ): Promise<BatchView> {
   const found = await getBatch(db, userId, batch, now)
   if (!found) throw new UnknownBatchError()
-  if (found.not_undone === 0) {
+  if (found.not_undone === 0 && found.waiting_receipts === 0) {
     throw new InvalidEditError('Everything in this batch was already undone')
   }
   if (!found.can_undo) {
@@ -249,6 +260,17 @@ export class AiLedger extends DurableObject<Bindings> {
     return this.edit(person, connectionId, options, (tx) => planCategory(tx, person.id, item))
   }
 
+  expectReceipts(
+    person: Person,
+    connectionId: string,
+    items: ReceiptToExpect[],
+    options: EditOptions,
+  ): Promise<ExpectResult> {
+    return this.saveInTurn(person, (db) =>
+      this.expectOnce(db, person, connectionId, items, options),
+    )
+  }
+
   /** For the person: any of their batches that isn't too old. */
   undo(person: Person, batch: string): Promise<UndoResult> {
     return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch, null))
@@ -313,6 +335,19 @@ export class AiLedger extends DurableObject<Bindings> {
     )
   }
 
+  private async startEdit(
+    db: Database,
+    { id: userId }: Person,
+    connectionId: string,
+    options: EditOptions,
+  ): Promise<{ userId: string; now: Date; batch: BatchToSave }> {
+    await requireSynced(db)
+    const now = new Date()
+    await checkCanEdit(this.env.DB, { userId, connectionId, now })
+    const batch = await batchFor(this.env.DB, { userId, connectionId, now }, options)
+    return { userId, now, batch }
+  }
+
   private async editOnce(
     db: Database,
     person: Person,
@@ -321,12 +356,8 @@ export class AiLedger extends DurableObject<Bindings> {
     work: PlanWork,
     additions: NewExpense[],
   ): Promise<EditResult> {
-    await requireSynced(db)
     const d1 = this.env.DB
-    const userId = person.id
-    const now = new Date()
-    await checkCanEdit(d1, { userId, connectionId, now })
-    const batch = await batchFor(d1, { userId, connectionId, now }, options)
+    const { userId, now, batch } = await this.startEdit(db, person, connectionId, options)
     const context: EditContext = {
       earlierAdditions: await earlierAdditions(d1, userId, [
         ...(await externalExpenseIds(userId, additions)),
@@ -339,12 +370,42 @@ export class AiLedger extends DurableObject<Bindings> {
 
     const changes = plan.changes.map(({ change }) => change)
     const added = { changes: changes.length, entries: entries.length }
-    await checkLimits(d1, userId, batch.holds, added, now)
+    await checkLimits(d1, userId, { inBatch: batch.holds, added }, now)
     if (options.preview) return editResult(plan, 'preview', null)
 
     const cursor = await readCursor(db)
     await saveChanges(d1, { userId, cursor, entries, now, batch, changes })
     return editResult(plan, 'saved', batch.id)
+  }
+
+  private async expectOnce(
+    db: Database,
+    person: Person,
+    connectionId: string,
+    items: ReceiptToExpect[],
+    options: EditOptions,
+  ): Promise<ExpectResult> {
+    const d1 = this.env.DB
+    const { userId, now, batch } = await this.startEdit(db, person, connectionId, options)
+    const plan = await planExpected(db, userId, items, (keys) => findExpected(d1, userId, keys))
+    if (plan.problems.length > 0 || plan.receipts.length === 0) {
+      return expectResult(plan, 'nothing_saved', null)
+    }
+
+    const receipts = plan.receipts.map(({ row }) => row)
+    const addedToBatch = receipts.filter((row) => row.batch_id !== batch.id).length
+    const addedToday = receipts.filter((row) => row.batch_id === null).length
+    const limits = {
+      inBatch: batch.holds,
+      added: { changes: addedToBatch, entries: addedToBatch },
+      addedToday: { changes: addedToday, entries: addedToday },
+    }
+    await checkLimits(d1, userId, limits, now)
+    if (options.preview) return expectResult(plan, 'preview', null)
+
+    const cursor = await readCursor(db)
+    await saveExpected(d1, { userId, cursor, now, batch, receipts, addedToBatch, addedToday })
+    return expectResult(plan, 'saved', batch.id)
   }
 
   private async undoOnce(
@@ -357,7 +418,7 @@ export class AiLedger extends DurableObject<Bindings> {
     const userId = person.id
     const now = new Date()
     if (connectionId !== null) await checkCanEdit(d1, { userId, connectionId, now })
-    const { created_at: startedAt } = await checkCanUndo(d1, userId, batch, now)
+    const { created_at: startedAt, waiting_receipts } = await checkCanUndo(d1, userId, batch, now)
     if (connectionId !== null) await checkIsOwn(d1, { userId, connectionId, batch, now })
     const changes = await changesToUndo(d1, userId, batch)
     const deleted = await deletedInAddedCategories(db, changes)
@@ -370,7 +431,7 @@ export class AiLedger extends DurableObject<Bindings> {
 
     const plan = await planUndo(db, person, changes, now, context)
     const { result, undone, already_gone, entries } = plan
-    if (result.undone === 0) return result
+    if (result.undone === 0 && waiting_receipts === 0) return result
 
     const cursor = await readCursor(db)
     await saveUndo(d1, { userId, cursor, entries, now, batch, connectionId, undone, already_gone })

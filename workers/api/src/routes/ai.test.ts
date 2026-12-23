@@ -196,6 +196,7 @@ describe('the activity', () => {
     undone_at: null,
     changes: 1,
     not_undone: 1,
+    waiting_receipts: 0,
     can_undo: true,
   })
   const undo = (id: string, user = 'user-1') =>

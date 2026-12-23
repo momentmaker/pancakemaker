@@ -10,6 +10,7 @@ import { registerEditTools, type EditLedger } from './edit-tools.js'
 import type { Person } from './ledger-copy.js'
 import { copyOf, findPerson } from './people.js'
 import { registerReadTools, type ReadLedger } from './read-tools.js'
+import { registerReceiptTools, type ReceiptLedger } from './receipt-tools.js'
 import type { AiBindings } from './setup.js'
 
 export interface AiProps {
@@ -56,6 +57,15 @@ function editLedger(env: AiBindings, person: Person, connectionId: string): Edit
     deleteExpenses: (items, options) => copy.deleteExpenses(person, connectionId, items, options),
     createCategory: (item, options) => copy.createCategory(person, connectionId, item, options),
     undo: (batch) => copy.undoOwn(person, connectionId, batch),
+  }
+}
+
+function receiptLedger(env: AiBindings, person: Person, connectionId: string): ReceiptLedger {
+  const copy = copyOf(env, person)
+  return {
+    userId: person.id,
+    connectionId,
+    expect: (items, options) => copy.expectReceipts(person, connectionId, items, options),
   }
 }
 
@@ -138,7 +148,13 @@ export async function serveMcp(
     const connection = { connectionId: props.connectionId, access }
     registerReadTools(server, isOverLimit ? null : readLedger(env, person, connection), env)
     if (canEdit) {
-      registerEditTools(server, isOverLimit ? null : editLedger(env, person, props.connectionId))
+      const { connectionId } = props
+      registerEditTools(server, isOverLimit ? null : editLedger(env, person, connectionId))
+      registerReceiptTools(
+        server,
+        isOverLimit ? null : receiptLedger(env, person, connectionId),
+        env,
+      )
     }
     return server
   }).fetch(message.request, { parsedBody: message.parsedBody })
