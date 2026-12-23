@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { format } from 'node:util'
 import { createTestDatabase } from './test-db.js'
 import { runMigrations } from './migrations.js'
@@ -107,6 +107,157 @@ describe('applyEntries', () => {
     // #then
     expect(logged).toContain('id=exp-1 SyntaxError')
     expect(logged).not.toContain('Corner')
+  })
+})
+
+describe('column names in an entry', () => {
+  const otherSpellings = ['Color', '"color"', 'color ']
+
+  const categoryEntry = (id: string, color: Record<string, unknown>): SyncPullEntry => {
+    const { color: _plain, ...rest } = category
+    return entry(`entry-${id}`, 'categories', { ...rest, id, route_id: routeId, ...color })
+  }
+
+  const colors = async (): Promise<unknown[]> =>
+    (await db.query('SELECT id, color FROM categories ORDER BY id')).map((row) => [
+      row.id,
+      row.color,
+    ])
+
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it.each(otherSpellings)('skips a create that names %j and applies the rest', async (name) => {
+    // #given
+    const entries = [
+      categoryEntry('cat-1', { [name]: '#111111' }),
+      categoryEntry('cat-2', { color: '#222222' }),
+    ]
+
+    // #when
+    const applied = await applyEntries(db, entries, new Set())
+
+    // #then
+    expect([applied, await colors()]).toEqual([1, [['cat-2', '#222222']]])
+  })
+
+  it.each(otherSpellings)('skips an update that names %j', async (name) => {
+    // #given
+    await applyEntries(db, [categoryEntry('cat-1', { color: '#111111' })], new Set())
+    const update: SyncPullEntry = {
+      ...entry('entry-2', 'categories', { id: 'cat-1', [name]: '#222222' }),
+      action: 'update',
+    }
+
+    // #when
+    const applied = await applyEntries(db, [update], new Set())
+
+    // #then
+    expect([applied, await colors()]).toEqual([0, [['cat-1', '#111111']]])
+  })
+
+  it('skips a generated expense that names a column another way', async () => {
+    // #given
+    const original = expenseEntry('exp-1', 'cat-1')
+    const generated = entry('entry-2', 'expenses', {
+      ...JSON.parse(original.payload),
+      id: 'exp-2',
+      source_expense_id: 'exp-1',
+      recurrence_end_date: null,
+      Description: 'Corner Cafe',
+      generated: true,
+    })
+
+    // #when
+    const applied = await applyEntries(
+      db,
+      [categoryEntry('cat-1', { color: '#111111' }), original, generated],
+      new Set(),
+    )
+
+    // #then
+    const expenses = await db.query('SELECT id FROM expenses')
+    expect([applied, expenses]).toEqual([2, [{ id: 'exp-1' }]])
+  })
+
+  it('skips an expense whose deleted category names a column another way', async () => {
+    // #given
+    const { color, ...rest } = category
+    const deleted: SyncPullEntry = {
+      ...entry('entry-1', 'categories', {
+        id: 'cat-1',
+        reassignToCategoryId: null,
+        group: { ...rest, route_id: routeId, Color: color },
+      }),
+      action: 'delete',
+    }
+
+    // #when
+    const applied = await applyEntries(db, [expenseEntry('exp-1', 'cat-1'), deleted], new Set())
+
+    // #then
+    expect([applied, await colors()]).toEqual([1, []])
+  })
+
+  it('logs a skipped entry without the name it used', async () => {
+    // #when
+    await applyEntries(db, [categoryEntry('cat-1', { 'Corner Cafe': 1 })], new Set())
+
+    // #then
+    const logged = vi
+      .mocked(console.log)
+      .mock.calls.map((call) => format(...call))
+      .join('\n')
+    expect(logged).toContain('id=cat-1')
+    expect(logged).not.toContain('Corner')
+  })
+
+  it('applies every column of every synced table', async () => {
+    // #given
+    const cat = await createCategory(db, routeId, 'Meals', '#fff', 0)
+    const { id: expenseId } = await createExpense(db, {
+      panelId,
+      categoryId: cat.id,
+      amount: 100,
+      currency: 'USD',
+      date: '2026-01-02',
+      description: 'Corner Cafe',
+    })
+    const tag = await createTag(db, userId, 'trip')
+    await addTagToExpense(db, expenseId, tag.id)
+    await db.execute(
+      `INSERT INTO receipts (id, content_type, byte_size, created_at, updated_at)
+       VALUES ('receipt-1', 'image/jpeg', 10, '2026-01-02', '2026-01-02')`,
+    )
+    const tables = [
+      'users',
+      'routes',
+      'categories',
+      'panels',
+      'tags',
+      'expenses',
+      'expense_tags',
+      'receipts',
+    ]
+    const rowsOf = async (from: Database): Promise<Record<string, unknown>[][]> =>
+      Promise.all(tables.map((table) => from.query(`SELECT * FROM ${table}`)))
+    const rows = await rowsOf(db)
+    const entries = tables.flatMap((table, i) =>
+      rows[i].map((row) => entry(`entry-${table}`, table, row)),
+    )
+    const other = createTestDatabase()
+    await runMigrations(other)
+
+    // #when
+    const applied = await applyEntries(other, entries, new Set())
+
+    // #then
+    expect([applied, await rowsOf(other)]).toEqual([entries.length, rows])
   })
 })
 

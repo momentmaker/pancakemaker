@@ -1,4 +1,5 @@
 import type { Database } from './interface.js'
+import { columnNames } from './column-names.js'
 import { applyExpenseReview, type ExpenseReviewRecord } from './expense-reviews.js'
 import { removeExpenseWithGroup } from './group-deletes.js'
 import { clearOtherDefaultPanels } from './panel-changes.js'
@@ -63,7 +64,7 @@ export async function applyRemoteEntry(
   }
 
   if (entry.action === 'create') {
-    const cols = Object.keys(payload)
+    const cols = columnNames(payload)
     const placeholders = cols.map(() => '?').join(', ')
     await db.execute(
       `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
@@ -75,7 +76,7 @@ export async function applyRemoteEntry(
   } else if (entry.action === 'update') {
     // Older versions sent some panel changes without the id.
     const { id = entry.record_id, ...rest } = payload
-    const sets = Object.keys(rest)
+    const sets = columnNames(rest)
       .map((k) => `${k} = ?`)
       .join(', ')
     if (sets) {
