@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { format } from 'node:util'
 import { createTestDatabase } from './test-db.js'
 import { runMigrations } from './migrations.js'
 import {
@@ -91,6 +92,21 @@ describe('applyEntries', () => {
 
     // #then
     expect(applied).toBe(1)
+  })
+
+  it('never logs the payload of an entry it cannot parse', async () => {
+    // #given
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const broken = { ...expenseEntry('exp-1', 'cat-1'), payload: 'Corner Cafe' }
+
+    // #when
+    await applyEntries(db, [broken], new Set())
+    const logged = log.mock.calls.map((call) => format(...call)).join('\n')
+    log.mockRestore()
+
+    // #then
+    expect(logged).toContain('id=exp-1 SyntaxError')
+    expect(logged).not.toContain('Corner')
   })
 })
 

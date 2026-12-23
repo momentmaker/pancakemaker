@@ -157,7 +157,8 @@ export async function applyEntries(
           entry.table_name,
           entry.action,
           entry.record_id,
-          err,
+          // A JSON syntax error quotes the payload, which can hold what someone wrote.
+          err instanceof SyntaxError ? err.name : err,
         )
       }
     }
