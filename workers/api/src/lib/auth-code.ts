@@ -1,5 +1,7 @@
 import { generateAuthCode } from '@pancakemaker/shared'
 
+export const TOKEN_EXPIRY_MINUTES = 15
+
 // Emailed codes stop first, so they can't use up the ones a signed-in device asks for.
 export const MAX_UNUSED_EMAILED = 5
 export const MAX_UNUSED = 10

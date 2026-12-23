@@ -1,7 +1,8 @@
+import { inspect } from 'node:util'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { sign, decode } from 'hono/jwt'
 import app from '../index.js'
-import { createTestD1, type TestD1 } from '../test-d1.js'
+import { createTestD1, interruptTokenLookup, type TestD1 } from '../test-d1.js'
 
 const JWT_SECRET = 'test-secret-key-for-testing'
 const NINETY_DAYS_SECONDS = 90 * 24 * 60 * 60
@@ -27,6 +28,15 @@ async function verify(token: string): Promise<Response> {
 afterEach(() => {
   vi.restoreAllMocks()
 })
+
+function captureErrors(): () => string {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  return () =>
+    log.mock.calls
+      .flat()
+      .map((value) => inspect(value))
+      .join('\n')
+}
 
 async function post(
   path: string,
@@ -68,6 +78,27 @@ describe('POST /auth/verify', () => {
       statuses: [200, 200],
       sameUser: true,
     })
+  })
+})
+
+describe('POST /auth/verify when the new user can’t be found', () => {
+  it('fails with an error that doesn’t name the email', async () => {
+    // #given
+    const logged = captureErrors()
+    d1.insertAuthToken({ id: 'tok-1', email: 'a@example.com', token: 'token-1' })
+    const DB = {
+      ...d1.db,
+      prepare: (sql: string) =>
+        d1.db.prepare(sql.startsWith('SELECT id, email, base_currency') ? `${sql} AND 0` : sql),
+    }
+
+    // #when
+    const res = await post('/auth/verify', { token: 'token-1' }, { env: { DB } })
+
+    // #then
+    expect(res.status).toBe(500)
+    expect(logged()).toContain('User missing after insert')
+    expect(logged()).not.toContain('a@example.com')
   })
 })
 
@@ -210,6 +241,35 @@ describe('sign-in emails', () => {
 
     // #then
     expect(res.status).toBe(200)
+  })
+
+  it('say “Or enter this code”, because the code works in more than one place', async () => {
+    // #given
+    captureCodes()
+
+    // #when
+    await requestEmail()
+
+    // #then
+    const { html } = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)) as { html: string }
+    expect(html).toContain('>Or enter this code:<')
+  })
+
+  it('fail with only the provider’s status in the error', async () => {
+    // #given
+    const logged = captureErrors()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(`${email} is not verified`, { status: 422 }),
+    )
+
+    // #when
+    const res = await requestEmail()
+
+    // #then
+    expect(res.status).toBe(500)
+    expect(logged()).toContain('Resend API error (422)')
+    expect(logged()).not.toContain(email)
+    expect(logged()).not.toContain('is not verified')
   })
 
   it('leave no code behind when sending fails', async () => {
@@ -558,5 +618,41 @@ describe('sign-in tokens', () => {
       status: 401,
       body: { error: 'User not found' },
     })
+  })
+})
+
+describe('one sign-in email used twice at once', () => {
+  const email = 'you@example.com'
+  const code = '123456'
+  const useLink = () => verify('token-1')
+  const useCode = () => post('/auth/verify-code', { email, code })
+
+  it.each([
+    ['the link twice', useLink, useLink],
+    ['the code twice', useCode, useCode],
+  ])('signs in only once with %s', async (_what, first, second) => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'token-1', code })
+
+    // #when
+    const responses = await Promise.all([first(), second()])
+
+    // #then
+    const refused = responses.filter((res) => res.status !== 200)
+    expect(await Promise.all(refused.map(async (res) => [res.status, await res.json()]))).toEqual([
+      [401, { error: 'Token already used' }],
+    ])
+  })
+
+  it('refuses the code when the link is used while it is being checked', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'token-1', code })
+    const db = interruptTokenLookup(d1.db, useLink)
+
+    // #when
+    const res = await post('/auth/verify-code', { email, code }, { env: { DB: db } })
+
+    // #then
+    expect([res.status, await res.json()]).toEqual([401, { error: 'Token already used' }])
   })
 })

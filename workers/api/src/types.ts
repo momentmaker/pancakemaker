@@ -1,3 +1,6 @@
+import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
+import type { AiLedger } from './ai/ai-ledger.js'
+
 export type Bindings = {
   DB: D1Database
   RESEND_API_KEY?: string
@@ -11,6 +14,10 @@ export type Bindings = {
   RECEIPT_SCANS_PER_DAY?: string
   RECEIPT_STORAGE_MB?: string
   SIGN_IN_LIMITER?: RateLimit
+  OAUTH_PROVIDER?: OAuthHelpers
+  OAUTH_KV?: KVNamespace
+  AI_LEDGER?: DurableObjectNamespace<AiLedger>
+  API_URL?: string
 }
 
 export type Variables = {

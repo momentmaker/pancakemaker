@@ -386,8 +386,8 @@ export class CopyOutOfDateError extends Error {}
   4. Recurring charges: generated, one edited, one deleted, the series stopped.
   5. Tags added, removed, and the same name made on two devices.
   6. A receipt linked, moved and removed.
-  7. More than one page of entries.
-  8. A page that fails halfway leaves the copy where it was, and the next refresh finishes.
+  7. More than one page of entries, with an expense logged a page before its category and panel.
+  8. A page that can't be read leaves the copy where it was, and the next refresh finishes.
 
 - [ ] **Step 2: Run them.** Expected: fail.
 - [ ] **Step 3: Implement**
@@ -396,6 +396,7 @@ export class CopyOutOfDateError extends Error {}
 import type { Database } from '@pancakemaker/ledger/interface'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
 import { applyEntries } from '@pancakemaker/ledger/apply-entries'
+import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import type { LogPage } from '../lib/sync-log.js'
 
 // Raise this when a change to the shared rules would give an existing copy different rows.
@@ -417,16 +418,23 @@ export async function refreshCopy(
     [person.id, person.email, person.base_currency, person.created_at, person.created_at],
   )
 
+  let cursor = await readState(db, 'cursor')
+  const entries: SyncPullEntry[] = []
   for (;;) {
-    const page = await readPage(await readState(db, 'cursor'))
+    const page = await readPage(cursor)
+    entries.push(...page.entries)
     const last = page.entries.at(-1)
-    if (!last) return
-    await db.transaction(async (tx) => {
-      await applyEntries(tx, page.entries, new Set())
-      await writeState(tx, 'cursor', `${last.server_timestamp}|${last.id}`)
-    })
-    if (!page.hasMore) return
+    if (last) cursor = `${last.server_timestamp}|${last.id}`
+    if (!page.hasMore) break
   }
+  if (cursor === null || entries.length === 0) return
+
+  // Applied together, like a device's first sign-in, because an expense can be logged
+  // pages before the category it needs.
+  await db.transaction(async (tx) => {
+    await applyEntries(tx, entries, new Set())
+    await writeState(tx, 'cursor', cursor)
+  })
 }
 ```
 
@@ -693,7 +701,7 @@ authorizeRoutes.post('/', limitSignIn, async (c) => {
 
 `backToPage` redirects to `/authorize` with the original query, which the form carries and `parseAuthRequest` checks again in full, plus `problem=code` or `problem=locked`. Unknown values show nothing. An `AuthorizationError` anywhere shows its description with status 400.
 
-The page is plain HTML with no script. Its policy is `default-src 'none'; style-src 'nonce-…'; frame-ancestors 'none'; base-uri 'none'`. It has no `form-action`, because Chrome applies that to the redirect back to the AI app and would block it.
+The page is plain HTML and works without its one small script, which stops a double click from sending the form twice. Its policy is `default-src 'none'; style-src 'nonce-…'; script-src 'nonce-…'; frame-ancestors 'none'; base-uri 'none'`. It has no `form-action`, because Chrome applies that to the redirect back to the AI app and would block it.
 
 - [ ] **Step 4: Run all the API tests.** Expected: pass, with the existing sign-in tests unchanged.
 - [ ] **Step 5: Commit** as `feat: approve an AI connection with a sign-in code`.
@@ -769,7 +777,7 @@ export default {
 
 `createProvider` sets `apiRoute: '/mcp'`, `authorizeEndpoint: '/authorize'`, `tokenEndpoint: '/oauth/token'`, `clientRegistrationEndpoint: '/oauth/register'`, `scopesSupported: ['read', 'edit']`, `requiredScopes: ['read']`, `clientIdMetadataDocumentEnabled: true`, both refresh token lifetimes at 90 days, and `resourceMetadata` from `API_URL`. The daily schedule also calls `purgeExpiredData`.
 
-`wrangler.toml` changes `main`, adds the flag `global_fetch_strictly_public`, the variable `API_URL = "https://api.pancakemaker.com"`, the `AI_LEDGER` Durable Object with `new_sqlite_classes = ["AiLedger"]`, and `OAUTH_KV`. The namespace ID is filled in at Task 10. Until then the AI routes are off, because `aiIsSetUp` needs all three.
+`wrangler.toml` changes `main`, adds the flag `global_fetch_strictly_public`, the variable `API_URL = "https://api.pancakemaker.com"`, the `AI_LEDGER` Durable Object with `new_sqlite_classes = ["AiLedger"]`, and the flag `enhanced_error_serialization`. `OAUTH_KV` is added with the release in part 5. Until then the AI routes are off, because `aiIsSetUp` needs all three.
 
 - [ ] **Step 4: Run all the API and self-host tests, and a dry-run deploy.** Expected: pass, and the bundle is under 1 MB compressed.
 - [ ] **Step 5: Commit** as `feat: let a connected AI read expenses`.
@@ -802,8 +810,7 @@ export default {
 - [ ] **Step 1: Run the whole flow locally** with `wrangler dev` and invented data: connect Claude Code to the local address, approve read only, ask for totals, add an expense in the app, sync, ask again, then disconnect and ask once more.
 - [ ] **Step 2: Compare** the AI's totals with the app's for the same dates.
 - [ ] **Step 3: Get a review** of the part from a fresh reviewer, with sign-in and separation between people as its focus. Fix what it finds.
-- [ ] **Step 4: Ask the user** before creating the `OAUTH_KV` namespace. Put its ID in `wrangler.toml`. The ID isn't a secret.
-- [ ] **Step 5: Ask the user** before pushing and opening the PR.
+- [ ] **Step 4: Ask the user** before pushing and opening the PR. `OAUTH_KV` isn't part of it, because the approval page already offers editing and undo, which arrive in part 3.
 
 ---
 
@@ -864,7 +871,7 @@ export function pairFiles(
 
 Branch: `feat/ai-selfhost`. Steps are written when part 4 is merged.
 
-**Tasks:** the setup question, KV creation, generated config and `doctor` checks; `README.md`, `SELF_HOSTING.md`, `apps/web/public/ai-guide.md` and `llms.txt`; the guide for leaving Wave; release 1.15.0 with the user's approval.
+**Tasks:** the setup question, KV creation, generated config and `doctor` checks; `README.md`, `SELF_HOSTING.md`, `apps/web/public/ai-guide.md` and `llms.txt`; the guide for leaving Wave; a size limit on the log a copy reads. Then ask the user before creating the `OAUTH_KV` namespace, put its ID in `wrangler.toml` (it isn't a secret), and release 1.15.0 with the user's approval. The release notes say how to turn the AI connection off, and that a revert must keep the `AiLedger` export, binding and migration.
 
 **Tests that must exist:** a config without the AI connection is unchanged except for `main`; running setup again keeps the existing namespace; `doctor` reports each missing piece.
 

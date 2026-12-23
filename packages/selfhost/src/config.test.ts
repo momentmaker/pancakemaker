@@ -17,7 +17,7 @@ describe('readCompatibilityDate', () => {
   it('reads the date from wrangler.toml', () => {
     // #given
     const toml =
-      'name = "pancakemaker-api"\nmain = "src/index.ts"\ncompatibility_date = "2025-02-01"\n'
+      'name = "pancakemaker-api"\nmain = "src/worker.ts"\ncompatibility_date = "2025-02-01"\n'
 
     // #then
     expect(readCompatibilityDate(toml)).toBe('2025-02-01')
@@ -32,9 +32,13 @@ describe('renderWorkerConfig', () => {
   it('writes a Worker config for workers.dev with the database binding', () => {
     expect(parseConfig(renderWorkerConfig(INPUT, '2025-02-01'))).toEqual({
       name: 'pancakemaker-api',
-      main: 'src/index.ts',
+      main: 'src/worker.ts',
       compatibility_date: '2025-02-01',
-      compatibility_flags: ['nodejs_compat'],
+      compatibility_flags: [
+        'nodejs_compat',
+        'global_fetch_strictly_public',
+        'enhanced_error_serialization',
+      ],
       workers_dev: true,
       vars: { ENVIRONMENT: 'production', APP_URL: 'https://pancakemaker-abc.pages.dev' },
       d1_databases: [

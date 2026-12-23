@@ -1,13 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { Hono } from 'hono'
-import {
-  MAX_RECEIPT_BYTES,
-  type ReceiptContentType,
-  type ReceiptsConfig,
-} from '@pancakemaker/shared'
+import { MAX_RECEIPT_BYTES, type ReceiptsConfig } from '@pancakemaker/shared'
 import type { AppEnv } from '../types.js'
 import { requireAuth } from '../middleware/auth.js'
-import { detectContentType, receiptKey, receiptLimits, storageUsed } from '../lib/receipt-files.js'
+import {
+  detectContentType,
+  findFile,
+  receiptFileResponse,
+  receiptKey,
+  receiptLimits,
+  storageUsed,
+} from '../lib/receipt-files.js'
 import { scanReceipt } from '../lib/scan-receipt.js'
 import { giveScanBack, scansThisMonth, takeScan } from '../lib/scan-usage.js'
 
@@ -15,20 +18,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_CATEGORIES = 200
 const MAX_CATEGORY_LENGTH = 120
 const SCAN_TIMEOUT_MS = 60_000
-
-interface ReceiptFile {
-  user_id: string
-  content_type: ReceiptContentType
-  byte_size: number
-  deleted_at: string | null
-}
-
-function findFile(db: D1Database, id: string): Promise<ReceiptFile | null> {
-  return db
-    .prepare('SELECT user_id, content_type, byte_size, deleted_at FROM receipt_files WHERE id = ?')
-    .bind(id)
-    .first<ReceiptFile>()
-}
 
 function megabytes(bytes: number): string {
   return `${Math.round(bytes / 1024 / 1024).toLocaleString('en-US')} MB`
@@ -159,15 +148,7 @@ receiptRoutes.get('/:id/file', async (c) => {
   const file = await findFile(c.env.DB, id)
   const object = file?.user_id === userId ? await c.env.RECEIPTS!.get(receiptKey(userId, id)) : null
   if (!file || !object) return c.json({ error: 'Receipt not found' }, 404)
-  return new Response(object.body, {
-    headers: {
-      'Content-Type': file.content_type,
-      'Content-Length': String(file.byte_size),
-      'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'private, max-age=86400',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-    },
-  })
+  return receiptFileResponse(file, object.body, { 'Cache-Control': 'private, max-age=86400' })
 })
 
 receiptRoutes.post('/:id/scan', async (c) => {

@@ -13,6 +13,7 @@ import { BackupCard } from '../components/BackupCard'
 import { ExportCard } from '../components/ExportCard'
 import { CloudSyncCard } from '../components/CloudSyncCard'
 import { ReceiptSettingsCard } from '../components/ReceiptSettingsCard'
+import { AiConnectionCard } from '../components/AiConnectionCard'
 
 const PALETTE = [
   '#00ffcc',
@@ -179,6 +180,7 @@ export function Settings() {
 
       <CloudSyncCard />
       <ReceiptSettingsCard />
+      <AiConnectionCard />
 
       <section className="mt-7" aria-labelledby="data-tools">
         <h2 id="data-tools" className="font-mono text-base font-semibold text-text-primary">

@@ -1,4 +1,5 @@
 import type { Database } from './interface.js'
+import { columnNames } from './column-names.js'
 import type { ExpenseRow } from './queries.js'
 
 function isUntouched(row: ExpenseRow): boolean {
@@ -54,7 +55,7 @@ export async function applyGeneratedExpense(
   if (!place) return
 
   const values = { ...row, ...place }
-  const columns = Object.keys(values)
+  const columns = columnNames(values)
   await db.execute(
     `INSERT INTO expenses (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})
      ON CONFLICT(id) DO UPDATE SET ${columns.map((c) => `${c} = excluded.${c}`).join(', ')}`,

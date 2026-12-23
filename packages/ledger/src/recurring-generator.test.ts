@@ -8,6 +8,7 @@ import {
   createCategory,
   createExpense,
   getExpensesByCategory,
+  restoreExpense,
   softDeleteExpense,
   updateExpense,
   type ExpenseRow,
@@ -19,6 +20,8 @@ import {
   undoStopRecurring,
 } from './recurring-generator.js'
 import type { Database } from './interface.js'
+import { expenseOccurrenceKey } from './expense-key.js'
+import { createReceipt } from './receipts.js'
 
 describe('calculateMissingDates', () => {
   it('generates monthly dates from start when no prior generation', () => {
@@ -86,12 +89,14 @@ describe('generateRecurringExpenses', () => {
   let db: Database
   let monthlyPanelId: string
   let categoryId: string
+  let userId: string
 
   beforeEach(async () => {
     db = createTestDatabase()
     await runMigrations(db)
 
     const user = await createUser(db, 'test@example.com', 'USD')
+    userId = user.id
     const route = await createRoute(db, user.id, 'personal')
     const monthlyPanel = await createPanel(db, route.id, 'Monthly', 'USD', 1, 'monthly')
     monthlyPanelId = monthlyPanel.id
@@ -360,6 +365,80 @@ describe('generateRecurringExpenses', () => {
     // #then
     expect((await copyOn('2026-04-01')).amount).toBe(160000)
   })
+
+  describe('when the first charge of the series was deleted', () => {
+    let original: ExpenseRow
+
+    beforeEach(async () => {
+      original = await createMonthlyRent()
+      await generateRecurringExpenses(db, '2026-04-15')
+      await softDeleteExpense(db, original.id)
+    })
+
+    async function endSeries(endDate: string): Promise<void> {
+      await updateExpense(db, original.id, { recurrenceEndDate: endDate })
+    }
+
+    it('removes only the charges past the end date', async () => {
+      // #given
+      await endSeries('2026-02-28')
+
+      // #when
+      const generated = await generateRecurringExpenses(db, '2026-06-15')
+
+      // #then
+      expect(generated).toBe(0)
+      expect((await liveExpenses()).map((e) => e.date)).toEqual(['2026-02-01'])
+    })
+
+    it('keeps the later charges of a series without an end date', async () => {
+      // #when
+      const generated = await generateRecurringExpenses(db, '2026-06-15')
+
+      // #then
+      expect(generated).toBe(0)
+      expect((await liveExpenses()).map((e) => e.date)).toEqual([
+        '2026-02-01',
+        '2026-03-01',
+        '2026-04-01',
+      ])
+    })
+
+    it('unlinks the receipts of the removed charges and logs it once', async () => {
+      // #given
+      const kept = expenseOccurrenceKey(await copyOn('2026-02-01'))
+      const removed = expenseOccurrenceKey(await copyOn('2026-03-01'))
+      for (const [id, expenseKey] of [
+        ['receipt-kept', kept],
+        ['receipt-removed', removed],
+      ]) {
+        await createReceipt(db, userId, {
+          id,
+          expenseKey,
+          contentType: 'image/jpeg',
+          byteSize: 1000,
+        })
+      }
+      await db.execute('DELETE FROM sync_log')
+      await endSeries('2026-02-28')
+
+      // #when
+      await generateRecurringExpenses(db, '2026-04-15')
+      await generateRecurringExpenses(db, '2026-04-15')
+
+      // #then
+      expect(await db.query('SELECT id, expense_key FROM receipts ORDER BY id')).toEqual([
+        { id: 'receipt-kept', expense_key: kept },
+        { id: 'receipt-removed', expense_key: null },
+      ])
+      const log = await db.query<{ record_id: string; payload: string }>(
+        'SELECT record_id, payload FROM sync_log',
+      )
+      expect(log.map((entry) => [entry.record_id, JSON.parse(entry.payload)])).toEqual([
+        ['receipt-removed', expect.objectContaining({ expense_key: null })],
+      ])
+    })
+  })
 })
 
 describe('stopRecurringFrom', () => {
@@ -457,6 +536,39 @@ describe('stopRecurringFrom', () => {
       endDate: null,
       dates: ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01'],
     })
+  })
+
+  it('undo still brings the months back after the app generated in between', async () => {
+    // #given
+    const result = await stopRecurringFrom(db, await copyOn('2026-03-01'))
+    await generateRecurringExpenses(db, '2026-04-15')
+
+    // #when
+    await undoStopRecurring(db, result)
+    await generateRecurringExpenses(db, '2026-05-15')
+
+    // #then
+    expect(await liveDates()).toEqual([
+      '2026-01-01',
+      '2026-02-01',
+      '2026-03-01',
+      '2026-04-01',
+      '2026-05-01',
+    ])
+  })
+
+  it('restoring a deleted first charge keeps the series as it was stopped', async () => {
+    // #given
+    await stopRecurringFrom(db, await copyOn('2026-03-01'))
+    await softDeleteExpense(db, original.id)
+    await generateRecurringExpenses(db, '2026-05-15')
+
+    // #when
+    await restoreExpense(db, original.id)
+    await generateRecurringExpenses(db, '2026-05-15')
+
+    // #then
+    expect(await liveDates()).toEqual(['2026-01-01', '2026-02-01'])
   })
 
   it('undo restores an end date that was already set', async () => {

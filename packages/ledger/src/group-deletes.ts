@@ -1,4 +1,5 @@
 import type { Database } from './interface.js'
+import { columnNames } from './column-names.js'
 import { getPanelsByRoute, logSyncEntry, softDeleteExpense, type PanelRow } from './queries.js'
 import { removeReceiptsIn } from './receipts.js'
 import { pickDefaultPanel } from './default-panel.js'
@@ -60,7 +61,7 @@ export async function ensureGroupExists(
   )
   if (!deleted) return
   const group = JSON.parse(deleted.data) as Row
-  const columns = Object.keys(group)
+  const columns = columnNames(group)
   await db.execute(
     `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
     Object.values(group),

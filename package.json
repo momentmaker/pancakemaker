@@ -13,7 +13,7 @@
     "test": "turbo test",
     "lint": "turbo lint",
     "format": "prettier --write .",
-    "setup": "turbo run build --filter=@pancakemaker/selfhost --output-logs=errors-only && node packages/selfhost/dist/cli.js setup",
+    "setup": "turbo run build --filter=@pancakemaker/selfhost --filter=@pancakemaker/api^... --output-logs=errors-only && node packages/selfhost/dist/cli.js setup",
     "doctor": "turbo run build --filter=@pancakemaker/selfhost --output-logs=errors-only && node packages/selfhost/dist/cli.js doctor",
     "sign-in-link": "turbo run build --filter=@pancakemaker/selfhost --output-logs=errors-only && node packages/selfhost/dist/cli.js sign-in-link"
   },
