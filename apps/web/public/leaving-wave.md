@@ -50,7 +50,7 @@ Now let the AI edit. In Pancakemaker, disconnect the app under **Settings → AI
 
 > Read https://pancakemaker.com/leaving-wave.md and follow its rules for the AI. Your comparison and my answers are in pancakemaker-move.md in the folder "Wave export". Add 5 of the missing expenses with their receipts as a trial, then wait until I've checked them.
 
-Let your device sync, and check the amounts, dates, categories and receipts. If something is wrong, undo the trial in **AI activity**, tell the AI what to change, and try again. Don't delete the trial expenses by hand: the AI can't add an expense again after you deleted it.
+Let your device sync, and check the amounts, dates, categories and receipts. If something is wrong, undo the trial in **AI activity**, tell the AI that you did and what to change, and try again. Don't delete the trial expenses by hand: the AI can't add an expense again after you deleted it.
 
 ## 5. Move the rest
 
@@ -72,11 +72,12 @@ Open **Settings → AI connection → AI activity** and choose **Undo** next to 
 
 - Expenses the move added are deleted, with their receipts.
 - Receipts it added to expenses you already had are removed. Those expenses stay.
+- Receipts that were in **Receipts to review** before the move go back there.
 - Categories it created are deleted if they're empty.
 - Anything changed since then is kept, and you see a list of it.
 - Pancakemaker stops waiting for receipt files that haven't arrived.
 
-After an undo, the AI can start over with the same files.
+After an undo, the AI can start over with the same files. Tell it what you undid, because its own file still says that those expenses were added.
 
 ## Rules for the AI
 
@@ -86,7 +87,7 @@ The main rule: every Wave expense ends up as added, matched, or listed for the p
 
 ### Keep your work in one file
 
-Save your work in `pancakemaker-move.md` in the export folder, and update it after every step that changes something. A new session has only this file to go on. Keep in it:
+Save your work in `pancakemaker-move.md` in the export folder, and update it after every step that changes something. A new session has only this file to go on. When you continue from it, first check in Pancakemaker which of the expenses and receipts it calls added are really there, because the person may have undone a batch, and correct the file. Keep in it:
 
 - each `Expense` row of the export: its `external_id`, its result, and the ID of the Pancakemaker expense if there is one
 - the receipt file of each expense
@@ -139,7 +140,7 @@ Never add a match, and don't change an expense that is already in Pancakemaker u
 
 ### Pair the receipts
 
-Receipt files are named by date and vendor, such as `2025-03-14-Corner Cafe.jpg`. Pair each with an expense by these, for matches too. A receipt shows the total with tax, and for a split the total of all rows.
+Receipt files are named by date and vendor, such as `2025-03-14-Corner Cafe.jpg`. Pair each with an expense by these, for matches too. For a bill, the date can be that of the bill or of the payment. A receipt shows the total with tax, and for a split the total of all rows.
 
 - Open the receipt when the name fits more than one expense, for every question, and for matches whose names clearly differ. If you can't open files, ask the person for just these.
 - Call `list_receipts`. If the same receipt is already there, put it on its expense later with `link_receipt`, and don't send Wave's file as well.
@@ -163,9 +164,9 @@ The answers turn each question into a match or a missing expense. They cover all
 
 ### Make the changes
 
-1. Start with the trial, in a batch of its own. Wait until the person has checked it.
+1. Start with the trial, in a batch of its own. First create the agreed categories that it needs, because the expenses need their IDs. Then wait until the person has checked the trial.
 2. Use one batch for the rest if it fits. A batch holds 1,000 changes and can be continued for 24 hours. Each expense, new category and receipt is one change. Otherwise use a batch for each year or quarter, and say so in its `summary`, such as `Move 2025 from Wave`.
-3. Create the agreed categories first, because the expenses need their IDs.
+3. Create the other agreed categories before you add the rest.
 4. Preview each group of expenses, then add them. Set `allow_duplicate` only on the items the person agreed to. Ask about any other possible duplicate. The preview also finds deleted ones, which you couldn't see before.
 5. Look at `skipped` in every answer. `already_added` is right for the trial and for a repeated call. `deleted` means that the expense was added before and deleted since, so it isn't in Pancakemaker now. Tell the person about every one of these, and about any other you didn't expect.
 6. Add the receipts in the same batch. Use `link_receipt` for those that are already in Pancakemaker, and `expect_receipts` for the files. Name new expenses by `external_id` and matches by `expense_id`. Check first that the files fit in `receipt_storage`, and make smaller copies of large photos before you ask for links. If you can't send files, give the person the `page` of each batch, with the names of its files.
