@@ -1,13 +1,13 @@
 import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
-import { setExpenseTags } from '@pancakemaker/ledger/lenses'
-import { logSyncEntry, restoreExpense, updateExpense } from '@pancakemaker/ledger/queries'
+import { logSyncEntry, restoreExpense } from '@pancakemaker/ledger/queries'
 import { changeReceipt } from '@pancakemaker/ledger/receipts'
 import { KEEP_DELETED_MS } from '../lib/receipt-cleanup.js'
 import type { LogEntry } from '../lib/sync-log.js'
 import type { StoredChange } from './batches.js'
 import type { Person } from './ledger-copy.js'
+import { overwriteExpense } from './overwrite-expense.js'
 import { planChanges } from './plan-changes.js'
 import {
   isSameExpense,
@@ -114,21 +114,15 @@ async function placeExists(tx: Database, place: ExpenseSnapshot): Promise<boolea
 }
 
 // The person had these values before, so the app's checks of a new edit don't apply.
-async function putBack(
+function putBack(
   tx: Database,
   userId: string,
   id: string,
-  before: ExpenseSnapshot,
+  { date, amount, currency, description, tags, ...place }: ExpenseSnapshot,
 ): Promise<void> {
-  const saved = await updateExpense(tx, id, {
-    date: before.date,
-    amount: before.amount,
-    description: before.description,
-    categoryId: before.category_id,
-    panelId: before.panel_id,
-  })
-  await setExpenseTags(tx, userId, id, before.tags)
-  await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...saved })
+  const { category_id: categoryId, panel_id: panelId } = place
+  const values = { date, amount, currency, description, tags, categoryId, panelId }
+  return overwriteExpense(tx, userId, id, values)
 }
 
 // By ID, because the copy doesn't know the time at which the expense was deleted.

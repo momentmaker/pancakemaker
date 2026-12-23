@@ -17,7 +17,6 @@ import {
   getRoutesByUser,
   logSyncEntry,
   restoreExpense,
-  updateExpense,
 } from '@pancakemaker/ledger/queries'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import type { EarlierAddition } from './batches.js'
@@ -35,6 +34,7 @@ import {
   type Problem,
 } from './edit-input.js'
 import { InvalidEditError } from './errors.js'
+import { overwriteExpense, type ExpenseValues } from './overwrite-expense.js'
 import {
   findSimilarDeleted,
   findSimilarExpenses,
@@ -210,21 +210,11 @@ export function deletedLikeAdditions(db: Database, items: NewExpense[]): Promise
   return findSimilarDeleted(db, wanted)
 }
 
-interface CheckedExpense {
-  date: string
-  amount: number
-  currency: string
-  description: string | null
-  categoryId: string
-  panelId: string
-  tags: string[]
-}
-
 async function checkNewExpense(
   tx: Database,
   input: NewExpense,
   problems: Problem[],
-): Promise<CheckedExpense | null> {
+): Promise<ExpenseValues | null> {
   const date = readDate(input.date, problems)
   const amount = readAmount(input.amount, problems)
   const currency = readCurrency(input.currency, problems)
@@ -241,7 +231,7 @@ async function saveExpense(
   tx: Database,
   userId: string,
   id: string | undefined,
-  expense: CheckedExpense,
+  expense: ExpenseValues,
 ): Promise<string> {
   const { tags, description, ...values } = expense
   const saved = await saveNewExpense(
@@ -259,12 +249,10 @@ async function bringBack(
   tx: Database,
   userId: string,
   id: string,
-  { tags, ...values }: CheckedExpense,
+  expense: ExpenseValues,
 ): Promise<string> {
   await restoreExpense(tx, id)
-  const saved = await updateExpense(tx, id, values)
-  await setExpenseTags(tx, userId, id, tags)
-  await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...saved })
+  await overwriteExpense(tx, userId, id, expense)
   return id
 }
 
