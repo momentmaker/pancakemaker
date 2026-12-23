@@ -118,11 +118,12 @@ On the page:
 For all three:
 
 - An upload link accepts one file for one expense, checks type and size like the app does, works once, and lasts 15 minutes. Asking again gives new links for whatever is still missing.
+- Each expected receipt counts toward the AI's limits when it's asked for, so a file the person drops in later is never refused because of them. A file for an expense that was deleted meanwhile goes to the tray. After the batch was undone, no file is accepted.
 - Uploads count toward storage. The answer includes the space left.
 - The receipt is linked as part of the AI's batch, so Undo covers it, including files the person dropped in later. It can include the vendor, date and total the AI read.
 - The server can't shrink photos as the app does, so an AI that sends files is asked for a JPEG up to 2,000 pixels on the long side. Larger files are accepted up to the usual 5 MB.
 - An expense that already has a receipt is refused unless the AI marks it as an extra one.
-- `external_id` works here too, so an interrupted upload can be repeated safely.
+- An expense can be named by its `external_id` here too, so an interrupted upload can be repeated safely.
 
 Reading a receipt through `get_receipt` uses no scans.
 
@@ -134,10 +135,10 @@ Undoing a batch:
 
 - deletes expenses it added, with their receipts;
 - puts back what it changed or deleted;
-- removes receipts it attached, and restores ones it removed;
+- removes receipts it attached, puts back ones it moved, and restores ones it removed;
 - deletes categories it created, if they're empty.
 
-Anything changed by someone else since then is kept and listed. So is an added expense that the person reviewed, or that came back with a receipt it had before. Undo is itself a normal change, so it syncs to every device. It works for 90 days, except that receipt files are erased 30 days after removal, as they are today.
+Anything changed by someone else since then is kept and listed. A receipt added to an expense since then doesn't count as a change when an edit is undone, because the edit didn't touch receipts and the receipt stays. So is an added expense that the person reviewed, or that came back with a receipt it had before. Undo is itself a normal change, so it syncs to every device. It works for 90 days, except that receipt files are erased 30 days after removal, as they are today.
 
 An undo can't be undone. So the person can undo any of their batches for 90 days in AI activity, but an AI only a batch that its own connection started in the last 24 hours, the same rule as for adding to one. For any other batch it's told to send the person to AI activity.
 

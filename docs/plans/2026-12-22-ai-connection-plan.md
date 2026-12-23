@@ -1413,11 +1413,321 @@ Tool descriptions say: what's returned; that nothing is saved if one item has a 
 
 ## Part 4: Receipts
 
-Branch: `feat/ai-receipts`. Steps are written when part 3 is merged.
+Branch: `feat/ai-receipts`, from `feat/ai-edit`.
 
-**D1 `0008_ai_expected_receipts.sql`:** `ai_expected_receipts` (`id`, `user_id`, `batch_id`, `expense_key`, `file_name`, `vendor`, `receipt_date`, `total`, `currency`, `created_at`, `received_at`). `id` becomes the receipt's ID, so a repeated upload can't add a second one.
+**How it fits together:**
 
-**Interfaces:** the tools `expect_receipts`, `link_receipt` and `remove_receipt`; `PUT /ai/uploads/:token` for an AI; `GET /ai/expected/:batch` and `POST /ai/expected/:id/received` for the page; and
+- `expect_receipts` stores one row per missing file. The row's ID becomes the receipt's ID, so a file sent twice can't add a second receipt.
+- A file arrives by an upload link (an AI) or from the page (the person). Both end in `AiLedger.receiveReceipt`, which stores the file and saves the receipt, its log entry and its batch change in one turn. The Durable Object runs one call at a time, so a link works once and can't race an undo.
+- The page sends the file and gets the link to the expense in one request. This replaces the two requests planned before (`PUT /receipts/:id`, then `POST /ai/expected/:id/received`), which could leave a stored file without a receipt.
+- An expected receipt counts as one change and one log entry when it's asked for, so a person who drops the file later is never refused because of an AI's limits.
+- A receipt is a third kind of change in a batch, next to expenses and categories. Undo puts it back like the others, newest first.
+- Undoing an edit no longer looks at the expense's receipts, because an edit doesn't touch them and a file can arrive between two batches. Undoing an addition still does, because it deletes the expense.
+
+### Task 19: Finish what part 3's last review left
+
+**Files:** `workers/api/src/ai/later-charges.ts`, `read-tools.ts`, `mcp-handler.ts`, `batches.ts`, `ai-ledger.ts`, `edit-input.ts`, `edits.ts`, and their tests.
+
+- [ ] **Step 1: Write the failing tests**, one for each:
+  1. `later_charges` counts only charges that can have copied the undone value: a charge that was there before the batch started isn't counted after an edit either. After a deletion, a charge isn't counted when another live charge stands between it and the deleted one, unless the values it has came from the charge before the deleted one and that is the one the app copied.
+  2. `list_activity` returns `can_undo: true` only for a batch this connection could undo with `undo_batch`: it may edit, it started the batch, and the batch is under 24 hours old. A read-only connection gets `false`. The person's screen is unchanged.
+  3. A call that starts a new batch and has too many log entries isn't told to start a new batch, only to use fewer tags or items.
+  4. `update_expenses` accepts a tag with `( ) " = | !` when the expense already has that tag, and still refuses a new one.
+  5. The limit text says that each receipt removed or attached counts as a log entry.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement**, the smallest change for each.
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `fix: correct what an AI is told about undo, limits and tags`.
+
+### Task 20: Share how a receipt file is stored
+
+**Files:**
+
+- Create: `workers/api/migrations/0008_ai_expected_receipts.sql`, `workers/api/src/lib/receipt-store.ts`, `workers/api/src/lib/receipt-store.test.ts`
+- Modify: `workers/api/src/routes/receipts.ts`, `workers/api/src/ai/receipt-links.ts` and its test, `packages/ledger/src/receipts.ts` and its test
+
+**D1 `0008_ai_expected_receipts.sql`:**
+
+```sql
+CREATE TABLE IF NOT EXISTS ai_expected_receipts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  batch_id TEXT NOT NULL,
+  expense_key TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  vendor TEXT,
+  receipt_date TEXT,
+  total INTEGER,
+  currency TEXT,
+  is_extra INTEGER NOT NULL DEFAULT 0 CHECK(is_extra IN (0, 1)),
+  created_at TEXT NOT NULL,
+  received_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_expected_receipts_batch ON ai_expected_receipts(batch_id);
+CREATE INDEX IF NOT EXISTS idx_ai_expected_receipts_expense
+  ON ai_expected_receipts(user_id, expense_key);
+CREATE INDEX IF NOT EXISTS idx_ai_expected_receipts_created ON ai_expected_receipts(created_at);
+```
+
+It also rebuilds `ai_batch_changes` so that `table_name` may be `'receipts'`: create `ai_batch_changes_next` with the wider check, copy every row with its `id`, drop the old table, rename, and create both indexes again.
+
+**Interfaces:**
+
+```ts
+// lib/receipt-store.ts
+export interface FileToStore {
+  userId: string
+  id: string
+  bytes: ArrayBuffer
+  contentType: ReceiptContentType
+}
+export interface FileRefusal {
+  status: 409 | 413 | 415
+  body: { error: string; code: string; used?: number; limit?: number }
+}
+// Checks the size before and after reading, and the type by the first bytes. With a declared type,
+// the two must agree. Null leaves the declared type out: an AI's upload command often sends a wrong one.
+export async function readReceiptBody(
+  request: Request,
+  declaredType: string | null | undefined,
+): Promise<{ bytes: ArrayBuffer; contentType: ReceiptContentType } | FileRefusal>
+// The storage limits of today. "replace" is for a file whose receipt doesn't exist yet: a
+// different file sent for the same ID takes the place of the earlier one.
+export async function storeReceiptFile(
+  env: Bindings,
+  file: FileToStore,
+  options?: { replace?: boolean },
+): Promise<FileRefusal | null>
+
+// ai/receipt-links.ts
+export interface UploadLink {
+  userId: string
+  connectionId: string
+  expectedId: string
+}
+export async function makeUploadLink(env, link: UploadLink): Promise<string> // `${API_URL}/ai/uploads/…`, 15 minutes
+export async function readUploadLink(jwtSecret: string, token: string): Promise<UploadLink | null>
+
+// packages/ledger/src/receipts.ts, so that one log entry holds everything
+export interface NewReceipt {
+  // …as today, and:
+  details?: Pick<ReceiptChange, 'vendor' | 'receipt_date' | 'total' | 'currency' | 'scan_status'>
+}
+```
+
+With `replace`, the storage check leaves out the file that's being replaced, a refusal leaves the earlier file as it was, and the bytes are always written.
+
+- [ ] **Step 1: Write the failing tests:** each refusal of `readReceiptBody` (too large by header, too large by bytes, not a receipt type, a declared type that differs, a declared type that's left out); storing, storing the same file again, another file for the same ID with and without `replace`, a full storage with and without `replace`, and another person's ID with `replace` (refused, nothing changed); an upload link that round-trips, has expired, or is really a download link or sign-in token, and a download link used as an upload link; `createReceipt` with details logs one entry that a second device applies; 0008 on a database with rows in `ai_batch_changes` keeps them and their IDs, and then accepts `'receipts'` and still refuses `'panels'`.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.** `PUT /receipts/:id` uses both functions. Its existing tests pass unchanged.
+- [ ] **Step 4: Run the ledger, web and API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `refactor: share how a receipt file is checked and stored`.
+
+### Task 21: Let an AI say which file belongs to which expense
+
+**Files:**
+
+- Create: `workers/api/src/ai/expected-receipts.ts` and its test (the D1 rows), `workers/api/src/ai/receipt-tools.ts` and its test (the tools of this part)
+- Modify: `workers/api/src/ai/ai-ledger.ts`, `batches.ts`, `edit-input.ts`, `mcp-handler.ts`, `workers/api/src/worker.ts`, their tests, and `test-mcp.ts`
+
+**Interfaces:**
+
+```ts
+export const MAX_EXPECTED = 50
+export const EXPECTED_DAYS = 30
+
+export interface ReceiptToExpect {
+  expense_id?: string
+  external_id?: string // of an expense that was added with it. Exactly one of the two
+  file_name: string
+  vendor?: string
+  date?: string
+  total?: string
+  currency?: string // needed with total
+  extra?: boolean
+}
+export interface ExpectResult {
+  status: 'saved' | 'preview' | 'nothing_saved'
+  batch: string | null
+  receipts: { item: number; id: string | null; expense_id: string; file_name: string }[]
+  skipped: { item: number; id: string; reason: 'already_received' }[]
+  problems: { item: number; message: string }[]
+}
+// On AiLedger
+expectReceipts(person, connectionId, items: ReceiptToExpect[], options: EditOptions): Promise<ExpectResult>
+```
+
+The tool's answer adds an `upload_link` to each receipt, `links_last_minutes: 15`, `page` (`${APP_URL}/receipts/from-ai/<batch>`), and `receipt_storage` with `used_bytes` and `left_bytes` as in `get_overview`. A preview has no links and no page.
+
+**Rules:**
+
+- The file name is stored without its folders and may have up to 255 characters. `vendor` may have up to 200, and `date`, `total` and `currency` are checked like an expense's. A total may be 0 or more.
+- The expense must be live. Its receipt is found by `expense_key`, so a charge of a series works on every device.
+- Without `extra`, an expense waits for one file at most. Asking again for it, also with another name, updates that row, moves it to this batch, starts its 30 days again and gives a new link. With `extra`, that's true only for the same file name, ignoring case; another name adds a row.
+- An expense that has a live receipt is a problem without `extra`. If that receipt came from an earlier request for this expense with this file name, the item is skipped as `already_received` instead.
+- The same expense twice in one call is a problem without `extra`; the same expense and file name twice always is.
+- All or nothing, as in the other edit tools. Each new row counts as one change and one log entry for the batch and the day. An updated row counts only for a batch it moves to.
+- Access is checked as for every other edit, also in the write.
+- `BatchView` gets `waiting_receipts`: the rows of the batch without a file that are under 30 days old. It's 0 for an undone batch.
+- Undoing a batch deletes its rows that still wait. So does the daily job for rows over 30 days old, also received ones. When a deleted row that wasn't received has a file in `receipt_files`, that file is marked as deleted, so that it's erased after 30 days.
+- Without `RECEIPTS`, the tool says that this server doesn't keep receipts.
+- The tool's description covers: sending each file with an HTTP `PUT` of its raw bytes (`curl -T FILE "LINK"`); photos as JPEG up to 2,000 pixels on the long side, at most 5 MB; giving the person `page` when the AI can't send files, and that they must use the original file names; asking again for new links; not sharing links; and that `list_activity` shows what's still missing.
+
+- [ ] **Step 1: Write the failing tests:** every rule above, plus: a preview saves nothing; another person's expense, batch and connection are refused as unknown; two people with the same external ID stay apart; a read-only and a disconnected connection save nothing; a batch that would pass its limits with what it already waits for is refused; the daily job leaves younger rows and other people's files alone.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: let an AI say which receipt file belongs to which expense`.
+
+### Task 22: Receive the files
+
+**Files:**
+
+- Create: `workers/api/src/ai/receive-receipt.ts` and its test
+- Modify: `workers/api/src/ai/ai-ledger.ts`, `batches.ts`, `snapshots.ts`, `undo.ts`, `workers/api/src/routes/ai.ts`, and their tests
+
+**Interfaces:**
+
+```ts
+export interface ReceiptSnapshot {
+  expense_key: string | null // null in the tray
+  expense_id: string | null
+  expense: string | null // its description at the time
+  vendor: string | null
+  date: string | null
+  total: number | null // cents
+  currency: string | null
+  scan_status: ScanStatus
+}
+export type Change = … | {
+  table: 'receipts'; id: string; before: ReceiptSnapshot | null; after: ReceiptSnapshot | null
+}
+
+export interface ReceivedReceipt {
+  status: 'attached' | 'in_tray'
+  receipt_id: string
+  expense: { id: string; version: string } | null
+}
+export type ReceiveRefusal = { status: 'refused'; code: 'not_expected' | 'already_received' } | { status: 'refused'; file: FileRefusal }
+
+// On AiLedger. connectionId is null for the person.
+receiveReceipt(
+  person: Person,
+  connectionId: string | null,
+  expectedId: string,
+  file: { bytes: ArrayBuffer; contentType: ReceiptContentType },
+): Promise<ReceivedReceipt | ReceiveRefusal>
+waitingReceipts(person: Person, batch: string): Promise<WaitingReceipts | null>
+
+export interface WaitingReceipts {
+  batch: BatchView
+  waiting: {
+    id: string
+    file_name: string
+    vendor: string | null
+    date: string | null
+    total: string | null
+    currency: string | null
+    // Null when it was deleted. The file then goes to the tray.
+    expense: { date: string; amount: string; currency: string; description: string | null; category: string; receipts: number } | null
+  }[]
+}
+```
+
+| Route                       | For                        | Does                                                              |
+| --------------------------- | -------------------------- | ----------------------------------------------------------------- |
+| `PUT /ai/uploads/:token`    | An AI, with the link alone | Receives the file. The answer adds `receipt_storage`              |
+| `GET /ai/expected/:batch`   | The signed-in person       | `WaitingReceipts`, oldest expense first. 404 for an unknown batch |
+| `PUT /ai/expected/:id/file` | The signed-in person       | Receives the file, with its type declared as for `PUT /receipts`  |
+
+**Rules:**
+
+- In one turn: look the row up by ID and person, not older than 30 days, in a batch that isn't undone; store the file with `replace`; create the receipt on the copy with the details the AI gave; save the log entry, the change, and `received_at` in one D1 batch. A failure anywhere leaves the row waiting, and sending the file again finishes it.
+- For an AI, access is checked first and in the write, as for its edits. For the person it isn't, also when the app was disconnected since.
+- Nothing is counted again toward the limits.
+- `scan_status` is `done` when the AI gave a vendor, date or total, and `none` otherwise.
+- An expense that was deleted meanwhile sends the receipt to the tray, still as part of the batch. One that got a receipt meanwhile gets this one too: nothing is lost, and the page shows that it has one.
+- Answers: 404 `bad_link` (invalid, expired) and `not_expected` (undone, over 30 days old, unknown or another person's), 409 `already_received`, 413 and 415 as for `PUT /receipts/:id`, 403 when the connection can't edit any more, 503 with `Retry-After` when devices kept syncing. Each says what to do next. The token is checked before the body is read, and neither it nor a file name is logged.
+- The activity shows a receipt as `type: 'receipt'` with `expense_id`, `expense`, `vendor`, `date`, `total` and `currency`. It leaves out `expense_key` and `scan_status`.
+- Undo of an added receipt: as it was left → remove it; already removed → nothing to do; on another expense, in the tray, or with other details → keep: It was changed later. Undoing an edit of an expense ignores its receipts.
+
+- [ ] **Step 1: Write the failing tests:** every rule above, each checked on a second device after a sync where it changes data, plus: a link works once; it expires after 15 minutes; a wrong type and a file over 5 MB are refused and the link still works afterwards; a link from one person never reaches another's row; the same file sent twice at the same time adds one receipt; a different file sent after a failed save replaces the first; a file sent after its expense was deleted goes to the tray; a file sent after its batch was undone is refused and not stored; adding an expense, expecting its receipt and receiving it days later is undone completely with one undo; an expense edited in a later batch before the file arrived can still be undone in that batch.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: attach receipt files as part of an AI's batch`.
+
+### Task 23: Link and remove receipts
+
+**Files:**
+
+- Modify: `workers/api/src/ai/receipt-tools.ts`, `ai-ledger.ts`, `batches.ts`, `undo.ts`, `edits.ts`, `edit-tools.ts` (descriptions), `mcp-handler.ts`, `test-random-steps.ts`, `random-changes.test.ts`, and their tests
+- Create: `workers/api/src/ai/plan-receipts.ts` and its test
+
+**Interfaces:**
+
+```ts
+export interface ReceiptLink {
+  receipt_id: string
+  expense_id: string
+  version: string // of that expense
+  from_expense_id?: string // needed when the receipt is on another expense now
+  vendor?: string
+  date?: string
+  total?: string
+  currency?: string
+  extra?: boolean
+}
+export interface ReceiptRemoval {
+  receipt_id: string
+  expense_id: string
+  version: string
+}
+// On AiLedger, answered like the other edits
+linkReceipt(person, connectionId, item: ReceiptLink, options: EditOptions): Promise<EditResult>
+removeReceipt(person, connectionId, item: ReceiptRemoval, options: EditOptions): Promise<EditResult>
+```
+
+**Rules:**
+
+- Each takes one receipt. The change's `version` in the answer is the new version of the expense, so the AI can go on without another search.
+- A stale `version` is refused with `current`, as for the other edits.
+- `link_receipt`: the receipt must be live. In the tray, no `from_expense_id` is needed. On another expense, the problem names it unless `from_expense_id` is that expense. On this expense already and with no new details, it's skipped as `no_change`. An expense with another receipt is a problem without `extra`.
+- Details that are given replace the stored ones and set `scan_status` to `done`. Others stay.
+- Linking to an expense removes its row that waits for a file, unless that one is an extra.
+- `remove_receipt` works only for a receipt on this expense. It removes the receipt as the app does; the file is erased after 30 days.
+- Undo of a changed receipt: as it was left → back to the expense it was on, or to the tray if that expense is gone, with its earlier details; removed since → keep: It was deleted later; otherwise changed → keep: It was changed later. Undo of a removed one: put it back where it was, or in the tray if the expense is gone; already back → nothing to do; removed over 30 days ago → counted in `receipts_erased`.
+- A later batch's change to the same receipt keeps it, as for expenses.
+- The annotations: `link_receipt` and `remove_receipt` are `CHANGE`.
+
+- [ ] **Step 1: Write the failing tests:** every rule above, plus: each tool's preview matches what's then saved; another person's receipt and expense are unknown; move a receipt twice in one batch, then undo; link a receipt, delete its expense, then undo both in one batch; remove a receipt and delete its expense in one batch, then undo. The random test gets steps for an AI that expects and receives a file, links, moves and removes a receipt, and undoes such a batch.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement**, then run the random test once with 2,000 seeds outside the suite and report the number.
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: let an AI link and remove receipts`.
+
+### Task 24: Show receipts in AI activity
+
+**Files:**
+
+- Create: `apps/web/src/hooks/useAskAi.ts`
+- Modify: `apps/web/src/views/AiActivity.tsx`, `components/AiBatchCard.tsx`, `AiBatchChanges.tsx`, `sync/ai-api.ts`, and their tests
+
+- [ ] **Step 1: Write the failing tests:** a batch that waits for files says `Waiting for 3 receipts` (`1 receipt`) with a link to `/receipts/from-ai/<batch>`, and one with none says nothing; an added, moved, linked and removed receipt each show what it is, its vendor and total, and its expense or `Receipts to review`; an undo that keeps a receipt lists it; an answer from an older server without `waiting_receipts` still works.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.** Move `ask`, the "is off" state and the reload when the page is visible or online again from `AiActivity` into `useAskAi`, which Task 25 uses too. Names and file names are always in `<bdi>`.
+- [ ] **Step 4: Run the web tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: show receipts in AI activity`.
+
+### Task 25: The page "Add the receipts your AI read"
+
+**Files:**
+
+- Create: `apps/web/src/lib/pair-files.ts` and its test, `apps/web/src/views/ExpectedReceipts.tsx` and its test, `apps/web/src/components/UnpairedFile.tsx`
+- Modify: `apps/web/src/App.tsx` (`/receipts/from-ai/:batch`), `sync/ai-api.ts`
+
+**Interfaces:**
 
 ```ts
 export function pairFiles(
@@ -1426,11 +1736,31 @@ export function pairFiles(
 ): { paired: Map<number, string>; unpaired: number[] }
 ```
 
-`pairFiles` ignores case, and pairs a name only if exactly one file and one waiting expense have it.
+A name pairs only if exactly one file and one waiting expense have it. Case, the two ways of writing an accent (NFC and NFD), and the kind of image (`.heic`, `.heif`, `.jpg`, `.jpeg`, `.png`, `.webp`) don't matter, because a phone or a Mac can change those. A PDF never pairs with an image.
 
-**Tasks:** share the upload checks between `PUT /receipts/:id` and the new route; expected receipts and links; link and remove; the "Add the receipts your AI read" page; a review.
+**Rules:**
 
-**Tests that must exist:** every receipt line in the spec's testing section, plus: a file sent after its expense was deleted goes to the tray; a file sent after its batch was undone is refused; the page shrinks photos.
+- The page lists what's waiting: the expense's date, name and amount, the file name, and a note when the expense has a receipt already or was deleted (`Its file goes to Receipts to review`).
+- Files can be dropped anywhere on the page's drop area or chosen with a button, many at once and more than once. Each is prepared with `prepareReceiptFile`, so photos are shrunk, and sent one at a time with progress in words (`Adding 3 of 12…`).
+- A file without a pair shows its name and, for a photo, a small picture. The person picks one of the expenses still waiting, or `Leave in Receipts to review`, which uses `storeFile(file, null)`. `Leave all` does it for every one left. Object URLs are released.
+- A file that fails stays on the page with what to do and `Try again`; the others go on. After 401, a lost connection or full storage, the rest wait instead of failing one by one. `already_received` counts as done. `not_expected` reloads the list.
+- When the files are through, the device syncs once, and the page says how many were added. When nothing is waiting any more, it says so and links to AI activity.
+- Signed out: it asks the person to sign in and then open the link again. Another account, an unknown or an erased batch: `Nothing is waiting here for <email>`, with a hint to check the account the AI is connected to. An undone batch says so. A change of account while files are being sent stops the rest.
+- Keyboard and screen readers: everything the drop area does, the button does too; focus moves to the next unpaired file or the heading, never to nothing; each `<select>` has a label with the file name.
+
+- [ ] **Step 1: Write the failing tests:** each line above; `pairFiles` with an empty list, a repeated file name, a repeated expected name, another case, NFD, `IMG_1.HEIC` against `img_1.jpg`, and a PDF against an image; a photo is sent smaller than it was chosen (with a fake decoder, as `receipt-image.test.ts` does).
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run the web tests, then open the page** at 375 px and 1280 px in light and dark, with invented data. Expected: pass, and nothing overflows.
+- [ ] **Step 5: Commit** as `feat: add the page for the receipts an AI read`.
+
+### Task 26: Try it for real
+
+- [ ] **Step 1: Run the whole flow locally** with `wrangler dev` and invented receipts. Connect Claude Code. Let it read a folder of ten invented receipts, add the missing expenses, and send the files. Interrupt it halfway and let it go on.
+- [ ] **Step 2: Do the same for an AI that can't send files:** open the page, drop files with matching, repeated and unknown names, and leave one in the tray. Let the AI link that one.
+- [ ] **Step 3: Undo** the batch, and check that the export, the receipts and `receipt_files` are as before.
+- [ ] **Step 4: Get a review** of the part from a fresh reviewer, with data loss, separation between people, and upload links as its focus. Fix what it finds.
+- [ ] **Step 5: Ask the user** before pushing and opening the pull request.
 
 ## Part 5: Self-Hosting, Docs and Release
 
