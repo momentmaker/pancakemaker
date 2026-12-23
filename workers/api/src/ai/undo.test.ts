@@ -907,7 +907,7 @@ describe('undoing a category', () => {
     await everywhere()
   })
 
-  it.each([
+  it.each<[string, { name?: string; color?: string }]>([
     ['renamed', { name: 'Coffee places' }],
     ['recolored', { color: '#123456' }],
   ])('keeps it when the person %s it', async (_name, values) => {
