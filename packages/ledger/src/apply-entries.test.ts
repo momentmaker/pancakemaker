@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createTestDatabase } from '@pancakemaker/ledger/test-db'
-import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { createTestDatabase } from './test-db.js'
+import { runMigrations } from './migrations.js'
 import {
   createUser,
   createRoute,
@@ -9,10 +9,10 @@ import {
   createExpense,
   createTag,
   addTagToExpense,
-} from '@pancakemaker/ledger/queries'
-import type { Database } from '@pancakemaker/ledger/interface'
-import type { SyncPullEntry } from './api-client.js'
-import { applyEntries, applyRemoteEntry } from '@pancakemaker/ledger/apply-entries'
+} from './queries.js'
+import type { Database } from './interface.js'
+import type { SyncPullEntry } from './sync-entry.js'
+import { applyEntries, applyRemoteEntry } from './apply-entries.js'
 
 let db: Database
 let routeId: string

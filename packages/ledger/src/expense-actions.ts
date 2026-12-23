@@ -37,7 +37,11 @@ export interface ExpenseEdit {
   categoryId: string
 }
 
-export async function getEditableExpense(db: Database, userId: string, id: string) {
+export async function getEditableExpense(
+  db: Database,
+  userId: string,
+  id: string,
+): Promise<EditableExpense | null> {
   const [row] = await db.query<EditableExpense>(
     `SELECT e.*, r.id AS route_id, p.name AS panel_name, p.recurrence_type AS panel_recurrence_type,
             c.name AS category_name, ${EXPENSE_REVIEW_FIELDS}
@@ -60,7 +64,7 @@ export function startsSeries(
   return Boolean(panelRecurrence) && !expense.source_expense_id && !expense.recurrence_end_date
 }
 
-export function belongsToSeries(expense: EditableExpense) {
+export function belongsToSeries(expense: EditableExpense): boolean {
   return Boolean(
     expense.source_expense_id ||
     expense.is_recurring ||
