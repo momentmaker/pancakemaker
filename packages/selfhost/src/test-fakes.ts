@@ -2,6 +2,7 @@ import { CliError } from './errors.js'
 import type {
   CloudflareAccount,
   D1DatabaseInfo,
+  KvNamespace,
   PagesProject,
   WhoamiResult,
   Wrangler,
@@ -22,6 +23,16 @@ export class FakeWrangler implements Wrangler {
   calls: string[] = []
   r2Enabled = true
   buckets = new Set<string>()
+  namespaces: KvNamespace[] = []
+
+  async listKvNamespaces(): Promise<KvNamespace[]> {
+    return this.namespaces
+  }
+
+  async createKvNamespace(title: string): Promise<void> {
+    this.calls.push(`createKvNamespace ${title}`)
+    this.namespaces.push({ id: `kv-${this.namespaces.length + 1}`, title })
+  }
 
   async bucketExists(name: string): Promise<boolean> {
     if (!this.r2Enabled) throw new CliError('R2 isn’t turned on for this Cloudflare account.')

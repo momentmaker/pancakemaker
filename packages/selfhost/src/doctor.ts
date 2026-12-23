@@ -54,6 +54,10 @@ export async function frontendUsesApi(
   return false
 }
 
+async function readJson<T>(fetchFn: typeof fetch, url: string): Promise<Partial<T>> {
+  return (await (await fetchFn(url)).json()) as Partial<T>
+}
+
 export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   let saved: SelfhostState | null
   try {
@@ -129,9 +133,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     )
     results.push(
       await check('API can store receipts', RUN_SETUP, async () => {
-        const health = (await (await deps.fetch(`${apiUrl}/health`)).json()) as {
-          receipts?: boolean
-        }
+        const health = await readJson<{ receipts: boolean }>(deps.fetch, `${apiUrl}/health`)
         return health.receipts === true
       }),
     )
@@ -143,6 +145,28 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
         'In your own terminal, run npm run setup -- --with-scanning. It asks for the Anthropic key without showing it.',
         async () => (await getSecrets()).includes('ANTHROPIC_API_KEY'),
       ),
+    )
+  }
+  if (state.aiConnection) {
+    results.push(
+      await check('AI connection storage exists', RUN_SETUP, async () =>
+        (await deps.wrangler.listKvNamespaces()).some(({ id }) => id === state.aiNamespaceId),
+      ),
+    )
+    results.push(
+      await check('API has the AI connection', RUN_SETUP, async () => {
+        const health = await readJson<{ ai: boolean }>(deps.fetch, `${apiUrl}/health`)
+        return health.ai === true
+      }),
+    )
+    results.push(
+      await check('AI apps get the right address', RUN_SETUP, async () => {
+        const metadata = await readJson<{ resource: string }>(
+          deps.fetch,
+          `${apiUrl}/.well-known/oauth-protected-resource/mcp`,
+        )
+        return metadata.resource === `${apiUrl}/mcp`
+      }),
     )
   }
   results.push(await check('Frontend is up', RUN_SETUP, async () => (await deps.fetch(appUrl)).ok))

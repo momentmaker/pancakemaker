@@ -79,6 +79,17 @@ describe('parseCliArgs', () => {
     expect(options).toMatchObject({ withScanning: true, scansPerMonth: 50 })
   })
 
+  it.each([
+    ['--with-ai', { withAi: true }],
+    ['--without-ai', { withoutAi: true }],
+  ])('reads %s', (flag, expected) => {
+    expect(parseCliArgs(['setup', flag]).options).toMatchObject(expected)
+  })
+
+  it('refuses --with-ai together with --without-ai', () => {
+    expect(() => parseCliArgs(['setup', '--with-ai', '--without-ai'])).toThrow(UsageError)
+  })
+
   it.each(['0', '1.5', 'many'])('refuses %s as a limit', (value) => {
     expect(() => parseCliArgs(['setup', '--receipt-storage-mb', value])).toThrow(
       '--receipt-storage-mb',

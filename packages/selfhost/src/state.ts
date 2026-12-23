@@ -9,7 +9,13 @@ export interface ReceiptSettings {
   receiptStorageMb?: number
 }
 
-export interface SelfhostState extends ReceiptSettings {
+export interface AiSettings {
+  // false when it was on and got turned off, absent when it was never on.
+  aiConnection?: boolean
+  aiNamespaceId?: string
+}
+
+export interface SelfhostState extends ReceiptSettings, AiSettings {
   version: 1
   accountId: string
   workerName: string
@@ -38,7 +44,7 @@ export const DEFAULT_NAMES: ResourceNames = {
 function invalidState(reason: string): CliError {
   return new CliError(
     `.selfhost.json isn’t valid: ${reason}.`,
-    'Fix it, or delete it and run npm run setup again with --use-existing and the same --worker-name, --database-name and --pages-project you used before (and --app-url or --api-url if you use your own domain, and --with-receipts or --with-scanning if you use receipts).',
+    'Fix it, or delete it and run npm run setup again with --use-existing and the same --worker-name, --database-name and --pages-project you used before (and --app-url or --api-url if you use your own domain, --with-receipts or --with-scanning if you use receipts, and --with-ai if you use the AI connection).',
   )
 }
 
@@ -89,6 +95,8 @@ export function parseState(text: string): SelfhostState {
     receiptScanning: record.receiptScanning === true ? true : undefined,
     scansPerMonth: optionalNumber(record, 'scansPerMonth'),
     receiptStorageMb: optionalNumber(record, 'receiptStorageMb'),
+    aiConnection: typeof record.aiConnection === 'boolean' ? record.aiConnection : undefined,
+    aiNamespaceId: optionalString(record, 'aiNamespaceId'),
     ...(record.setupComplete === true ? { setupComplete: true } : {}),
   }
 }

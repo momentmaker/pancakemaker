@@ -66,6 +66,74 @@ describe('R2 buckets', () => {
   })
 })
 
+describe('KV namespaces', () => {
+  it('lists the account’s namespaces without a config', async () => {
+    // #given
+    const { wrangler, calls } = wranglerWith({
+      stdout: `[
+  {
+    "id": "0f2ac74b498b48028cb68387c421e279",
+    "title": "pancakemaker-api-ai-access",
+    "supports_url_encoding": true
+  }
+]
+`,
+    })
+
+    // #when
+    const namespaces = await wrangler.listKvNamespaces()
+
+    // #then
+    expect(namespaces).toEqual([
+      { id: '0f2ac74b498b48028cb68387c421e279', title: 'pancakemaker-api-ai-access' },
+    ])
+    expect({ args: calls[0].args, cwd: calls[0].options.cwd }).toEqual({
+      args: [BIN, 'kv', 'namespace', 'list'],
+      cwd: PATHS.webDir,
+    })
+  })
+
+  it('creates a namespace without a config', async () => {
+    // #given
+    const { wrangler, calls } = wranglerWith({
+      stdout: `🌀 Creating namespace with title "pancakemaker-api-ai-access"
+✨ Success!
+To access your new KV Namespace in your Worker, add the following snippet to your configuration file:
+{
+  "kv_namespaces": [
+    {
+      "binding": "pancakemaker_api_ai_access",
+      "id": "0f2ac74b498b48028cb68387c421e279"
+    }
+  ]
+}
+`,
+    })
+
+    // #when
+    await wrangler.createKvNamespace('pancakemaker-api-ai-access')
+
+    // #then
+    expect({ args: calls[0].args, cwd: calls[0].options.cwd }).toEqual({
+      args: [BIN, 'kv', 'namespace', 'create', 'pancakemaker-api-ai-access'],
+      cwd: PATHS.webDir,
+    })
+  })
+
+  it('reports a namespace it can’t create', async () => {
+    // #given
+    const { wrangler } = wranglerWith({
+      code: 1,
+      stderr: 'A KV namespace with the title "pancakemaker-api-ai-access" already exists.',
+    })
+
+    // #then
+    await expect(wrangler.createKvNamespace('pancakemaker-api-ai-access')).rejects.toThrow(
+      'wrangler kv namespace create failed.',
+    )
+  })
+})
+
 describe('wrangler output parsers', () => {
   it('reads the login and its accounts', () => {
     // #given

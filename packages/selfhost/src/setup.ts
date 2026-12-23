@@ -6,6 +6,7 @@ import type { Prompter } from './prompts.js'
 import { createSignInLink, type SignInLink } from './sign-in.js'
 import {
   resolveNames,
+  type AiSettings,
   type ReceiptSettings,
   type ResourceNames,
   type SelfhostState,
@@ -45,6 +46,7 @@ export interface SetupResult {
   appUrl: string
   apiUrl: string
   signInLink: SignInLink | null
+  aiConnection: boolean
   warnings: string[]
 }
 
@@ -196,6 +198,39 @@ async function collectReceiptSettings(
   }
 }
 
+async function collectAiSettings(
+  deps: SetupDeps,
+  options: CliOptions,
+  savedWorker: SelfhostState | null,
+  current: SelfhostState | null,
+): Promise<AiSettings> {
+  const canAsk = !current?.setupComplete && deps.prompter.interactive && !options.yes
+  const savedChoice = savedWorker?.aiConnection
+  const on =
+    !options.withoutAi &&
+    (options.withAi ||
+      (savedChoice ??
+        (canAsk &&
+          (await askYesNo(
+            deps.prompter,
+            'Let people connect their own AI app, such as Claude, to their expenses? It may need Cloudflare’s paid Workers plan ($5 a month). (y/N) ',
+          )))))
+  if (!on && savedChoice === undefined) return {}
+  return { aiConnection: on, aiNamespaceId: savedWorker?.aiNamespaceId }
+}
+
+function requireOrigin(apiUrl: string): void {
+  if (URL.canParse(apiUrl)) {
+    const { protocol, origin } = new URL(apiUrl)
+    if (protocol === 'https:' && origin === apiUrl) return
+  }
+  throw new CliError(
+    `AI apps can’t connect to the saved API address ${apiUrl}. It must start with https:// and have nothing after the domain. Run setup again with --api-url and the right address, for example --api-url https://api.example.com.`,
+  )
+}
+
+const aiNamespaceTitle = (workerName: string): string => `${workerName}-ai-access`
+
 interface ServiceKey {
   secret: 'RESEND_API_KEY' | 'ANTHROPIC_API_KEY'
   label: string
@@ -299,6 +334,7 @@ async function refuseExistingResources(
   saved: SelfhostState | null,
   accountId: string,
   receiptsBucket: string | undefined,
+  aiConnection: boolean,
 ): Promise<void> {
   const known = saved?.accountId === accountId ? saved : null
   const taken: string[] = []
@@ -323,6 +359,15 @@ async function refuseExistingResources(
     known?.receiptsBucket !== receiptsBucket
   ) {
     taken.push(`an R2 bucket "${receiptsBucket}"`)
+  }
+  const knownAi = known?.workerName === names.workerName && known.aiConnection !== undefined
+  const namespaceTitle = aiNamespaceTitle(names.workerName)
+  if (
+    aiConnection &&
+    !knownAi &&
+    (await wrangler.listKvNamespaces()).some(({ title }) => title === namespaceTitle)
+  ) {
+    taken.push(`a KV namespace "${namespaceTitle}"`)
   }
   if (taken.length > 0) {
     throw new CliError(
@@ -386,6 +431,32 @@ async function ensureBucket(deps: SetupDeps, name: string): Promise<void> {
   await deps.wrangler.createBucket(name)
 }
 
+async function ensureAiNamespace(
+  deps: SetupDeps,
+  title: string,
+  savedId: string | undefined,
+): Promise<string> {
+  const findId = async () => {
+    const namespaces = await deps.wrangler.listKvNamespaces()
+    const match =
+      namespaces.find((namespace) => namespace.id === savedId) ??
+      namespaces.find((namespace) => namespace.title === title)
+    return match?.id
+  }
+  let namespaceId = await findId()
+  if (!namespaceId) {
+    deps.log(`  Creating KV namespace ${title}`)
+    await deps.wrangler.createKvNamespace(title)
+    namespaceId = await waitFor(deps, findId)
+  }
+  if (!namespaceId) {
+    throw new CliError(
+      `Couldn’t find KV namespace ${title} after creating it. Cloudflare can take a moment to list new namespaces; run setup again in a minute.`,
+    )
+  }
+  return namespaceId
+}
+
 async function writeSettings(deps: SetupDeps, state: ReadySettings): Promise<void> {
   const compatibilityDate = readCompatibilityDate(await deps.files.readWranglerToml())
   await deps.files.writeWorkerConfig(renderWorkerConfig(state, compatibilityDate))
@@ -409,6 +480,20 @@ async function deployWorker(
     )
   }
   await deps.files.saveState({ ...state, apiUrl })
+  return apiUrl
+}
+
+async function deployWithApiUrl(
+  deps: SetupDeps,
+  state: ReadySettings,
+  chosenUrl: string | undefined,
+): Promise<string> {
+  const apiUrl = await deployWorker(deps, state, chosenUrl)
+  if (state.aiConnection && apiUrl !== state.apiUrl) {
+    deps.log(`  Deploying again, so AI apps are told the API’s address: ${apiUrl}`)
+    await writeSettings(deps, { ...state, apiUrl })
+    await deps.wrangler.deployWorker()
+  }
   return apiUrl
 }
 
@@ -491,10 +576,24 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
 
   const receipts = await collectReceiptSettings(deps, options, saved, current)
   const { receiptsBucket } = receipts
+  const aiChoice = await collectAiSettings(
+    deps,
+    options,
+    saved?.workerName === names.workerName ? saved : null,
+    current,
+  )
 
   const accountId = await runStep(deps, 'Cloudflare login', () =>
     connectAccount(deps, options, saved),
   )
+  const sameAccount = saved?.accountId === accountId ? saved : null
+  const sameProject = sameAccount?.pagesProject === names.pagesProject ? sameAccount : null
+  const sameWorker = sameAccount?.workerName === names.workerName ? sameAccount : null
+  const knownApiUrl = options.apiUrl ?? sameWorker?.apiUrl
+  // Another account has neither the namespace nor the ledger that being off would keep.
+  const freshAi: AiSettings = aiChoice.aiConnection ? { aiConnection: true } : {}
+  const ai = sameWorker ? aiChoice : freshAi
+  if (ai.aiConnection && knownApiUrl) requireOrigin(knownApiUrl)
   const resendKey = answers.emailEnabled
     ? await runStep(deps, 'Email settings', () => resolveKey(deps, names.workerName, RESEND, true))
     : undefined
@@ -505,7 +604,14 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     : undefined
   if (!options.useExisting) {
     await runStep(deps, 'Name check', () =>
-      refuseExistingResources(deps.wrangler, names, saved, accountId, receiptsBucket),
+      refuseExistingResources(
+        deps.wrangler,
+        names,
+        saved,
+        accountId,
+        receiptsBucket,
+        ai.aiConnection === true,
+      ),
     )
   } else if (receiptsBucket) {
     // Fails here, before anything is created, when R2 is off.
@@ -514,7 +620,7 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
   // Saved before anything is created, so a run that fails partway recognizes its own resources.
   await deps.files.saveState(
     current
-      ? { ...current, ...receipts }
+      ? { ...current, ...receipts, ...ai }
       : {
           version: 1,
           accountId,
@@ -522,6 +628,7 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
           emailEnabled: answers.emailEnabled,
           emailFrom: answers.emailFrom,
           ...receipts,
+          ...ai,
         },
   )
   const pagesUrl = await runStep(deps, 'Frontend project', () =>
@@ -531,10 +638,12 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
   if (receiptsBucket) {
     await runStep(deps, 'Receipt storage', () => ensureBucket(deps, receiptsBucket))
   }
+  const aiNamespaceId = ai.aiConnection
+    ? await runStep(deps, 'AI connection storage', () =>
+        ensureAiNamespace(deps, aiNamespaceTitle(names.workerName), ai.aiNamespaceId),
+      )
+    : ai.aiNamespaceId
 
-  const sameAccount = saved?.accountId === accountId ? saved : null
-  const sameProject = sameAccount?.pagesProject === names.pagesProject ? sameAccount : null
-  const sameWorker = sameAccount?.workerName === names.workerName ? sameAccount : null
   const appUrl = options.appUrl ?? customAddress(sameProject?.appUrl, '.pages.dev') ?? pagesUrl
   const state: ReadySettings = {
     version: 1,
@@ -542,10 +651,12 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     ...names,
     databaseId,
     appUrl,
-    apiUrl: options.apiUrl ?? sameWorker?.apiUrl,
+    apiUrl: knownApiUrl,
     emailEnabled: answers.emailEnabled,
     emailFrom: answers.emailFrom,
     ...receipts,
+    ...ai,
+    aiNamespaceId,
     setupComplete: current?.setupComplete,
   }
 
@@ -554,7 +665,11 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
     deps.wrangler.applyMigrations(names.databaseName),
   )
   const apiUrl = await runStep(deps, 'Worker deploy', () =>
-    deployWorker(deps, state, options.apiUrl ?? customAddress(sameWorker?.apiUrl, '.workers.dev')),
+    deployWithApiUrl(
+      deps,
+      state,
+      options.apiUrl ?? customAddress(sameWorker?.apiUrl, '.workers.dev'),
+    ),
   )
   await runStep(deps, 'Secrets', () =>
     ensureSecrets(deps, names.workerName, {
@@ -580,5 +695,5 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
         )
 
   await deps.files.saveState({ ...state, apiUrl, setupComplete: true })
-  return { appUrl, apiUrl, signInLink, warnings }
+  return { appUrl, apiUrl, signInLink, aiConnection: ai.aiConnection === true, warnings }
 }

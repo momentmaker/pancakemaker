@@ -20,6 +20,8 @@ export interface CliOptions {
   receiptsBucket?: string
   scansPerMonth?: number
   receiptStorageMb?: number
+  withAi?: boolean
+  withoutAi?: boolean
 }
 
 export interface ParsedCli {
@@ -86,6 +88,8 @@ function readArgs(argv: string[]) {
         'receipts-bucket': { type: 'string' },
         'scans-per-month': { type: 'string' },
         'receipt-storage-mb': { type: 'string' },
+        'with-ai': { type: 'boolean' },
+        'without-ai': { type: 'boolean' },
       },
     })
   } catch (error) {
@@ -102,6 +106,9 @@ export function parseCliArgs(argv: string[]): ParsedCli {
   const [command, ...rest] = positionals
   if (!COMMANDS.includes(command as Command)) {
     throw new UsageError(`Unknown command "${command ?? ''}". Use one of: ${COMMANDS.join(', ')}.`)
+  }
+  if (values['with-ai'] && values['without-ai']) {
+    throw new UsageError('Use either --with-ai or --without-ai, not both.')
   }
 
   return {
@@ -124,6 +131,8 @@ export function parseCliArgs(argv: string[]): ParsedCli {
       receiptsBucket: parseNameFlag(values['receipts-bucket'], '--receipts-bucket'),
       scansPerMonth: parseLimitFlag(values['scans-per-month'], '--scans-per-month'),
       receiptStorageMb: parseLimitFlag(values['receipt-storage-mb'], '--receipt-storage-mb'),
+      withAi: values['with-ai'],
+      withoutAi: values['without-ai'],
     },
   }
 }

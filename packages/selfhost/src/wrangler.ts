@@ -22,6 +22,11 @@ export interface D1DatabaseInfo {
   name: string
 }
 
+export interface KvNamespace {
+  id: string
+  title: string
+}
+
 export interface PagesProject {
   name: string
   domains: string[]
@@ -35,6 +40,8 @@ export interface Wrangler {
   createD1(name: string): Promise<void>
   bucketExists(name: string): Promise<boolean>
   createBucket(name: string): Promise<void>
+  listKvNamespaces(): Promise<KvNamespace[]>
+  createKvNamespace(title: string): Promise<void>
   listPagesProjects(): Promise<PagesProject[]>
   createPagesProject(name: string): Promise<void>
   workerExists(workerName: string): Promise<boolean>
@@ -94,6 +101,11 @@ export function parseWhoami(stdout: string): WhoamiResult {
 export function parseD1List(stdout: string): D1DatabaseInfo[] {
   const raw = parseJson(stdout, 'D1 databases') as { uuid: string; name: string }[]
   return raw.map(({ uuid, name }) => ({ uuid, name }))
+}
+
+export function parseKvNamespaces(stdout: string): KvNamespace[] {
+  const raw = parseJson(stdout, 'KV namespaces') as { id: string; title: string }[]
+  return raw.map(({ id, title }) => ({ id, title }))
 }
 
 export function parsePagesProjects(stdout: string): PagesProject[] {
@@ -202,6 +214,12 @@ export function createWrangler(options: CreateWranglerOptions): Wrangler {
     },
     async createBucket(name) {
       await wrangler(['r2', 'bucket', 'create', name], 'account')
+    },
+    async listKvNamespaces() {
+      return parseKvNamespaces(await wrangler(['kv', 'namespace', 'list'], 'account'))
+    },
+    async createKvNamespace(title) {
+      await wrangler(['kv', 'namespace', 'create', title], 'account')
     },
     async listPagesProjects() {
       return parsePagesProjects(await wrangler(['pages', 'project', 'list', '--json'], 'account'))
