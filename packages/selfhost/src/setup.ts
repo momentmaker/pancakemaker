@@ -220,12 +220,11 @@ async function collectAiSettings(
 }
 
 function requireOrigin(apiUrl: string): void {
-  if (URL.canParse(apiUrl)) {
-    const { protocol, origin } = new URL(apiUrl)
-    if (protocol === 'https:' && origin === apiUrl) return
-  }
+  const host = URL.canParse(apiUrl) ? new URL(apiUrl).host : ''
+  const expected = `https://${host || 'api.example.com'}`
+  if (apiUrl === expected) return
   throw new CliError(
-    `AI apps can’t connect to the saved API address ${apiUrl}. It must start with https:// and have nothing after the domain. Run setup again with --api-url and the right address, for example --api-url https://api.example.com.`,
+    `AI apps can’t connect to the saved API address ${apiUrl}. It must start with https://, be in lowercase and have nothing after the domain. Run setup again with --api-url and the right address, for example --api-url ${expected}.`,
   )
 }
 
@@ -457,6 +456,21 @@ async function ensureAiNamespace(
   return namespaceId
 }
 
+async function warnIfTurningAiOff(deps: SetupDeps, title: string): Promise<void> {
+  const turnBackOn = 'To turn it back on, run setup again with --with-ai.'
+  try {
+    const namespaces = await deps.wrangler.listKvNamespaces()
+    if (!namespaces.some((namespace) => namespace.title === title)) return
+    deps.log(
+      `  The AI connection was on for this Worker (KV namespace "${title}" exists), and this run turns it off. ${turnBackOn}`,
+    )
+  } catch {
+    deps.log(
+      `  Couldn’t check whether the AI connection was on for this Worker. If it was, this run turns it off. ${turnBackOn}`,
+    )
+  }
+}
+
 async function writeSettings(deps: SetupDeps, state: ReadySettings): Promise<void> {
   const compatibilityDate = readCompatibilityDate(await deps.files.readWranglerToml())
   await deps.files.writeWorkerConfig(renderWorkerConfig(state, compatibilityDate))
@@ -613,18 +627,26 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
         ai.aiConnection === true,
       ),
     )
-  } else if (receiptsBucket) {
-    // Fails here, before anything is created, when R2 is off.
-    await runStep(deps, 'Receipt storage check', () => deps.wrangler.bucketExists(receiptsBucket))
+  } else {
+    // These fail here, before anything is created, when R2 is off or KV can't be reached.
+    if (receiptsBucket) {
+      await runStep(deps, 'Receipt storage check', () => deps.wrangler.bucketExists(receiptsBucket))
+    }
+    if (ai.aiConnection) {
+      await runStep(deps, 'AI connection storage check', () => deps.wrangler.listKvNamespaces())
+    } else if (ai.aiConnection === undefined && !options.withoutAi) {
+      await warnIfTurningAiOff(deps, aiNamespaceTitle(names.workerName))
+    }
   }
   // Saved before anything is created, so a run that fails partway recognizes its own resources.
   await deps.files.saveState(
     current
-      ? { ...current, ...receipts, ...ai }
+      ? { ...current, apiUrl: knownApiUrl, ...receipts, ...ai }
       : {
           version: 1,
           accountId,
           ...names,
+          apiUrl: knownApiUrl,
           emailEnabled: answers.emailEnabled,
           emailFrom: answers.emailFrom,
           ...receipts,

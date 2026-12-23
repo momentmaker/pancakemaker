@@ -1290,6 +1290,126 @@ describe('AI connection', () => {
     expect(memory.files.state?.aiNamespaceId).toBeUndefined()
   })
 
+  it('keeps --api-url when a first install that stopped early is run again without it', async () => {
+    // #given
+    const { wrangler, run } = createInstall()
+    const create = wrangler.createPagesProject.bind(wrangler)
+    wrangler.createPagesProject = async () => {
+      throw new CliError('wrangler pages project create failed.')
+    }
+    await run({ ...FIRST_RUN, apiUrl: 'https://api.money.example.com' }).catch(() => undefined)
+    wrangler.createPagesProject = create
+
+    // #when
+    const result = await run(FIRST_RUN)
+
+    // #then
+    expect(result.apiUrl).toBe('https://api.money.example.com')
+  })
+
+  describe('with --use-existing', () => {
+    const ADOPT: CliOptions = { ...FIRST_RUN, useExisting: true }
+    const TURNED_OFF = `  The AI connection was on for this Worker (KV namespace "${TITLE}" exists), and this run turns it off. To turn it back on, run setup again with --with-ai.`
+    const UNKNOWN =
+      '  Couldn’t check whether the AI connection was on for this Worker. If it was, this run turns it off. To turn it back on, run setup again with --with-ai.'
+
+    async function linesOf(
+      install: ReturnType<typeof createInstall>,
+      options: CliOptions,
+    ): Promise<string[]> {
+      const lines: string[] = []
+      await install.run(options, { log: (line) => lines.push(line) })
+      return lines
+    }
+
+    function withNamespace() {
+      const install = createInstall()
+      install.wrangler.namespaces = [{ id: 'kv-earlier', title: TITLE }]
+      return install
+    }
+
+    it('says so when it turns off a connection it has no saved choice for', async () => {
+      // #when
+      const lines = await linesOf(withNamespace(), ADOPT)
+
+      // #then
+      expect(lines.filter((line) => line === TURNED_OFF)).toHaveLength(1)
+    })
+
+    it.each([
+      ['--with-ai', { withAi: true }],
+      ['--without-ai', { withoutAi: true }],
+    ])('says nothing about turning it off with %s', async (_, flag) => {
+      // #when
+      const lines = await linesOf(withNamespace(), { ...ADOPT, ...flag })
+
+      // #then
+      expect(lines).not.toContain(TURNED_OFF)
+    })
+
+    it('says nothing when the account has no such namespace', async () => {
+      // #when
+      const lines = await linesOf(createInstall(), ADOPT)
+
+      // #then
+      expect(lines).not.toContain(TURNED_OFF)
+    })
+
+    it('says nothing when it was already turned off here', async () => {
+      // #given
+      const install = createInstall()
+      await install.run(WITH_AI)
+      await install.run({ ...OPTIONS, withoutAi: true })
+
+      // #when
+      const lines = await linesOf(install, { ...OPTIONS, useExisting: true })
+
+      // #then
+      expect(lines).not.toContain(TURNED_OFF)
+    })
+
+    it('goes on when it can’t look, and says so', async () => {
+      // #given
+      const install = createInstall()
+      install.wrangler.listKvNamespaces = async () => {
+        throw new CliError('wrangler kv namespace list failed.')
+      }
+
+      // #when
+      const lines = await linesOf(install, ADOPT)
+
+      // #then
+      expect(lines).toContain(UNKNOWN)
+      expect(install.deployed).toHaveLength(1)
+    })
+
+    it('stops before creating anything when it is on and KV can’t be reached', async () => {
+      // #given
+      const { wrangler, run } = createInstall()
+      wrangler.listKvNamespaces = async () => {
+        throw new CliError('wrangler kv namespace list failed.')
+      }
+
+      // #when
+      const setup = run({ ...ADOPT, withAi: true })
+
+      // #then
+      await expect(setup).rejects.toThrow('AI connection storage check failed')
+      expect(wrangler.calls).toEqual(['useAccount acc-1'])
+    })
+  })
+
+  it('doesn’t look for namespaces without --use-existing while it is off', async () => {
+    // #given
+    const { wrangler, run } = createInstall()
+    wrangler.listKvNamespaces = async () => {
+      throw new CliError('wrangler kv namespace list failed.')
+    }
+
+    // #then
+    await expect(run(FIRST_RUN)).resolves.toMatchObject({ aiConnection: false })
+  })
+
   describe('with a saved API address', () => {
     async function installedAt(apiUrl: string) {
       const install = createInstall()
@@ -1315,6 +1435,39 @@ describe('AI connection', () => {
       await expect(setup).rejects.toThrow(CliError)
       await expect(setup).rejects.toThrow('--api-url')
       expect(wrangler.calls).toEqual(['useAccount acc-1'])
+    })
+
+    it.each([
+      ['https://API.Money.example.com', 'https://api.money.example.com'],
+      ['https://api.money.example.com:443', 'https://api.money.example.com'],
+      ['https://api.money.example.com/v1', 'https://api.money.example.com'],
+      ['http://api.money.example.com', 'https://api.money.example.com'],
+      ['api.money.example.com', 'https://api.example.com'],
+      ['api.money.example.com:443', 'https://api.example.com'],
+    ])('that is %s, suggests %s', async (apiUrl, expected) => {
+      // #given
+      const { run } = await installedAt(apiUrl)
+
+      // #then
+      await expect(run({ ...OPTIONS, withAi: true })).rejects.toThrow(`--api-url ${expected}.`)
+    })
+
+    it('that is wrong, keeps the --api-url of a run that stopped early', async () => {
+      // #given
+      const { wrangler, deployed, run } = await installedAt('https://api.money.example.com/v1')
+      const list = wrangler.listPagesProjects.bind(wrangler)
+      wrangler.listPagesProjects = async () => {
+        throw new CliError('wrangler pages project list failed.')
+      }
+      const right = { ...OPTIONS, withAi: true, apiUrl: 'https://api.money.example.com' }
+      await expect(run(right)).rejects.toThrow('Frontend project failed')
+      wrangler.listPagesProjects = list
+
+      // #when
+      await run(OPTIONS)
+
+      // #then
+      expect(deployed.at(-1)?.vars.API_URL).toBe('https://api.money.example.com')
     })
 
     it('that is wrong, uses --api-url instead', async () => {
