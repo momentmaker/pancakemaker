@@ -298,12 +298,48 @@ describe('runDoctor', () => {
       return runDoctor({ wrangler, fetch, loadState: async () => state })
     }
 
-    it.each([undefined, false])('checks nothing about it when it is %s', async (aiConnection) => {
+    it.each([undefined, false])('runs none of its checks when it is %s', async (aiConnection) => {
       // #when
       const names = (await diagnose({ ...AI_STATE, aiConnection })).map((result) => result.name)
 
       // #then
       expect(names.filter((name) => AI_CHECKS.includes(name))).toEqual([])
+    })
+
+    it.each<[string, boolean | undefined, object]>([
+      ['off', false, { status: 'ok', ai: false }],
+      ['never turned on', undefined, { status: 'ok', ai: false }],
+      ['never turned on, with an older API', undefined, { status: 'ok' }],
+    ])('passes when it is %s and the API agrees', async (_, aiConnection, health) => {
+      // #when
+      const results = await diagnose({ ...STATE, aiConnection }, { health })
+
+      // #then
+      expect(check(results, 'AI connection is off')).toEqual({
+        name: 'AI connection is off',
+        ok: true,
+      })
+    })
+
+    it.each([undefined, false])(
+      'fails when the API still has it and the settings say %s',
+      async (aiConnection) => {
+        // #when
+        const failed = (await diagnose({ ...STATE, aiConnection })).filter((result) => !result.ok)
+
+        // #then
+        expect(failed).toEqual([
+          { name: 'AI connection is off', ok: false, fix: 'Run npm run setup' },
+        ])
+      },
+    )
+
+    it('doesn’t check that it is off when it is on', async () => {
+      // #when
+      const results = await diagnose(AI_STATE)
+
+      // #then
+      expect(check(results, 'AI connection is off')).toBeUndefined()
     })
 
     it('passes when everything is in place', async () => {

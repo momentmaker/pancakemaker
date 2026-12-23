@@ -18,6 +18,9 @@ export function formatSummary(result: SetupResult): string[] {
     '',
     `  App: ${result.appUrl}`,
     `  API: ${result.apiUrl}`,
+    ...(result.aiTurnedOff
+      ? ['  AI connection: off. Every connected app has stopped working.']
+      : []),
     ...result.warnings.flatMap((warning) => ['', `! ${warning}`]),
     ...(result.signInLink ? ['', ...formatSignInLink(result.signInLink)] : []),
     '',

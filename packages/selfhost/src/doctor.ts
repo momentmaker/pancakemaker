@@ -168,6 +168,13 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
         return metadata.resource === `${apiUrl}/mcp`
       }),
     )
+  } else {
+    results.push(
+      await check('AI connection is off', RUN_SETUP, async () => {
+        const health = await readJson<{ ai: boolean }>(deps.fetch, `${apiUrl}/health`)
+        return health.ai !== true
+      }),
+    )
   }
   results.push(await check('Frontend is up', RUN_SETUP, async () => (await deps.fetch(appUrl)).ok))
   results.push(

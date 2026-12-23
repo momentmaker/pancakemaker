@@ -47,6 +47,7 @@ export interface SetupResult {
   apiUrl: string
   signInLink: SignInLink | null
   aiConnection: boolean
+  aiTurnedOff: boolean
   warnings: string[]
 }
 
@@ -468,6 +469,7 @@ async function warnIfTurningAiOff(deps: SetupDeps, title: string): Promise<void>
     deps.log(
       `  Couldn’t check whether the AI connection was on for this Worker. If it was, it’s off after this run. ${turnBackOn}`,
     )
+    deps.log('  If you never turned it on, ignore this.')
   }
 }
 
@@ -717,5 +719,13 @@ export async function runSetup(baseDeps: SetupDeps, options: CliOptions): Promis
         )
 
   await deps.files.saveState({ ...state, apiUrl, setupComplete: true })
-  return { appUrl, apiUrl, signInLink, aiConnection: ai.aiConnection === true, warnings }
+  return {
+    appUrl,
+    apiUrl,
+    signInLink,
+    aiConnection: ai.aiConnection === true,
+    // Without the flag, a saved "off" is from an earlier run.
+    aiTurnedOff: options.withoutAi === true && ai.aiConnection === false,
+    warnings,
+  }
 }

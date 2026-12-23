@@ -38,6 +38,7 @@ describe('formatSummary', () => {
     },
     warnings: [],
     aiConnection: false,
+    aiTurnedOff: false,
   }
   const CONNECT_AI = '  • Connect an AI app: on a signed-in device, open Settings → AI connection.'
 
@@ -50,6 +51,12 @@ describe('formatSummary', () => {
   it('says how to connect an AI app only when that is on', () => {
     expect(formatSummary({ ...result, aiConnection: true })).toContain(CONNECT_AI)
     expect(formatSummary(result)).not.toContain(CONNECT_AI)
+  })
+
+  it('says that connected apps stopped working only after turning the AI connection off', () => {
+    const line = '  AI connection: off. Every connected app has stopped working.'
+    expect(formatSummary({ ...result, aiTurnedOff: true })).toContain(line)
+    expect(formatSummary(result)).not.toContain(line)
   })
 
   it('explains how to update', () => {

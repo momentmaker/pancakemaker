@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { parseCliArgs, type CliOptions } from './args.js'
+import { runDoctor } from './doctor.js'
 import { CliError } from './errors.js'
 import { createPrompter } from './prompts.js'
 import { runSetup, type SetupDeps, type SetupFiles } from './setup.js'
@@ -1199,6 +1200,57 @@ describe('AI connection', () => {
     expect(memory.files.state).toMatchObject({ aiConnection: false, aiNamespaceId: 'kv-1' })
   })
 
+  it('reports turning it off only on the run that was told to', async () => {
+    // #given
+    const { run } = createInstall()
+
+    // #when
+    const results = [
+      await run(WITH_AI),
+      await run({ ...OPTIONS, withoutAi: true }),
+      await run(OPTIONS),
+    ]
+
+    // #then
+    expect(results.map((result) => result.aiTurnedOff)).toEqual([false, true, false])
+  })
+
+  it('doesn’t report turning it off when it was never on', async () => {
+    // #given
+    const { run } = createInstall()
+    await run(FIRST_RUN)
+
+    // #when
+    const result = await run({ ...OPTIONS, withoutAi: true })
+
+    // #then
+    expect(result.aiTurnedOff).toBe(false)
+  })
+
+  it('lets the doctor find a connection that is still on because the deploy failed', async () => {
+    // #given
+    const { wrangler, memory, run } = createInstall()
+    await run(WITH_AI)
+    wrangler.deployWorker = async () => {
+      throw new CliError('wrangler deploy failed.')
+    }
+    await expect(run({ ...OPTIONS, withoutAi: true })).rejects.toThrow('Worker deploy failed')
+
+    // #when
+    const results = await runDoctor({
+      wrangler,
+      fetch: createFakeFetch(() => Response.json({ status: 'ok', ai: true })),
+      loadState: memory.api.loadState,
+    })
+
+    // #then
+    expect(results).toContainEqual({
+      name: 'AI connection is off',
+      ok: false,
+      fix: 'Run npm run setup',
+    })
+  })
+
   it('brings the same namespace back when turned on again', async () => {
     // #given
     const { wrangler, deployed, run } = createInstall()
@@ -1406,7 +1458,11 @@ describe('AI connection', () => {
       const lines = await linesOf(install, ADOPT)
 
       // #then
-      expect(lines).toContain(UNKNOWN)
+      const at = lines.indexOf(UNKNOWN)
+      expect(lines.slice(at, at + 2)).toEqual([
+        UNKNOWN,
+        '  If you never turned it on, ignore this.',
+      ])
       expect(install.deployed).toHaveLength(1)
     })
 
