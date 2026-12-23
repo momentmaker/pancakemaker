@@ -43,11 +43,11 @@ The server stores the sync log, not the current expenses. Working out the curren
 Instead, each connected person gets a Durable Object with its own SQLite database. It runs the same code as the app and behaves like one more device:
 
 - **To read,** it applies the log entries since its last position, then answers.
-- **To write,** it does the same, makes the change with the app's own functions, and sends the resulting entries to the log.
+- **To write,** it works out the change with the app's own functions, sends the resulting entries to the log, and then reads them back like any device.
 
 The copy holds nothing of its own. If it's missing, damaged or out of date with the code, it's emptied and rebuilt from the log. A trial ran all of the app's migrations and applied 3,000 entries in a Durable Object without changes to that code, in about 0.1 seconds.
 
-What it doesn't do: generate recurring charges. A device does that when it's opened, on the person's own date. The overview tells the AI when a device last synced.
+What it doesn't do: generate recurring charges. A device does that when it's opened, on the person's own date. The overview tells the AI when the latest change arrived.
 
 ### Shared code
 
@@ -59,14 +59,14 @@ Amounts are decimal strings with a currency. Lists are paged. Each tool acts onl
 
 ### Read
 
-| Tool              | Returns                                                                                              |
-| ----------------- | ---------------------------------------------------------------------------------------------------- |
-| `get_overview`    | Routes, categories, panels, tags, currencies, receipt storage left, and when a device last synced    |
-| `search_expenses` | Expenses by date, text, amount, currency, category, panel, route, tag, and with or without a receipt |
-| `get_totals`      | Totals and counts for a date range, by month, category, panel, tag or route, kept apart by currency  |
-| `get_receipt`     | A receipt's details, with the image itself, or a link that works for 15 minutes for a PDF            |
-| `list_receipts`   | Receipts in the tray that aren't on an expense yet, with any details already read from them          |
-| `list_activity`   | Recent batches and what each changed                                                                 |
+| Tool              | Returns                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `get_overview`    | Routes, categories, panels, tags, currencies, receipt storage left, and when the latest change arrived |
+| `search_expenses` | Expenses by date, text, amount, currency, category, panel, route, tag, and with or without a receipt   |
+| `get_totals`      | Totals and counts for a date range, by month, category, panel, tag or route, kept apart by currency    |
+| `get_receipt`     | A receipt's details, with the image itself, or a link that works for 15 minutes for a PDF              |
+| `list_receipts`   | Receipts in the tray that aren't on an expense yet, with any details already read from them            |
+| `list_activity`   | Recent batches and what each changed                                                                   |
 
 ### Edit
 
@@ -154,7 +154,7 @@ Undo needs a connection, because it runs on the server. The app syncs straight a
 
 ## When something fails
 
-- If the log can't be written, the copy is emptied, nothing is saved, and the AI is told to try again. If the answer was lost after saving, `list_activity` shows the batch, and `external_id` makes a repeat harmless.
+- If the log can't be written, nothing is saved, and the AI is told to try again. The copy only takes on a change after the log has it. If the answer was lost after saving, `list_activity` shows the batch, and `external_id` makes a repeat harmless.
 - Changes to one person's copy run one at a time.
 - A device that was offline and edited the same expense follows today's rules for two devices.
 - If a person has never synced, the tools say to sign in on a device and sync first.
