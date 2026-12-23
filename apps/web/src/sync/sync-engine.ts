@@ -82,6 +82,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       ? 'pending'
       : statusWithoutToken()
   let syncing = false
+  let waitingForSync: (() => void)[] = []
   let consecutiveFailures = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   const listeners = new Set<(status: SyncStatus) => void>()
@@ -246,7 +247,12 @@ export function createSyncEngine(db: Database): SyncEngine {
   }
 
   async function sync(force?: boolean): Promise<void> {
-    if (syncing) return
+    if (syncing) {
+      if (!force) return
+      // The one under way may already have pulled, and so miss what this one is for.
+      await new Promise<void>((resolve) => waitingForSync.push(resolve))
+      return sync(true)
+    }
     if (!navigator.onLine) {
       setStatus('offline')
       return
@@ -318,6 +324,9 @@ export function createSyncEngine(db: Database): SyncEngine {
       }
     } finally {
       syncing = false
+      const waiting = waitingForSync
+      waitingForSync = []
+      for (const resume of waiting) resume()
       for (const fn of attemptedListeners) fn()
     }
     if (completed) for (const fn of syncedListeners) fn()

@@ -240,6 +240,28 @@ describe('createSyncEngine', () => {
     engine.stop()
   })
 
+  it('pulls again when a forced sync finds one that has already pulled', async () => {
+    // #given
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    storeToken('test-token')
+    const server = installFakeSyncServer()
+    const engine = createSyncEngine(db)
+    let forced: Promise<void> | undefined
+    engine.onStatusChange((status) => {
+      if (status !== 'synced' || forced) return
+      server.entries.push(remoteCategoryEntry('cat-late', '2026-01-01T00:00:00.000Z'))
+      forced = engine.sync(true)
+    })
+
+    // #when
+    await engine.sync()
+    await forced
+    engine.stop()
+
+    // #then
+    expect(await countRows('categories')).toBe(1)
+  })
+
   it("pushes a backlog larger than the server's per-request limit", async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
