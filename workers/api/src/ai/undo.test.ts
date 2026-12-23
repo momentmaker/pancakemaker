@@ -39,7 +39,7 @@ import { createStorage, expectSameRows, watched, type TestStorage } from './test
 const PERSON = testPerson('a')
 const CONNECTION = 'connection-a'
 const SUMMARY: EditOptions = { summary: 'Tidy October' }
-const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
 
 let d1: D1Database
 let laptop: TestDevice
@@ -61,15 +61,7 @@ beforeEach(async () => {
       typeof AiLedger
     >[1],
   )
-  await addConnection(d1, {
-    id: CONNECTION,
-    userId: PERSON.id,
-    clientId: 'client-a',
-    clientName: 'Example AI',
-    redirectHost: 'ai.example.com',
-    access: 'edit',
-    now: new Date(),
-  })
+  await connect(CONNECTION)
   ;[place] = await laptop.db.query<typeof place>(
     `SELECT r.id AS routeId, c.id AS categoryId, p.id AS panelId,
             (SELECT id FROM panels WHERE route_id = r.id AND recurrence_type = 'monthly')
@@ -80,13 +72,25 @@ beforeEach(async () => {
   )
 })
 
+const connect = (id: string): Promise<void> =>
+  addConnection(d1, {
+    id,
+    userId: PERSON.id,
+    clientId: `client-of-${id}`,
+    clientName: 'Example AI',
+    redirectHost: 'ai.example.com',
+    access: 'edit',
+    now: new Date(),
+  })
+
 afterEach(() => {
   vi.useRealTimers()
 })
 
-const daysLater = (days: number): void => {
-  vi.useFakeTimers({ toFake: ['Date'], now: new Date(Date.now() + days * DAY_MS) })
+const hoursLater = (hours: number): void => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(Date.now() + hours * HOUR_MS) })
 }
+const daysLater = (days: number): void => hoursLater(days * 24)
 
 const coffee = (overrides: Partial<NewExpense> = {}): NewExpense => ({
   date: '2026-10-05',
@@ -1378,6 +1382,66 @@ describe('AiLedger.undo', () => {
       })
     }
     expect(await undoneValues(batch)).toEqual([0])
+  })
+
+  describe('by the AI itself', () => {
+    const OTHER = 'connection-b'
+    const REFUSED =
+      'This connection didn’t start this batch in the last 24 hours, so it can’t undo it. ' +
+      'The person can, in Pancakemaker under Settings, AI activity.'
+
+    beforeEach(() => connect(OTHER))
+
+    it('works for a batch its connection started in the last 24 hours', async () => {
+      // #given
+      const { batch, id } = await aiAdds()
+      hoursLater(23)
+
+      // #then
+      expect(await ledger.undoOwn(PERSON, CONNECTION, batch)).toEqual(ALL_UNDONE)
+      expect(await onPhone(id)).toMatchObject({ deleted: 1 })
+    })
+
+    it('can finish what an earlier undo kept', async () => {
+      // #given
+      const { batch, id } = await aiAdds()
+      await aiAdds(coffee({ amount: '6' }), { batch })
+      const later = await aiChanges(id, { amount: '5' })
+      await ledger.undoOwn(PERSON, CONNECTION, batch)
+      await ledger.undoOwn(PERSON, CONNECTION, later.batch)
+
+      // #then
+      expect(await ledger.undoOwn(PERSON, CONNECTION, batch)).toEqual(ALL_UNDONE)
+    })
+
+    it.each<[string, string, number]>([
+      ['of another connection', OTHER, 0],
+      ['that is older than 24 hours', CONNECTION, 25],
+    ])('is refused for a batch %s, which the person can still undo', async (_name, by, hours) => {
+      // #given
+      const { batch } = await aiAdds()
+      hoursLater(hours)
+      const before = await everythingSaved()
+
+      // #then
+      await expect(ledger.undoOwn(PERSON, by, batch)).rejects.toMatchObject(refusal(REFUSED))
+      expect(await everythingSaved()).toEqual(before)
+      expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    })
+
+    it('says of an unknown batch and another person’s only that there is none', async () => {
+      // #given
+      const { batch } = await aiAdds()
+      await d1.prepare("UPDATE ai_batches SET user_id = 'person-b'").bind().run()
+
+      // #then
+      for (const id of ['unknown', batch]) {
+        await expect(ledger.undoOwn(PERSON, CONNECTION, id)).rejects.toMatchObject({
+          name: 'UnknownBatchError',
+          message: 'No batch has this ID',
+        })
+      }
+    })
   })
 
   it('refuses a batch older than 90 days', async () => {

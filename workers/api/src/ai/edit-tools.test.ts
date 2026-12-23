@@ -73,9 +73,9 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'undo_batch',
-    method: 'undo',
+    method: 'undoOwn',
     input: { batch: 'batch-1' },
-    passedOn: ['batch-1'],
+    passedOn: ['connection-1', 'batch-1'],
   },
 ]
 const NAMES = TOOLS.map((tool) => tool.name)
@@ -193,7 +193,7 @@ describe('the edit tools', () => {
   ])('say after an undo when %i later charges are left', async (later_charges, notes) => {
     // #given
     const result = { undone: 1, kept: [], receipts_erased: 0, later_charges }
-    copy.undo.mockResolvedValue(result)
+    copy.undoOwn.mockResolvedValue(result)
 
     // #then
     expect(texts(await call('undo_batch', { batch: 'batch-1' }))).toEqual([
@@ -335,7 +335,7 @@ describe('a connection that can only read', () => {
 
   it('can edit from the next call on once its access is raised', async () => {
     // #given
-    copy.undo.mockResolvedValue({})
+    copy.undoOwn.mockResolvedValue({})
 
     // #when
     await setAccess('edit')
@@ -370,7 +370,7 @@ describe('another person’s batch', () => {
     expect([result.isError, texts(result)]).toEqual([true, ['No batch has this ID']])
   })
 
-  it('can be undone by its own person', async () => {
+  it('can be undone by the connection that started it', async () => {
     const [undone] = texts(await call('undo_batch', { batch: 'batch-1' }))
     expect(JSON.parse(undone)).toEqual({
       undone: 1,

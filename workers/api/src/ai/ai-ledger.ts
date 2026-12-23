@@ -8,14 +8,17 @@ import {
   earlierAdditions,
   findOpenBatch,
   getBatch,
+  isOwnRecentBatch,
   lastChangesInOtherBatches,
   LogMovedError,
   MAX_BATCH_CHANGES,
+  OWN_BATCH_HOURS,
   restorableDeletions,
   saveChanges,
   saveUndo,
   UNDO_DAYS,
   type BatchView,
+  type OwnBatch,
 } from './batches.js'
 import { limitsReset, MAX_CHANGES_PER_DAY } from './connections.js'
 import { durableDatabase } from './durable-database.js'
@@ -138,6 +141,14 @@ async function checkCanUndo(
   return found
 }
 
+async function checkIsOwn(db: D1Database, where: OwnBatch): Promise<void> {
+  if (await isOwnRecentBatch(db, where)) return
+  throw new InvalidEditError(
+    `This connection didn’t start this batch in the last ${OWN_BATCH_HOURS} hours, so it can’t undo it. ` +
+      'The person can, in Pancakemaker under Settings, AI activity.',
+  )
+}
+
 type PlanWork = (tx: Database, context: EditContext) => Promise<EditPlan>
 
 export class AiLedger extends DurableObject<Bindings> {
@@ -205,8 +216,14 @@ export class AiLedger extends DurableObject<Bindings> {
     return this.edit(person, connectionId, options, (tx) => planCategory(tx, person.id, item))
   }
 
+  /** For the person: any of their batches that isn't too old. */
   undo(person: Person, batch: string): Promise<UndoResult> {
-    return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch))
+    return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch, null))
+  }
+
+  /** For an AI: only a batch that its connection started recently. */
+  undoOwn(person: Person, connectionId: string, batch: string): Promise<UndoResult> {
+    return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch, connectionId))
   }
 
   // One call at a time, because reading the log lets another call in halfway through.
@@ -295,11 +312,17 @@ export class AiLedger extends DurableObject<Bindings> {
     return editResult(plan, 'saved', batch.id)
   }
 
-  private async undoOnce(db: Database, person: Person, batch: string): Promise<UndoResult> {
+  private async undoOnce(
+    db: Database,
+    person: Person,
+    batch: string,
+    connectionId: string | null, // null for the person
+  ): Promise<UndoResult> {
     const d1 = this.env.DB
     const userId = person.id
     const now = new Date()
     const { created_at: startedAt } = await checkCanUndo(d1, userId, batch, now)
+    if (connectionId !== null) await checkIsOwn(d1, { userId, connectionId, batch, now })
     const changes = await changesToUndo(d1, userId, batch)
     const deleted = await deletedInAddedCategories(db, changes)
     const context: UndoContext = {

@@ -24,6 +24,7 @@ type CopyMethod =
   | 'deleteExpenses'
   | 'createCategory'
   | 'undo'
+  | 'undoOwn'
 export type FakeCopy = Record<CopyMethod, Mock>
 
 export interface TestAi {
@@ -46,6 +47,7 @@ function fakeCopy(): FakeCopy {
     deleteExpenses: vi.fn(),
     createCategory: vi.fn(),
     undo: vi.fn(),
+    undoOwn: vi.fn(),
   }
 }
 

@@ -71,7 +71,7 @@ describe('serving a connected AI', () => {
         reading,
         "Changes are saved right away and reach the person's devices when they sync. Before a large or unclear change, use preview and show the person.",
         'Use one batch for one job: give summary on the first call, then pass the batch it returns.',
-        'The person can undo a batch in Pancakemaker under Settings, AI activity.',
+        'The person can undo a batch for 90 days in Pancakemaker under Settings, AI activity. You can undo only one that you started in the last 24 hours.',
         "The app adds the charges of recurring series itself, so don't add those.",
       ].join('\n'),
     )

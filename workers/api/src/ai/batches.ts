@@ -7,7 +7,8 @@ export const MAX_BATCH_CHANGES = 1000
 export const UNDO_DAYS = 90
 
 const HOUR_MS = 60 * 60 * 1000
-const OPEN_MS = 24 * HOUR_MS
+export const OWN_BATCH_HOURS = 24
+const OWN_MS = OWN_BATCH_HOURS * HOUR_MS
 const UNDO_MS = UNDO_DAYS * 24 * HOUR_MS
 // Each can hold up to MAX_BATCH_CHANGES changes, and one statement deletes them all.
 const ERASED_AT_ONCE = 20
@@ -47,19 +48,43 @@ export interface Saving {
 
 const timeBefore = (now: Date, ms: number): string => new Date(now.getTime() - ms).toISOString()
 
+export interface OwnBatch {
+  userId: string
+  connectionId: string
+  batch: string
+  now: Date
+}
+
+// An AI can add to a batch and undo it for this long, and only with the connection that started it.
+const IS_OWN_RECENT = 'b.id = ? AND b.user_id = ? AND b.connection_id = ? AND b.created_at >= ?'
+
+const ownRecentValues = ({ userId, connectionId, batch, now }: OwnBatch): string[] => [
+  batch,
+  userId,
+  connectionId,
+  timeBefore(now, OWN_MS),
+]
+
 export async function findOpenBatch(
   db: D1Database,
-  where: { userId: string; connectionId: string; batch: string; now: Date },
+  where: OwnBatch,
 ): Promise<{ changes: number } | null> {
   return db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id) AS changes
-       FROM ai_batches b
-       WHERE b.id = ? AND b.user_id = ? AND b.connection_id = ?
-         AND b.undone_at IS NULL AND b.created_at >= ?`,
+       FROM ai_batches b WHERE ${IS_OWN_RECENT} AND b.undone_at IS NULL`,
     )
-    .bind(where.batch, where.userId, where.connectionId, timeBefore(where.now, OPEN_MS))
+    .bind(...ownRecentValues(where))
     .first<{ changes: number }>()
+}
+
+/** Whether this connection started the batch in the last 24 hours, undone or not. */
+export async function isOwnRecentBatch(db: D1Database, where: OwnBatch): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT 1 FROM ai_batches b WHERE ${IS_OWN_RECENT}`)
+    .bind(...ownRecentValues(where))
+    .first()
+  return row !== null
 }
 
 export async function changesToday(db: D1Database, userId: string, now: Date): Promise<number> {
