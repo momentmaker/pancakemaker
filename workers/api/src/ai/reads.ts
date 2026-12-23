@@ -1,5 +1,4 @@
 import type { ReceiptContentType } from '@pancakemaker/shared'
-import { parseAmount } from '@pancakemaker/ledger/amount'
 import { derivedId } from '@pancakemaker/ledger/derived-id'
 import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import { isImportDate } from '@pancakemaker/ledger/import-values'
@@ -7,6 +6,7 @@ import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
 import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 import { InvalidFilterError, NothingSyncedError } from './errors.js'
+import { AMOUNT_FORMAT, parsePlainAmount } from './plain-amount.js'
 
 export const DEFAULT_LIMIT = 50
 // The tags and receipts of a page of expenses are looked up with one bound value per expense.
@@ -178,8 +178,8 @@ function dateRange(
 function amountValue(field: string, value: string | undefined): number | undefined {
   const text = given(value)
   if (text === undefined) return undefined
-  const cents = parseAmount(text)
-  if (cents === null) throw new InvalidFilterError(`${field} must be an amount like 1234.56`)
+  const cents = parsePlainAmount(text)
+  if (cents === null) throw new InvalidFilterError(`${field} must be an amount ${AMOUNT_FORMAT}`)
   return cents
 }
 

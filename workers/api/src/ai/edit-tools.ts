@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { MAX_BATCH_CHANGES, UNDO_DAYS } from './batches.js'
 import { MAX_CHANGES_PER_DAY } from './connections.js'
 import {
-  AMOUNT_FORMAT,
   MAX_DESCRIPTION_LENGTH,
   MAX_EXTERNAL_ID_LENGTH,
   MAX_NAME_LENGTH,
@@ -19,6 +18,7 @@ import {
   type NewCategory,
   type NewExpense,
 } from './edits.js'
+import { AMOUNT_FORMAT } from './plain-amount.js'
 import { answer, toolRunner } from './tool-answers.js'
 import type { UndoResult } from './undo.js'
 
@@ -96,20 +96,26 @@ const additionsInput = z.strictObject({
       tags: z
         .array(z.string())
         .optional()
-        .describe(`Up to ${MAX_TAGS} tags of one word each, with or without the +.`),
+        .describe(
+          `Only tags the person asked for: up to ${MAX_TAGS} of one word each, with or without the +.`,
+        ),
       external_id: z
         .string()
         .optional()
         .describe(
-          'ID of this expense in its source, such as a bank’s transaction ID, up to ' +
-            `${MAX_EXTERNAL_ID_LENGTH} characters. Put the source’s name in it, like ` +
-            'example-bank-123. If the source has no ID, make one that is different for each ' +
-            'expense and the same next time, for example from the statement’s name and the line number.',
+          'The source’s name and the ID the expense has there, like example-bank-123, up to ' +
+            `${MAX_EXTERNAL_ID_LENGTH} characters. If the source has no IDs, make one from the ` +
+            'source’s name, the date, the amount and which one it is among the rows with that ' +
+            'date and amount, like example-bank-2026-10-03-4.50-1. Leave the description out, ' +
+            'because it’s written differently each time.',
         ),
       allow_duplicate: z
         .boolean()
         .optional()
-        .describe('true adds it although it may be a duplicate. Ask the person first.'),
+        .describe(
+          'true adds it although it may be a duplicate. Ask the person before setting it, also in ' +
+            'a preview, which lists possible duplicates without it.',
+        ),
     }),
   ),
   ...options,
@@ -200,11 +206,12 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         'get_overview shows which panels are recurring, and search_expenses with panel_id lists ' +
         'their charges. Don’t add the next charge of a series; if it’s missing, ask the person to ' +
         'open the app and sync. Give each item an external_id, so that a repeated call skips it as ' +
-        'already_added. The ID stays taken after the expense is deleted, whoever deleted it, and ' +
-        'the item is then skipped as deleted. After an undo it can be used again, unless the ' +
-        'expense was deleted before that. An existing expense with the same currency and amount ' +
-        'within 5 days is a possible duplicate, and then nothing in the call is saved. Show the ' +
-        'person both, and repeat the call with allow_duplicate on that item only if they agree. ' +
+        'already_added. The ID stays taken after the expense is deleted, and the item is then ' +
+        'skipped as deleted. After an undo it can be used again, unless the expense was deleted ' +
+        'before that. An expense with the same currency and amount within 5 days is a possible ' +
+        'duplicate, also a deleted one, which has deleted: true. Nothing in the call is saved ' +
+        'then. Show the person both, and repeat the call with allow_duplicate on that item only ' +
+        'if they agree. ' +
         'Items of the same call or batch aren’t compared with each other for this. So without an ' +
         'external_id, look at list_activity before repeating a call, and compare the batch’s ' +
         'number of changes and its newest changes. To correct something you added, use ' +

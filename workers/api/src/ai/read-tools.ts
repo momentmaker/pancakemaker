@@ -5,6 +5,7 @@ import { findFile, receiptKey, receiptLimits, storageUsed } from '../lib/receipt
 import { readBatchActivity } from './activity.js'
 import { listBatches, UNDO_DAYS } from './batches.js'
 import { UnknownBatchError } from './errors.js'
+import { AMOUNT_FORMAT } from './plain-amount.js'
 import {
   DEFAULT_LIMIT,
   MAX_LIMIT,
@@ -70,11 +71,15 @@ const searchInput = z.strictObject({
   min_amount: z
     .string()
     .optional()
-    .describe('Smallest amount, like 12.50. Set currency too, because amounts aren’t converted.'),
+    .describe(
+      `Smallest amount, ${AMOUNT_FORMAT}. Set currency too, because amounts aren’t converted.`,
+    ),
   max_amount: z
     .string()
     .optional()
-    .describe('Largest amount, like 12.50. Set currency too, because amounts aren’t converted.'),
+    .describe(
+      `Largest amount, ${AMOUNT_FORMAT}. Set currency too, because amounts aren’t converted.`,
+    ),
   currency: z.string().optional().describe('Currency code, like USD.'),
   category_id: z.string().optional().describe('ID of a category from get_overview.'),
   panel_id: z.string().optional().describe('ID of a panel from get_overview.'),

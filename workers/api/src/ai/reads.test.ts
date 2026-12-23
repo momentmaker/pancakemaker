@@ -466,6 +466,18 @@ describe('searchExpenses', () => {
       message: expect.stringContaining(field),
     })
   })
+
+  it.each([
+    ['min_amount', '1,250'],
+    ['max_amount', '1,250.00'],
+    ['min_amount', '12,50'],
+  ])('refuses a comma in %s: %s', async (field, amount) => {
+    // #then
+    await expect(searchExpenses(db, { [field]: amount })).rejects.toMatchObject({
+      name: 'InvalidFilterError',
+      message: `${field} must be an amount in digits without commas, with a point before any decimals and at most two of them, like 12 or 12.50`,
+    })
+  })
 })
 
 async function totals(query: TotalsQuery) {

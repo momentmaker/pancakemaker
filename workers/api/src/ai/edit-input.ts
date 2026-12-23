@@ -1,9 +1,9 @@
-import { parseAmount } from '@pancakemaker/ledger/amount'
 import { pickDefaultPanel } from '@pancakemaker/ledger/default-panel'
 import { isImportDate } from '@pancakemaker/ledger/import-values'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getPanelsByRoute, type CategoryRow, type PanelRow } from '@pancakemaker/ledger/queries'
 import { InvalidEditError } from './errors.js'
+import { AMOUNT_FORMAT, parsePlainAmount } from './plain-amount.js'
 import type { ExpenseView } from './reads.js'
 
 export const MAX_DESCRIPTION_LENGTH = 500
@@ -12,8 +12,6 @@ const MAX_TAG_LENGTH = 50
 export const MAX_EXTERNAL_ID_LENGTH = 200
 export const MAX_NAME_LENGTH = 50
 export const MAX_SUMMARY_LENGTH = 200
-export const AMOUNT_FORMAT =
-  'in digits without commas, with a point before any decimals and at most two of them, like 12 or 12.50'
 
 export interface Problem {
   message: string
@@ -28,8 +26,7 @@ export function readDate(value: string, problems: Problem[]): string {
 }
 
 export function readAmount(value: string, problems: Problem[]): number {
-  // An AI can mean 1.25 or 1250 by 1,250.
-  const cents = value.includes(',') ? 0 : (parseAmount(value) ?? 0)
+  const cents = parsePlainAmount(value) ?? 0
   if (cents <= 0) {
     problems.push({ message: `amount must be more than 0, ${AMOUNT_FORMAT}` })
   }
