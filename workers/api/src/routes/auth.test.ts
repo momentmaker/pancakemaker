@@ -243,6 +243,18 @@ describe('sign-in emails', () => {
     expect(res.status).toBe(200)
   })
 
+  it('say “Or enter this code”, because the code works in more than one place', async () => {
+    // #given
+    captureCodes()
+
+    // #when
+    await requestEmail()
+
+    // #then
+    const { html } = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)) as { html: string }
+    expect(html).toContain('>Or enter this code:<')
+  })
+
   it('fail with only the provider’s status in the error', async () => {
     // #given
     const logged = captureErrors()

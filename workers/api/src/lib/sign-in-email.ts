@@ -35,7 +35,7 @@ export async function emailSignInCode(
             Sign In
           </a>
           <div style="margin: 24px 0; padding: 16px; background: #12121a; border-radius: 8px;">
-            <p style="color: #8888aa; font-size: 12px; margin: 0 0 8px 0;">Or enter this code in the app:</p>
+            <p style="color: #8888aa; font-size: 12px; margin: 0 0 8px 0;">Or enter this code:</p>
             <p style="font-size: 32px; letter-spacing: 8px; font-weight: bold; color: #00ffcc; margin: 0;">${code}</p>
           </div>
           <p style="color: #8888aa; font-size: 12px;">This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
