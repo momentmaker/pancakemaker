@@ -26,3 +26,23 @@ export const BUSINESS_CATEGORIES: DefaultCategory[] = [
   { name: 'Professional Services', color: '#f97316' },
   { name: 'Insurance', color: '#64748b' },
 ]
+
+// What a new category can start with.
+export const CATEGORY_COLORS = [
+  '#00ffcc',
+  '#38bdf8',
+  '#c084fc',
+  '#e879f9',
+  '#ff6b9d',
+  '#f97316',
+  '#fbbf24',
+  '#a3e635',
+  '#60a5fa',
+  '#818cf8',
+  '#f472b6',
+  '#fb923c',
+  '#34d399',
+  '#2dd4bf',
+  '#a78bfa',
+  '#fca5a5',
+]
