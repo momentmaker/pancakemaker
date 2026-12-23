@@ -1273,19 +1273,21 @@ undo(person: Person, batch: string): Promise<UndoResult>
 
 **What happens to each change, from the last to the first:**
 
-| Change   | Now                           | Undo                                                                                                          |
-| -------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Added    | As the AI left it             | Delete it, with its receipts                                                                                  |
-| Added    | Already deleted               | Nothing to do, counts as undone                                                                               |
-| Added    | Changed                       | Keep: It was changed later                                                                                    |
-| Changed  | As the AI left it             | Put back the values and tags, unless the old category or panel is gone: Its old category or panel was deleted |
-| Changed  | Changed or deleted            | Keep: It was changed later / It was deleted later                                                             |
-| Deleted  | Still deleted                 | Restore it with the receipts removed with it, except those removed over 30 days ago                           |
-| Deleted  | Already back                  | Nothing to do, counts as undone                                                                               |
-| Deleted  | Gone, or past its series' end | Keep: It can't be restored, because its category or panel was deleted / its series was stopped                |
-| Category | Same name, no live expenses   | Delete it with `deleteGroup`                                                                                  |
-| Category | Renamed, or in use            | Keep: It was changed later / It has expenses                                                                  |
-| Category | Already deleted               | Nothing to do, counts as undone                                                                               |
+| Change   | Now                             | Undo                                                                                                          |
+| -------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Added    | As the AI left it               | Delete it                                                                                                     |
+| Added    | Already deleted                 | Nothing to do, counts as undone                                                                               |
+| Added    | Changed                         | Keep: It was changed later                                                                                    |
+| Added    | Reviewed                        | Keep: It has a review                                                                                         |
+| Added    | As it came back, with a receipt | Keep: It has a receipt that was there before                                                                  |
+| Changed  | As the AI left it               | Put back the values and tags, unless the old category or panel is gone: Its old category or panel was deleted |
+| Changed  | Changed or deleted              | Keep: It was changed later / It was deleted later                                                             |
+| Deleted  | Still deleted                   | Restore it with the receipts removed with it, except those removed over 30 days ago                           |
+| Deleted  | Already back                    | Nothing to do, counts as undone                                                                               |
+| Deleted  | Gone, or past its series' end   | Keep: It can't be restored, because its category or panel was deleted / its series was stopped                |
+| Category | Same name, no live expenses     | Delete it with `deleteGroup`                                                                                  |
+| Category | Renamed, or in use              | Keep: It was changed later / It has expenses                                                                  |
+| Category | Already deleted                 | Nothing to do, counts as undone                                                                               |
 
 A batch that's unknown, another person's, older than 90 days, or with nothing left to undo is refused with `InvalidEditError`.
 

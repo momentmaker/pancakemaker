@@ -38,6 +38,8 @@ export interface UndoPlan {
 }
 
 const CHANGED_LATER = 'It was changed later'
+const HAS_REVIEW = 'It has a review'
+const HAD_RECEIPT = 'It has a receipt that was there before'
 const DELETED_LATER = 'It was deleted later'
 const OLD_PLACE_GONE = 'Its old category or panel was deleted'
 const WENT_WITH_PLACE = 'It can’t be restored, because its category or panel was deleted'
@@ -185,12 +187,15 @@ async function undoAddition(
   const current = await readExpense(tx, change.id)
   const live = await getEditableExpense(tx, userId, change.id)
   if (!current || !live) return 'already_gone'
-  // An AI can't review an expense, so a review is the person's own.
+  const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
+  if (isChanged) return { kept: CHANGED_LATER }
+  // An AI can't review an expense or attach a receipt. An expense that was added again can come
+  // back with those of the person.
   const isReviewed = [live.buy_again, live.planned_uses, live.actual_uses].some(
     (answer) => answer !== null,
   )
-  const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
-  if (isReviewed || isChanged) return { kept: CHANGED_LATER }
+  if (isReviewed) return { kept: HAS_REVIEW }
+  if (current.receipts.length > 0) return { kept: HAD_RECEIPT }
   return { undo: () => removeExpense(tx, userId, live) }
 }
 

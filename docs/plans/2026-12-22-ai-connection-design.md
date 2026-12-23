@@ -137,7 +137,7 @@ Undoing a batch:
 - removes receipts it attached, and restores ones it removed;
 - deletes categories it created, if they're empty.
 
-Anything changed by someone else since then is kept and listed. Undo is itself a normal change, so it syncs to every device. It works for 90 days, except that receipt files are erased 30 days after removal, as they are today.
+Anything changed by someone else since then is kept and listed. So is an added expense that the person reviewed, or that came back with a receipt it had before. Undo is itself a normal change, so it syncs to every device. It works for 90 days, except that receipt files are erased 30 days after removal, as they are today.
 
 Undo needs a connection, because it runs on the server. The app syncs straight after it.
 

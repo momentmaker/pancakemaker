@@ -82,10 +82,12 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     for (const [id, expense] of now.expenses) {
       const was = seen.expenses.get(id)
       // Under the same external ID it can come back with a review or receipt that a device added
-      // while it was deleted. Those then count as part of the addition.
+      // while it was deleted. Those stay the person's.
       const isAddedAgain = by === 'ai' && was?.deleted === 1 && expense.deleted === 0
+      const staysPersons = (field: Field): boolean =>
+        (field === 'review' || field === 'receipts') && expense[field] !== null
       const changed = FIELDS.filter(
-        (field) => !was || isAddedAgain || was[field] !== expense[field],
+        (field) => !was || was[field] !== expense[field] || (isAddedAgain && !staysPersons(field)),
       )
       if (changed.length === 0) continue
       const values = was
@@ -188,14 +190,13 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     return [...expenses, ...categories]
   }
 
-  // Reviewed before it was added again. The undo keeps every addition with a review.
-  const hasOldReview = ({ changes }: BatchedExpense): boolean =>
-    changes[0].before?.deleted !== 0 && changes.some(({ after }) => after.review !== null)
+  const isAddition = ({ changes }: BatchedExpense): boolean => changes[0].before?.deleted !== 0
 
   function isTrue({ id, reason }: KeptChange, batchId: string, now: SeenRows): boolean {
     const { expenses, addedCategories } = batchOf(batchId)
     const change = expenses.get(id)
-    const isLive = now.expenses.get(id)?.deleted === 0
+    const current = now.expenses.get(id)
+    const isLive = current?.deleted === 0
     const inCategory = [...now.expenses].filter(([, expense]) => {
       const first = now.expenses.get(expense.source_expense_id ?? '')
       return expense.category_id === id || (expense.deleted && first?.category_id === id)
@@ -204,7 +205,14 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
       case 'It was changed later': {
         const [added, category] = [addedCategories.get(id), now.categories.get(id)]
         if (added) return category !== undefined && !isSameCategory(added, category)
-        return isLive && (change!.isTouchedByOthers || hasOldReview(change!))
+        return isLive && change!.isTouchedByOthers
+      }
+      case 'It has a review':
+        return isLive && isAddition(change!) && current.review !== null
+      case 'It has a receipt that was there before': {
+        const before = change!.changes[0].after.receipts?.split(',') ?? []
+        const receipts = current?.receipts?.split(',') ?? []
+        return isLive && isAddition(change!) && before.some((receipt) => receipts.includes(receipt))
       }
       case 'It was deleted later':
         return !isLive && change!.isTouchedByOthers
