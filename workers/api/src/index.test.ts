@@ -211,7 +211,7 @@ describe('POST /auth/verify', () => {
   })
 
   it('creates new user and returns JWT for valid token', async () => {
-    // #given - auth token, then no existing user, then the user just inserted
+    // #given - auth token, then marked used, then no existing user, then the user just inserted
     const firstFn = vi
       .fn()
       .mockResolvedValueOnce({
@@ -220,6 +220,7 @@ describe('POST /auth/verify', () => {
         expires_at: new Date(Date.now() + 600000).toISOString(),
         used_at: null,
       })
+      .mockResolvedValueOnce({ id: 'token-id' })
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ id: 'user-new', email: 'new@example.com', base_currency: 'USD' })
 
@@ -244,7 +245,7 @@ describe('POST /auth/verify', () => {
   })
 
   it('returns JWT for existing user', async () => {
-    // #given - first call returns auth_token, second returns existing user
+    // #given - auth token, then marked used, then the existing user
     const firstFn = vi
       .fn()
       .mockResolvedValueOnce({
@@ -253,6 +254,7 @@ describe('POST /auth/verify', () => {
         expires_at: new Date(Date.now() + 600000).toISOString(),
         used_at: null,
       })
+      .mockResolvedValueOnce({ id: 'token-id' })
       .mockResolvedValueOnce({
         id: 'user-123',
         email: 'existing@example.com',
@@ -361,6 +363,7 @@ describe('POST /auth/verify-code', () => {
         expires_at: new Date(Date.now() + 600000).toISOString(),
         used_at: null,
       })
+      .mockResolvedValueOnce({ id: 'token-id' })
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ id: 'user-new', email: 'test@example.com', base_currency: 'USD' })
 

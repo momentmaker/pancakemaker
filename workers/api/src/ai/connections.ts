@@ -26,6 +26,9 @@ export interface NewConnection {
   now: Date
 }
 
+// Apps verified by their domain use one web address as their ID on every computer.
+const isSharedClientId = (clientId: string): boolean => /^https:\/\//i.test(clientId)
+
 const day = (now: Date): string => now.toISOString().slice(0, 10)
 
 const idleCutoff = (now: Date): string =>
@@ -33,28 +36,27 @@ const idleCutoff = (now: Date): string =>
 
 export async function addConnection(db: D1Database, input: NewConnection): Promise<void> {
   const at = input.now.toISOString()
-  await db.batch([
-    db
-      .prepare(
-        `UPDATE ai_connections SET disconnected_at = ?
-         WHERE user_id = ? AND client_id = ? AND disconnected_at IS NULL`,
-      )
-      .bind(at, input.userId, input.clientId),
-    db
-      .prepare(
-        `INSERT INTO ai_connections (id, user_id, client_id, client_name, redirect_host, access, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        input.id,
-        input.userId,
-        input.clientId,
-        input.clientName,
-        input.redirectHost,
-        input.access,
-        at,
-      ),
-  ])
+  const endEarlier = db
+    .prepare(
+      `UPDATE ai_connections SET disconnected_at = ?
+       WHERE user_id = ? AND client_id = ? AND disconnected_at IS NULL`,
+    )
+    .bind(at, input.userId, input.clientId)
+  const insert = db
+    .prepare(
+      `INSERT INTO ai_connections (id, user_id, client_id, client_name, redirect_host, access, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      input.id,
+      input.userId,
+      input.clientId,
+      input.clientName,
+      input.redirectHost,
+      input.access,
+      at,
+    )
+  await db.batch(isSharedClientId(input.clientId) ? [insert] : [endEarlier, insert])
 }
 
 export async function listConnections(

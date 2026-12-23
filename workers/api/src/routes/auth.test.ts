@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { sign, decode } from 'hono/jwt'
 import app from '../index.js'
-import { createTestD1, type TestD1 } from '../test-d1.js'
+import { createTestD1, interruptTokenLookup, type TestD1 } from '../test-d1.js'
 
 const JWT_SECRET = 'test-secret-key-for-testing'
 const NINETY_DAYS_SECONDS = 90 * 24 * 60 * 60
@@ -558,5 +558,41 @@ describe('sign-in tokens', () => {
       status: 401,
       body: { error: 'User not found' },
     })
+  })
+})
+
+describe('one sign-in email used twice at once', () => {
+  const email = 'you@example.com'
+  const code = '123456'
+  const useLink = () => verify('token-1')
+  const useCode = () => post('/auth/verify-code', { email, code })
+
+  it.each([
+    ['the link twice', useLink, useLink],
+    ['the code twice', useCode, useCode],
+  ])('signs in only once with %s', async (_what, first, second) => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'token-1', code })
+
+    // #when
+    const responses = await Promise.all([first(), second()])
+
+    // #then
+    const refused = responses.filter((res) => res.status !== 200)
+    expect(await Promise.all(refused.map(async (res) => [res.status, await res.json()]))).toEqual([
+      [401, { error: 'Token already used' }],
+    ])
+  })
+
+  it('refuses the code when the link is used while it is being checked', async () => {
+    // #given
+    d1.insertAuthToken({ id: 'tok-1', email, token: 'token-1', code })
+    const db = interruptTokenLookup(d1.db, useLink)
+
+    // #when
+    const res = await post('/auth/verify-code', { email, code }, { env: { DB: db } })
+
+    // #then
+    expect([res.status, await res.json()]).toEqual([401, { error: 'Token already used' }])
   })
 })

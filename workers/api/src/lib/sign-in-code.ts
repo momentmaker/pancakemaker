@@ -1,4 +1,5 @@
 export const CODE_LOCKED = 'Too many attempts. Request a new code.'
+export const TOKEN_USED = 'Token already used'
 
 const MAX_FAILED_ATTEMPTS = 5
 
@@ -16,7 +17,7 @@ export function checkTokenRow(row: AuthTokenRow | null): TokenCheck {
     return { ok: false, error: 'Invalid token' }
   }
   if (row.used_at) {
-    return { ok: false, error: 'Token already used' }
+    return { ok: false, error: TOKEN_USED }
   }
   if (new Date(row.expires_at) < new Date()) {
     return { ok: false, error: 'Token expired' }

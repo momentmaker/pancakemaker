@@ -88,6 +88,22 @@ describe('addConnection', () => {
     expect(await startCall(d1.db, USER_ID, 'connection-1', NOW)).toEqual({ status: 'disconnected' })
   })
 
+  it('keeps both connections of an app whose ID is its web address', async () => {
+    // #given
+    const clientId = 'https://ai.example.com/client.json'
+    await addConnection(d1.db, connection({ clientId }))
+
+    // #when
+    await addConnection(d1.db, connection({ id: 'connection-2', clientId }))
+
+    // #then
+    const calls = [
+      await startCall(d1.db, USER_ID, 'connection-1', NOW),
+      await startCall(d1.db, USER_ID, 'connection-2', NOW),
+    ]
+    expect(calls.map(({ status }) => status)).toEqual(['ok', 'ok'])
+  })
+
   it("leaves another person's connection from the same app alone", async () => {
     // #given
     await addConnection(d1.db, connection({ id: 'theirs', userId: OTHER_USER_ID }))

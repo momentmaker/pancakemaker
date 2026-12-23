@@ -1,6 +1,9 @@
 import { createAuthToken, MAX_UNUSED_EMAILED, TOKEN_EXPIRY_MINUTES } from './auth-code.js'
 import { sendEmail } from './resend.js'
 
+export const TOO_MANY_CODES =
+  'Too many sign-in codes requested. Open the link in your latest email, or try again in 15 minutes.'
+
 interface SignInSender {
   apiKey: string
   from: string

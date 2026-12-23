@@ -2,8 +2,14 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../types.js'
 import { createToken } from '../lib/jwt.js'
 import { createAuthToken, MAX_UNUSED, TOKEN_EXPIRY_MINUTES } from '../lib/auth-code.js'
-import { checkSignInCode, checkTokenRow, type AuthTokenRow } from '../lib/sign-in-code.js'
-import { emailSignInCode } from '../lib/sign-in-email.js'
+import {
+  checkSignInCode,
+  checkTokenRow,
+  markCodeUsed,
+  TOKEN_USED,
+  type AuthTokenRow,
+} from '../lib/sign-in-code.js'
+import { emailSignInCode, TOO_MANY_CODES } from '../lib/sign-in-email.js'
 import { requireAuth } from '../middleware/auth.js'
 import { limitSignIn } from '../middleware/sign-in-limit.js'
 import { DEFAULT_CURRENCY, isValidEmail } from '@pancakemaker/shared'
@@ -12,11 +18,8 @@ async function completeVerification(
   db: D1Database,
   row: AuthTokenRow,
   jwtSecret: string,
-): Promise<{ token: string; user: { id: string; email: string; baseCurrency: string } }> {
-  await db
-    .prepare('UPDATE auth_tokens SET used_at = ? WHERE id = ?')
-    .bind(new Date().toISOString(), row.id)
-    .run()
+): Promise<{ token: string; user: { id: string; email: string; baseCurrency: string } } | null> {
+  if (!(await markCodeUsed(db, row.id))) return null
 
   const findUser = () =>
     db
@@ -75,13 +78,7 @@ authRoutes.post('/magic-link', limitSignIn, async (c) => {
     email,
   )
   if (!sent) {
-    return c.json(
-      {
-        error:
-          'Too many sign-in codes requested. Open the link in your latest email, or try again in 15 minutes.',
-      },
-      429,
-    )
+    return c.json({ error: TOO_MANY_CODES }, 429)
   }
 
   return c.json({ ok: true })
@@ -106,7 +103,7 @@ authRoutes.post('/verify', async (c) => {
   }
 
   const result = await completeVerification(db, checked.row, c.env.JWT_SECRET)
-  return c.json(result)
+  return result ? c.json(result) : c.json({ error: TOKEN_USED }, 401)
 })
 
 authRoutes.post('/verify-code', limitSignIn, async (c) => {
@@ -124,7 +121,7 @@ authRoutes.post('/verify-code', limitSignIn, async (c) => {
   }
 
   const result = await completeVerification(c.env.DB, checked.row, c.env.JWT_SECRET)
-  return c.json(result)
+  return result ? c.json(result) : c.json({ error: TOKEN_USED }, 401)
 })
 
 authRoutes.post('/device-code', requireAuth, async (c) => {

@@ -8,12 +8,14 @@ import { Hono, type Context } from 'hono'
 import { isValidEmail } from '@pancakemaker/shared'
 import { addConnection, disconnect, type AiAccess } from '../ai/connections.js'
 import { checkSignInCode, CODE_LOCKED, markCodeUsed } from '../lib/sign-in-code.js'
-import { emailSignInCode } from '../lib/sign-in-email.js'
+import { emailSignInCode, TOO_MANY_CODES } from '../lib/sign-in-email.js'
 import { isOverSignInLimit, TOO_MANY_TRIES } from '../middleware/sign-in-limit.js'
 import type { AppEnv } from '../types.js'
 import { consentPage, noticePage, type PageMessage } from './authorize-page.js'
 
 const NO_MATCH = 'That email and code don’t match. Check both, or get a new code.'
+const CODE_SENT = 'A code is on its way. It works only if that email has a Pancakemaker account.'
+const SEND_FAILED = 'Internal Server Error'
 const MAX_NAME_LENGTH = 100
 const MAX_STORED_HOST_LENGTH = 200
 const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
@@ -87,8 +89,10 @@ const startAgainPage = (): Promise<Response> =>
     400,
   )
 
-const canEmailCode = (env: AppEnv['Bindings']): boolean =>
-  Boolean(env.RESEND_API_KEY && env.EMAIL_FROM)
+function codeSender(env: AppEnv['Bindings']): { apiKey: string; from: string } | undefined {
+  const { RESEND_API_KEY: apiKey, EMAIL_FROM: from } = env
+  return apiKey && from ? { apiKey, from } : undefined
+}
 
 async function openConsent(
   c: Context<AppEnv>,
@@ -110,7 +114,7 @@ async function openConsent(
           name: displayName(details),
           handle,
           query: new URL(request.url).search,
-          canEmailCode: canEmailCode(c.env),
+          canEmailCode: Boolean(codeSender(c.env)),
           message,
         },
         nonce,
@@ -132,31 +136,33 @@ async function signInToConnect(db: D1Database, email: string, code: string): Pro
   if (!checked.ok) {
     return { ok: false, message: checked.error === CODE_LOCKED ? CODE_LOCKED : NO_MATCH }
   }
-  const userId = await findUserId(db, checked.row.email)
-  if (!userId || !(await markCodeUsed(db, checked.row.id))) {
-    return { ok: false, message: NO_MATCH }
-  }
-  return { ok: true, userId }
-}
-
-async function findUserId(db: D1Database, email: string): Promise<string | undefined> {
   const user = await db
     .prepare('SELECT id FROM users WHERE email = ?')
-    .bind(email)
+    .bind(checked.row.email)
     .first<{ id: string }>()
-  return user?.id
+  if (!user || !(await markCodeUsed(db, checked.row.id))) {
+    return { ok: false, message: NO_MATCH }
+  }
+  return { ok: true, userId: user.id }
 }
 
-async function emailCodeToAccount(env: AppEnv['Bindings'], email: string): Promise<void> {
-  const { RESEND_API_KEY: apiKey, EMAIL_FROM: from, APP_URL: appUrl } = env
-  if (!apiKey || !from) return
+async function sendCode(
+  env: AppEnv['Bindings'],
+  sender: { apiKey: string; from: string },
+  email: string,
+): Promise<{ message: PageMessage; status: number }> {
   try {
-    if (await findUserId(env.DB, email)) {
-      await emailSignInCode(env.DB, { apiKey, from, appUrl }, email)
-    }
-  } catch {
-    // The error can hold the address and the provider's answer, so it isn't logged.
-    console.error('Sending a sign-in code from the approval page failed')
+    const sent = await emailSignInCode(env.DB, { ...sender, appUrl: env.APP_URL }, email)
+    return sent
+      ? { message: { kind: 'info', text: CODE_SENT }, status: 200 }
+      : { message: { kind: 'error', text: TOO_MANY_CODES }, status: 429 }
+  } catch (error) {
+    // The error's message can hold the address and the provider's answer, so only its name is logged.
+    console.error(
+      'Sending a sign-in code from the approval page failed',
+      error instanceof Error ? error.name : 'unknown',
+    )
+    return { message: { kind: 'error', text: SEND_FAILED }, status: 500 }
   }
 }
 
@@ -226,16 +232,13 @@ authorizeRoutes.post('/', async (c) => {
     return redirectResponse(headers)
   }
 
-  if (form.decision === 'email' && canEmailCode(c.env)) {
+  const sender = codeSender(c.env)
+  if (form.decision === 'email' && sender) {
     if (!isValidEmail(form.email)) {
       return showAgain({ kind: 'error', text: 'Enter your Pancakemaker email first.' }, 400)
     }
-    const page = await showAgain(
-      { kind: 'info', text: 'If that email has an account, a code is on its way.' },
-      200,
-    )
-    c.executionCtx.waitUntil(emailCodeToAccount(c.env, form.email))
-    return page
+    const { message, status } = await sendCode(c.env, sender, form.email)
+    return showAgain(message, status)
   }
 
   if (form.decision !== 'connect') return startAgainPage()

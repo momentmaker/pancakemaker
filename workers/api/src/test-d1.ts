@@ -19,6 +19,30 @@ export interface TestD1 {
   authTokenCount(): number
 }
 
+/** A database on which something else happens right after the sign-in code or link is looked up. */
+export function interruptTokenLookup(
+  db: D1Database,
+  interruption: () => Promise<unknown>,
+): D1Database {
+  return {
+    ...db,
+    prepare: (sql: string) => ({
+      bind: (...params: unknown[]) => {
+        const statement = db.prepare(sql).bind(...params)
+        if (!sql.startsWith('SELECT id, email, expires_at')) return statement
+        return {
+          ...statement,
+          first: async () => {
+            const row = await statement.first()
+            await interruption()
+            return row
+          },
+        }
+      },
+    }),
+  } as unknown as D1Database
+}
+
 export function createTestD1(): TestD1 {
   const sqlite = new BetterSqlite3(':memory:')
   const migrationsDir = new URL('../migrations/', import.meta.url)

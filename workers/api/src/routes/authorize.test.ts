@@ -7,7 +7,7 @@ import {
 } from '@cloudflare/workers-oauth-provider'
 import app from '../index.js'
 import { listConnections } from '../ai/connections.js'
-import { createTestD1, type TestD1 } from '../test-d1.js'
+import { createTestD1, interruptTokenLookup, type TestD1 } from '../test-d1.js'
 
 const EMAIL = 'a@example.com'
 const USER_ID = 'user-1'
@@ -15,7 +15,10 @@ const CODE = '123456'
 const QUERY = '?client_id=client-1&state=state-1&scope=read'
 const NO_MATCH = 'That email and code don’t match. Check both, or get a new code.'
 const LOCKED = 'Too many attempts. Request a new code.'
-const CODE_SENT = 'If that email has an account, a code is on its way.'
+const CODE_SENT = 'A code is on its way. It works only if that email has a Pancakemaker account.'
+const TOO_MANY_CODES =
+  'Too many sign-in codes requested. Open the link in your latest email, or try again in 15 minutes.'
+const JUST_STARTED = 'Go on only if you just started connecting an AI app yourself.'
 const EMAIL_ENV = { RESEND_API_KEY: 're_test', EMAIL_FROM: 'Ledger <ledger@example.org>' }
 
 const CLIENT: ConsentDescription = {
@@ -89,12 +92,10 @@ function createFakeOAuth(details: Partial<ConsentDescription> = {}) {
 
 let d1: TestD1
 let oauth: ReturnType<typeof createFakeOAuth>
-let background: Promise<unknown>[]
 
 beforeEach(async () => {
   d1 = createTestD1()
   oauth = createFakeOAuth()
-  background = []
   await d1.db
     .prepare('INSERT INTO users (id, email, created_at, updated_at) VALUES (?, ?, ?, ?)')
     .bind(USER_ID, EMAIL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
@@ -106,17 +107,13 @@ afterEach(() => {
 })
 
 function send(path: string, init: RequestInit, env: Record<string, unknown> = {}) {
-  const context = {
-    waitUntil: (work: Promise<unknown>) => void background.push(work),
-    passThroughOnException: () => {},
-    props: {},
-  } as unknown as ExecutionContext
-  return app.request(
-    path,
-    init,
-    { DB: d1.db, APP_URL: 'https://app.example.com', OAUTH_PROVIDER: oauth, ...env },
-    context,
-  )
+  return app.request(path, init, {
+    DB: d1.db,
+    JWT_SECRET: 'test-secret-key-for-testing',
+    APP_URL: 'https://app.example.com',
+    OAUTH_PROVIDER: oauth,
+    ...env,
+  })
 }
 
 const openPage = (env?: Record<string, unknown>, query = QUERY) =>
@@ -139,6 +136,17 @@ function submit(
 
 const connect = (fields: Record<string, string> = {}) =>
   submit({ decision: 'connect', email: EMAIL, code: CODE, access: 'read', ...fields })
+
+const verifyCode = (code: string, email = EMAIL, env?: Record<string, unknown>) =>
+  send(
+    '/auth/verify-code',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, code }),
+    },
+    env,
+  )
 
 const addCode = (options: { email?: string; code?: string; expiresAt?: string } = {}) => {
   const id = crypto.randomUUID()
@@ -250,6 +258,37 @@ describe('GET /authorize', () => {
     expect(page).not.toContain('127.0.0.1')
   })
 
+  it('also warns when a verified app gets access on this computer', async () => {
+    // #given
+    oauth = createFakeOAuth({
+      clientDomain: 'ai.example.com',
+      redirectHost: 'localhost',
+      redirectIsLoopback: true,
+    })
+
+    // #when
+    const page = await (await openPage()).text()
+
+    // #then
+    expect(page).toContain('Verified as <strong>ai.example.com</strong>.')
+    expect(page).toMatch(new RegExp(`<p class="warning">\\s*${JUST_STARTED}`))
+    expect(page).not.toContain('isn’t verified')
+  })
+
+  it.each([
+    ['an unverified app on this computer', { redirectIsLoopback: true }, 1],
+    ['a verified app elsewhere', { clientDomain: 'ai.example.com' }, 0],
+  ])('gives %s the right number of warnings', async (_app, details, warnings) => {
+    // #given
+    oauth = createFakeOAuth(details)
+
+    // #when
+    const page = await (await openPage()).text()
+
+    // #then
+    expect(page.split(JUST_STARTED)).toHaveLength(warnings + 1)
+  })
+
   it('selects read only, whatever the app asked for', async () => {
     // #given
     oauth = createFakeOAuth({ scope: ['read', 'edit'] })
@@ -343,7 +382,7 @@ describe('GET /authorize', () => {
     const page = await res.text()
     expect(res.status).toBe(400)
     expect(page).toContain('start again from your AI app')
-    expect(page).not.toContain('403')
+    expect(page).not.toContain('HTTP 403')
   })
 })
 
@@ -512,6 +551,39 @@ describe('approving a connection', () => {
     // #then
     expect(responses.map((res) => res.status).sort()).toEqual([302, 401])
     expect(oauth.approveConsent).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a code used here and in the app at once', () => {
+  it('is refused in the app when this page used it first', async () => {
+    // #given
+    addCode()
+    await openPage()
+    const DB = interruptTokenLookup(d1.db, () => connect())
+
+    // #when
+    const res = await verifyCode(CODE, EMAIL, { DB })
+
+    // #then
+    expect([res.status, await res.json()]).toEqual([401, { error: 'Token already used' }])
+    expect(await connections()).toHaveLength(1)
+  })
+
+  it('is refused here when the app used it first', async () => {
+    // #given
+    addCode()
+    await openPage()
+    const DB = interruptTokenLookup(d1.db, () => verifyCode(CODE))
+
+    // #when
+    const res = await submit(
+      { decision: 'connect', email: EMAIL, code: CODE, access: 'read' },
+      { env: { DB } },
+    )
+
+    // #then
+    expect([res.status, await connections()]).toEqual([401, []])
+    expect(await res.text()).toContain(NO_MATCH)
   })
 })
 
@@ -712,37 +784,85 @@ describe('Email me a code', () => {
     },
   )
 
-  it('answers the same whether or not the address has an account', async () => {
-    // #given
-    mockResend()
-    await openPage(EMAIL_ENV)
+  const askMagicLink = (email: string) =>
+    send(
+      '/auth/magic-link',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      },
+      EMAIL_ENV,
+    )
 
-    // #when
-    const known = await askForCode()
-    const unknown = await askForCode('b@example.com')
-
-    // #then
-    const comparable = async (res: Response) =>
-      (await res.text())
-        .replace(/nonce="[^"]+"/, '')
-        .replace(/handle-\d/, '')
-        .replace(/value="[ab]@example.com"/, '')
-    expect([known.status, unknown.status]).toEqual([200, 200])
-    const page = await comparable(known)
-    expect(page).toMatch(new RegExp(`role="status"[^>]*>\\s*${CODE_SENT}`))
-    expect(await comparable(unknown)).toBe(page)
+  const answer = async (res: Response) => ({
+    status: res.status,
+    body: (await res.text())
+      .replace(/nonce="[^"]+"/, '')
+      .replace(/handle-\d+/, '')
+      .replace(/value="[ab]@example.com"/, ''),
   })
 
-  it('answers without waiting for the email', async () => {
+  async function expectSameForBoth(
+    steps: (email: string) => Promise<Response[]>,
+  ): Promise<{ status: number; body: string }[]> {
+    const known = await Promise.all((await steps(EMAIL)).map(answer))
+    const unknown = await Promise.all((await steps('b@example.com')).map(answer))
+    expect(unknown).toEqual(known)
+    return known
+  }
+
+  it('answers a known and an unknown address the same through six wrong codes', async () => {
     // #given
-    vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise(() => {}))
-    await openPage(EMAIL_ENV)
+    mockResend()
 
     // #when
-    const res = await askForCode()
+    const answers = await expectSameForBoth(async (email) => {
+      const responses = [await askForCode(email)]
+      for (let i = 0; i < 6; i++) responses.push(await connect({ email, code: 'wrong' }))
+      return responses
+    })
 
     // #then
-    expect([res.status, background.length]).toEqual([200, 1])
+    expect(answers[0].status).toBe(200)
+    expect(answers[0].body).toMatch(new RegExp(`role="status"[^>]*>\\s*${CODE_SENT}`))
+    expect(answers[1].body).toContain(NO_MATCH)
+    expect(answers[6].body).toContain(LOCKED)
+  })
+
+  it('answers both the same once it refuses more codes, here and in the app', async () => {
+    // #given
+    mockResend()
+
+    // #when
+    const answers = await expectSameForBoth(async (email) => {
+      const responses = []
+      for (let i = 0; i < 6; i++) responses.push(await askForCode(email))
+      return [...responses, await askMagicLink(email)]
+    })
+
+    // #then
+    expect(answers.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200, 429, 429])
+    expect(answers[5].body).toMatch(new RegExp(`role="alert"[^>]*>\\s*${TOO_MANY_CODES}`))
+    expect(answers[6].body).toContain(TOO_MANY_CODES)
+  })
+
+  it('answers both the same after a failed send and a wrong code', async () => {
+    // #given
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockResend(() => new Response('', { status: 500 }))
+
+    // #when
+    const answers = await expectSameForBoth(async (email) => [
+      await askForCode(email),
+      await connect({ email, code: 'wrong' }),
+    ])
+
+    // #then
+    const inApp = await askMagicLink(EMAIL)
+    expect(answers.map(({ status }) => status)).toEqual([inApp.status, 401])
+    expect(answers[0].body).toMatch(new RegExp(`role="alert"[^>]*>\\s*${await inApp.text()}`))
+    expect(answers[1].body).toContain(NO_MATCH)
   })
 
   it('sends a code that approves the connection', async () => {
@@ -750,7 +870,6 @@ describe('Email me a code', () => {
     const resend = mockResend()
     await openPage(EMAIL_ENV)
     const page = await (await askForCode()).text()
-    await Promise.all(background)
     const sent = JSON.parse(String(resend.mock.calls[0][1]?.body)) as { to: string; html: string }
 
     // #when
@@ -763,32 +882,19 @@ describe('Email me a code', () => {
     expect([sent.to, checkedAccess(page), res.status]).toEqual([EMAIL, ['edit'], 302])
   })
 
-  it('sends nothing to an address without an account', async () => {
+  it('refuses the right code for an address without an account, and creates none', async () => {
     // #given
     const resend = mockResend()
     await openPage(EMAIL_ENV)
-
-    // #when
     await askForCode('b@example.com')
-    await Promise.all(background)
-
-    // #then
-    expect([resend.mock.calls.length, d1.authTokenCount()]).toEqual([0, 0])
-  })
-
-  it('stops after five unused codes', async () => {
-    // #given
-    const resend = mockResend()
-    await openPage(EMAIL_ENV)
+    const { html } = JSON.parse(String(resend.mock.calls[0][1]?.body)) as { html: string }
 
     // #when
-    for (let i = 0; i < 6; i++) {
-      await askForCode()
-      await Promise.all(background)
-    }
+    const res = await connect({ email: 'b@example.com', code: html.match(/>(\d{6})</)![1] })
 
     // #then
-    expect(resend).toHaveBeenCalledTimes(5)
+    expect([res.status, await userCount()]).toEqual([401, 1])
+    expect(await res.text()).toContain(NO_MATCH)
   })
 
   it('asks for an email address when there isn’t one', async () => {
@@ -799,7 +905,7 @@ describe('Email me a code', () => {
     const res = await askForCode('not-an-email')
 
     // #then
-    expect([res.status, background.length]).toEqual([400, 0])
+    expect([res.status, d1.authTokenCount()]).toEqual([400, 0])
     expect(await res.text()).toContain('Enter your Pancakemaker email first.')
   })
 
@@ -811,7 +917,7 @@ describe('Email me a code', () => {
     const res = await askForCode(EMAIL, {})
 
     // #then
-    expect([res.status, background.length]).toEqual([400, 0])
+    expect([res.status, d1.authTokenCount()]).toEqual([400, 0])
     expect(await res.text()).not.toContain(CODE_SENT)
   })
 
@@ -823,10 +929,11 @@ describe('Email me a code', () => {
 
     // #when
     await askForCode()
-    await Promise.all(background)
 
     // #then
-    expect(log.mock.calls).toEqual([['Sending a sign-in code from the approval page failed']])
+    expect(log.mock.calls).toEqual([
+      ['Sending a sign-in code from the approval page failed', 'Error'],
+    ])
   })
 })
 

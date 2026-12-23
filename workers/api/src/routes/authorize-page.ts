@@ -165,7 +165,11 @@ export function consentPage(form: ConsentForm, nonce: string): Html {
             This name isn’t verified. Go on only if you just started connecting an AI app yourself.
           </p>`}
       ${details.redirectIsLoopback
-        ? html`<p>Access will be sent to an app on this computer.</p>`
+        ? html`<p>Access will be sent to an app on this computer.</p>
+            ${details.clientDomain &&
+            html`<p class="warning">
+              Go on only if you just started connecting an AI app yourself.
+            </p>`}`
         : html`<p>Access will be sent to <strong>${details.redirectHost}</strong>.</p>`}
       <p>It, and the company that runs it, will be able to see your expenses and receipts.</p>
       <form method="post" action="/authorize">
