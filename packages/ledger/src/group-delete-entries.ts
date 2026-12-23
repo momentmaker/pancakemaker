@@ -1,4 +1,4 @@
-import type { Database } from '../db/interface.js'
+import type { Database } from './interface.js'
 import {
   applyGroupDelete,
   ensureGroupExists,
@@ -7,9 +7,9 @@ import {
   rememberDeletedGroup,
   removeExpenseWithGroup,
   type GroupTable,
-} from '../db/group-deletes.js'
-import type { PanelRow } from '../db/queries.js'
-import type { SyncPullEntry } from './api-client.js'
+} from './group-deletes.js'
+import type { PanelRow } from './queries.js'
+import type { SyncPullEntry } from './sync-entry.js'
 
 type Payload = Record<string, unknown>
 type GroupDeleteEntry = SyncPullEntry & { table_name: GroupTable }

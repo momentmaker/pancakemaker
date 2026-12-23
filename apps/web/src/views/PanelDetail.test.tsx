@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
-import type { Database } from '../db/interface'
+import type { Database } from '@pancakemaker/ledger/interface'
 import {
   createExpense,
   createPanel,
@@ -9,10 +9,10 @@ import {
   getPanelsByRoute,
   upsertExchangeRates,
   type PanelRow,
-} from '../db/queries'
-import { createReceipt, getReceipt } from '../db/receipts'
-import { generateRecurringExpenses } from '../db/recurring-generator'
-import { localDateString } from '../lib/month'
+} from '@pancakemaker/ledger/queries'
+import { createReceipt, getReceipt } from '@pancakemaker/ledger/receipts'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import { localDateString } from '@pancakemaker/ledger/month'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils'
 
 const ID = '11111111-1111-4111-8111-111111111111'

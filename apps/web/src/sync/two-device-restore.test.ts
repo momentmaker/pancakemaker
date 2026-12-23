@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBackup, restoreBackup, type PancakeBackup } from '../db/backup.js'
-import { removeExpense } from '../db/expense-actions.js'
-import { deleteGroup } from '../db/group-deletes.js'
+import { removeExpense } from '@pancakemaker/ledger/expense-actions'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import {
   changeOccurrence,
   deviceWithSeries,

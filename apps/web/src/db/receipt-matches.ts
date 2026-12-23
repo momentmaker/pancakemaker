@@ -1,7 +1,7 @@
 import { totalIn, type Rates } from '../lib/receipt-draft'
-import { EXPENSE_KEY_SQL } from './expense-key'
-import type { Database } from './interface'
-import type { ReceiptRow } from './receipts'
+import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
+import type { Database } from '@pancakemaker/ledger/interface'
+import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
 
 const DAYS_APART = 5
 const FOREIGN_TOLERANCE = 0.05

@@ -11,6 +11,7 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "@pancakemaker/ledger": "*",
     "@pancakemaker/shared": "*",
     "papaparse": "^5.7.1",
     "react": "^19.0.0",

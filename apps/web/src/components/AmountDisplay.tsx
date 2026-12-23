@@ -1,4 +1,4 @@
-import { formatCurrency } from '../lib/format'
+import { formatCurrency } from '@pancakemaker/ledger/format'
 
 interface AmountDisplayProps {
   amount: number

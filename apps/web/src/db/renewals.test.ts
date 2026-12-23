@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createTestDatabase } from './test-db.js'
-import { runMigrations } from './migrations.js'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
 import {
   createUser,
   createRoute,
@@ -10,10 +10,10 @@ import {
   updateExpense,
   softDeleteExpense,
   type ExpenseRow,
-} from './queries.js'
-import { generateRecurringExpenses } from './recurring-generator.js'
+} from '@pancakemaker/ledger/queries'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { getRenewalRadar, selectComingUp, type UpcomingCharge } from './renewals.js'
-import type { Database } from './interface.js'
+import type { Database } from '@pancakemaker/ledger/interface'
 
 describe('getRenewalRadar', () => {
   let db: Database

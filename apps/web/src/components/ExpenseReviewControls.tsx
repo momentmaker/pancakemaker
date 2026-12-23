@@ -6,7 +6,7 @@ import {
   parseUseCount,
   type BuyAgain,
   type ExpenseReview,
-} from '../lib/expense-review'
+} from '@pancakemaker/ledger/expense-review'
 import { Button } from './Button'
 import { FormInput } from './FormInput'
 

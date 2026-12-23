@@ -7,7 +7,7 @@ import {
   useMonthScrubControls,
   type MonthScrubContextValue,
 } from './useMonthScrub.js'
-import { addMonths } from '../lib/month.js'
+import { addMonths } from '@pancakemaker/ledger/month'
 
 afterEach(cleanup)
 

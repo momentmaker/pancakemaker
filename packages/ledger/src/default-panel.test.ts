@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { PanelRow } from '../db/queries.js'
+import type { PanelRow } from './queries.js'
 import { pickDefaultPanel } from './default-panel.js'
 
 const panel = (id: string, change: Partial<PanelRow>): PanelRow => ({

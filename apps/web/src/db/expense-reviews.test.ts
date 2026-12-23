@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { applyRemoteEntry } from '../sync/apply-entries'
-import { summarizeExpenseReviews } from '../lib/expense-review'
+import { applyRemoteEntry } from '@pancakemaker/ledger/apply-entries'
+import { summarizeExpenseReviews } from '@pancakemaker/ledger/expense-review'
 import { createBackup, restoreBackup } from './backup'
-import { saveExpenseReview } from './expense-reviews'
-import { runMigrations } from './migrations'
+import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
 import {
   createExpense,
   getCategoriesByRoute,
   getExpensesByCategory,
   getPanelsByRoute,
-} from './queries'
-import { generateRecurringExpenses } from './recurring-generator'
-import { saveNewExpense } from './save-expense'
-import { seedDefaultData } from './seed'
-import { createTestDatabase } from './test-db'
+} from '@pancakemaker/ledger/queries'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
 
 async function setup() {
   const db = createTestDatabase()

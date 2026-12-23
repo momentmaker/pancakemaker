@@ -1,12 +1,16 @@
 import { vi } from 'vitest'
-import { createTestDatabase } from '../db/test-db.js'
-import { runMigrations } from '../db/migrations.js'
-import { seedDefaultData } from '../db/seed.js'
-import type { Database } from '../db/interface.js'
-import { editExpense, getEditableExpense, type EditableExpense } from '../db/expense-actions.js'
-import { createCategory, logSyncEntry, type ExpenseRow } from '../db/queries.js'
-import { generateRecurringExpenses } from '../db/recurring-generator.js'
-import { saveNewExpense } from '../db/save-expense.js'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
+import type { Database } from '@pancakemaker/ledger/interface'
+import {
+  editExpense,
+  getEditableExpense,
+  type EditableExpense,
+} from '@pancakemaker/ledger/expense-actions'
+import { createCategory, logSyncEntry, type ExpenseRow } from '@pancakemaker/ledger/queries'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { reconcileAfterAuth } from './reconcile.js'
 import { createSyncEngine } from './sync-engine.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'

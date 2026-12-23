@@ -8,9 +8,9 @@ import {
   type ReactNode,
 } from 'react'
 import { useDatabase } from '../db/DatabaseContext.js'
-import type { Database } from '../db/interface.js'
+import type { Database } from '@pancakemaker/ledger/interface'
 import { uploadWaitingReceipts, type UploadPass } from './receipt-upload.js'
-import { generateRecurringExpenses } from '../db/recurring-generator.js'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { createSyncEngine, type SyncStatus, type SyncEngine } from './sync-engine.js'
 
 interface SyncState {

@@ -1,4 +1,4 @@
-import type { Database } from './interface'
+import type { Database } from './interface.js'
 import {
   createExpense,
   logSyncEntry,
@@ -9,18 +9,18 @@ import {
   EXPENSE_REVIEW_JOIN,
   type ExpenseRow,
   type ReviewedExpense,
-} from './queries'
-import { getTagsForExpenses, tagExpense, untagExpense } from './lenses'
-import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from './receipts'
-import { splitTags } from '../lib/keyboard/capture'
-import { localDateString } from '../lib/month'
-import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
+} from './queries.js'
+import { getTagsForExpenses, tagExpense, untagExpense } from './lenses.js'
+import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from './receipts.js'
+import { splitTags } from './capture.js'
+import { localDateString } from './month.js'
+import { deletedMessage, stoppedMessage } from './undo-messages.js'
 import {
   stopRecurringFrom,
   undoStopRecurring,
   type StopRecurringResult,
-} from './recurring-generator'
-import type { UndoEntry } from '../hooks/useUndo'
+} from './recurring-generator.js'
+import type { UndoEntry } from './undo-entry.js'
 
 export interface EditableExpense extends ReviewedExpense {
   route_id: string

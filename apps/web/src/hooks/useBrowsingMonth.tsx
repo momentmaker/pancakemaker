@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
-import { currentMonth, isMonth } from '../lib/month'
+import { currentMonth, isMonth } from '@pancakemaker/ledger/month'
 
 const BrowsingMonthContext = createContext<{
   month: string

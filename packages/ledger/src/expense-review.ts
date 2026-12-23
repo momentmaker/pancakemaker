@@ -1,4 +1,4 @@
-import { formatCurrency } from './format'
+import { formatCurrency } from './format.js'
 
 export const buyAgainChoices = ['yes', 'maybe', 'no'] as const
 export type BuyAgain = (typeof buyAgainChoices)[number]

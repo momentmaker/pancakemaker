@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getEditableExpense, removeExpense } from '../db/expense-actions.js'
-import { getExpenseReceipts, getReceipt, getUnlinkedReceipts } from '../db/receipts.js'
-import { saveNewExpense } from '../db/save-expense.js'
+import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
+import { getExpenseReceipts, getReceipt, getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { getTestDb, setupTestDb } from '../test-utils.js'
 import { storeToken } from './api-client.js'
 import {

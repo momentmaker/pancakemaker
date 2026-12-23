@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createBackup, restoreBackup } from '../db/backup.js'
-import { getTagsForExpenses } from '../db/lenses.js'
-import { saveNewExpense } from '../db/save-expense.js'
+import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import {
   localDevice,
   setUpFakeServer,

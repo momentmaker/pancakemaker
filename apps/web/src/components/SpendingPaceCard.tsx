@@ -1,6 +1,6 @@
 import { Card } from './Card'
 import { AmountDisplay } from './AmountDisplay'
-import { formatCurrency } from '../lib/format'
+import { formatCurrency } from '@pancakemaker/ledger/format'
 import { ghostDelta } from '../lib/pace'
 
 interface SpendingPaceCardProps {

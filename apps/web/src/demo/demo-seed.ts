@@ -1,4 +1,4 @@
-import type { Database } from '../db/interface.js'
+import type { Database } from '@pancakemaker/ledger/interface'
 import type { AppState } from '../hooks/useAppState.js'
 import {
   createUser,
@@ -6,11 +6,11 @@ import {
   createCategory,
   createPanel,
   createExpense,
-} from '../db/queries.js'
+} from '@pancakemaker/ledger/queries'
 import type { DemoPersona } from './demo-personas.js'
-import { expenseOccurrenceKey } from '../db/expense-key.js'
-import { applyExpenseReview } from '../db/expense-reviews.js'
-import { localDateString } from '../lib/month.js'
+import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
+import { applyExpenseReview } from '@pancakemaker/ledger/expense-reviews'
+import { localDateString } from '@pancakemaker/ledger/month'
 
 function dayOffsetToDate(dayOffset: number): string {
   const d = new Date()

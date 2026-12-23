@@ -1,5 +1,5 @@
-import type { CategoryRow, PanelRow } from '../../db/queries'
-import { parseAmount } from '../amount.js'
+import type { CategoryRow, PanelRow } from './queries.js'
+import { parseAmount } from './amount.js'
 
 // Pure parser + resolver for the `:` command-line capture. No DOM/state — the
 // testable contract the capture bar builds on.

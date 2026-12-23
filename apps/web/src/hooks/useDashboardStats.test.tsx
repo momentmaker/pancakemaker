@@ -4,12 +4,17 @@ import type { ReactNode } from 'react'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
 import { AppStateContext, type AppState } from './useAppState.js'
 import { SyncProvider } from '../sync/SyncContext.js'
-import { createTestDatabase } from '../db/test-db.js'
-import { runMigrations } from '../db/migrations.js'
-import { seedDefaultData } from '../db/seed.js'
-import { createPanel, createCategory, createExpense, getDashboardExpenses } from '../db/queries.js'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
+import {
+  createPanel,
+  createCategory,
+  createExpense,
+  getDashboardExpenses,
+} from '@pancakemaker/ledger/queries'
 import { useDashboardStats } from './useDashboardStats.js'
-import type { Database } from '../db/interface.js'
+import type { Database } from '@pancakemaker/ledger/interface'
 
 let db: Database
 let appState: AppState

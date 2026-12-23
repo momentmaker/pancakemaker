@@ -5,10 +5,10 @@ import { DatabaseProvider } from './db/DatabaseContext'
 import { AppStateContext, type AppState } from './hooks/useAppState'
 import { BrowsingMonthProvider } from './hooks/useBrowsingMonth'
 import { SyncProvider } from './sync/SyncContext'
-import { createTestDatabase } from './db/test-db'
-import { runMigrations } from './db/migrations'
-import { seedDefaultData } from './db/seed'
-import type { Database } from './db/interface'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
+import type { Database } from '@pancakemaker/ledger/interface'
 
 let cachedDb: Database | null = null
 let cachedState: AppState | null = null

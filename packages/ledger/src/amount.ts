@@ -1,4 +1,4 @@
-import { parseCents } from './import-values'
+import { parseCents } from './import-values.js'
 
 export const AMOUNT_HELP = 'Enter an amount like 1,234.56.'
 

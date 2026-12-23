@@ -1,4 +1,4 @@
-import { daysInMonth } from './month'
+import { daysInMonth } from '@pancakemaker/ledger/month'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

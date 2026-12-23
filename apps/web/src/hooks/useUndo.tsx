@@ -9,12 +9,10 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import type { UndoEntry } from '@pancakemaker/ledger/undo-entry'
 import { UndoToast } from '../components/UndoToast'
 
-export interface UndoEntry {
-  message: string
-  undo: () => Promise<void>
-}
+export type { UndoEntry }
 
 // Without undo it is only a message.
 export type ToastEntry = Pick<UndoEntry, 'message'> & Partial<Pick<UndoEntry, 'undo'>>

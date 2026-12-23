@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DashboardExpenseRow } from '../db/queries'
+import type { DashboardExpenseRow } from '@pancakemaker/ledger/queries'
 import {
   comparableExpenses,
   compareMonthlySpending,

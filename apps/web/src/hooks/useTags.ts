@@ -1,6 +1,12 @@
 import { useState, useCallback } from 'react'
 import { useDatabase } from '../db/DatabaseContext.js'
-import { getTagsByUser, createTag, deleteTag, logSyncEntry, type TagRow } from '../db/queries.js'
+import {
+  getTagsByUser,
+  createTag,
+  deleteTag,
+  logSyncEntry,
+  type TagRow,
+} from '@pancakemaker/ledger/queries'
 
 export function useTags(userId: string) {
   const db = useDatabase()

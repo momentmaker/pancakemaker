@@ -1,4 +1,4 @@
-import type { Database } from './interface.js'
+import type { Database } from '@pancakemaker/ledger/interface'
 
 export interface DailyTotalRow {
   date: string

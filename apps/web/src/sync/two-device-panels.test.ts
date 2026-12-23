@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { changePanel } from '../db/panel-changes.js'
-import { logSyncEntry, type PanelRow } from '../db/queries.js'
+import { changePanel } from '@pancakemaker/ledger/panel-changes'
+import { logSyncEntry, type PanelRow } from '@pancakemaker/ledger/queries'
 import { nextMoment, setUpFakeServer, signedInDevice, sync, USER } from './test-devices.js'
 import type { Device } from './test-devices.js'
 

@@ -2,7 +2,7 @@ import { screen, cleanup } from '@testing-library/react'
 import { Routes, Route } from 'react-router-dom'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
-import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '../db/queries.js'
+import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '@pancakemaker/ledger/queries'
 import { YearView } from './YearView.js'
 
 afterEach(cleanup)

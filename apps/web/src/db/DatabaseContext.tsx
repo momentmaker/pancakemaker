@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
-import type { Database } from './interface.js'
+import type { Database } from '@pancakemaker/ledger/interface'
 
 interface DatabaseContextValue {
   db: Database | null

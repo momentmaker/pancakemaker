@@ -1,6 +1,6 @@
-import type { Database } from './interface.js'
-import type { ExpenseRow } from './queries.js'
-import { calculateMissingDates } from './recurring-generator.js'
+import type { Database } from '@pancakemaker/ledger/interface'
+import type { ExpenseRow } from '@pancakemaker/ledger/queries'
+import { calculateMissingDates } from '@pancakemaker/ledger/recurring-generator'
 
 const PRICE_CHANGE_LOOKBACK_DAYS = 120
 const RECENTLY_ENDED_DAYS = 90

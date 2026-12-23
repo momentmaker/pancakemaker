@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { createTestDatabase } from '../db/test-db.js'
-import { runMigrations } from '../db/migrations.js'
-import { seedDefaultData } from '../db/seed.js'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
 import {
   createCategory,
   createExpense,
@@ -17,9 +17,9 @@ import {
   type RouteRow,
   type CategoryRow,
   type PanelRow,
-} from '../db/queries.js'
-import type { Database } from '../db/interface.js'
-import { createReceipt } from '../db/receipts.js'
+} from '@pancakemaker/ledger/queries'
+import type { Database } from '@pancakemaker/ledger/interface'
+import { createReceipt } from '@pancakemaker/ledger/receipts'
 import { reconcileAfterAuth, AccountSwitchBlockedError } from './reconcile.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
 import { getStoredSyncCursor, storeToken } from './api-client.js'

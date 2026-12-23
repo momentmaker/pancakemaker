@@ -1,7 +1,7 @@
 import type { Database } from './interface.js'
 import { getPanelsByRoute, logSyncEntry, softDeleteExpense, type PanelRow } from './queries.js'
 import { removeReceiptsIn } from './receipts.js'
-import { pickDefaultPanel } from '../lib/default-panel.js'
+import { pickDefaultPanel } from './default-panel.js'
 
 // Categories and panels are the two groups every expense belongs to.
 export const GROUPS = {

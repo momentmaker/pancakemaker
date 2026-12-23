@@ -7,7 +7,7 @@ import { AmountDisplay } from './AmountDisplay'
 import { SyncIndicator } from './SyncIndicator'
 import { EmptyState } from './EmptyState'
 import { QuickAdd } from './QuickAdd'
-import type { CategoryRow, PanelRow } from '../db/queries'
+import type { CategoryRow, PanelRow } from '@pancakemaker/ledger/queries'
 import { setupTestDb, renderWithProviders } from '../test-utils'
 
 describe('Card', () => {

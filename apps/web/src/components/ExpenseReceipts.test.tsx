@@ -7,8 +7,8 @@ import {
   getExpenseReceipts,
   getReceipt,
   getUnlinkedReceipts,
-} from '../db/receipts.js'
-import { saveNewExpense } from '../db/save-expense.js'
+} from '@pancakemaker/ledger/receipts'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { ReceiptsProvider, useReceipts } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
 import { setScanChoice } from '../lib/receipt-consent.js'

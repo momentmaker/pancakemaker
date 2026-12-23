@@ -7,10 +7,10 @@ import {
   createExpense,
   getExportRows,
   type ExportRow,
-} from '../db/queries'
-import type { Database } from '../db/interface'
-import { createTestDatabase } from '../db/test-db'
-import { runMigrations } from '../db/migrations'
+} from '@pancakemaker/ledger/queries'
+import type { Database } from '@pancakemaker/ledger/interface'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
 import { formatCSV, formatJSON, exportData, formatTaxEnvelope } from './export'
 import { applyCsvMapping, mappingForPancakemakerCsv, parseImportCsv } from './expense-import'
 

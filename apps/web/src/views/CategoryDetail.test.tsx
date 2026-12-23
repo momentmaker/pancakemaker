@@ -6,7 +6,7 @@ import {
   createPanel,
   getCategoriesByRoute,
   upsertExchangeRates,
-} from '../db/queries'
+} from '@pancakemaker/ledger/queries'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils'
 
 beforeEach(async () => {

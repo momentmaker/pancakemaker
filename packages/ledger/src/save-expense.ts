@@ -7,7 +7,7 @@ import {
 } from './queries.js'
 import { saveExpenseReview, type ExpenseReviewPatch } from './expense-reviews.js'
 import { tagExpense } from './lenses.js'
-import { splitTags } from '../lib/keyboard/capture.js'
+import { splitTags } from './capture.js'
 
 export interface NewExpenseInput extends CreateExpenseInput {
   review?: ExpenseReviewPatch
