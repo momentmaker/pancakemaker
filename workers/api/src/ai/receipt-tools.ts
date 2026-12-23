@@ -42,7 +42,7 @@ const expectInput = z.strictObject({
         file_name: z
           .string()
           .describe(
-            `The file’s original name, up to ${MAX_FILE_NAME_LENGTH} characters. Folders in front of it are left out.`,
+            `The file’s original name, also for a converted or smaller copy, up to ${MAX_FILE_NAME_LENGTH} characters. Folders in front of it are left out.`,
           ),
         vendor: z
           .string()
@@ -146,21 +146,28 @@ export function registerReceiptTools(
       title: 'Expect receipt files',
       description:
         `Says which receipt file belongs to which expense, for up to ${MAX_EXPECTED} files, and ` +
-        'returns the ways to send them. The files themselves can’t go through this tool. If you ' +
-        'can send files, send each with an HTTP PUT of its raw bytes to its upload_link: ' +
-        'curl -T FILE "LINK". Send them one after another, not at the same time. Send a JPEG, PNG, ' +
-        'WebP or PDF of at most 5 MB. Send a photo as a JPEG of up to 2,000 pixels on the long ' +
-        `side. A link takes one file and works for ${LINK_MINUTES} minutes without a sign-in, so ` +
-        'don’t share it. The answer is attached, or in_tray when the expense was deleted ' +
-        'meanwhile; an error says what to do. If you can’t send files, give the person page ' +
-        'instead: they open it, signed in, and add all the files there. Tell them to use the ' +
-        'original file names, because each file goes to its expense by its name. ' +
-        `Files can arrive for ${EXPECTED_DAYS} days. waiting_receipts in list_activity shows how ` +
-        'many are still missing. For new links, repeat the call, with batch if it can still be ' +
-        'continued: files that arrived are skipped as already_received. Give the details again ' +
-        'too, because each call replaces them. An expense waits for one file unless you set ' +
-        'extra, so another file_name replaces the one it waits for. An expense that already has a ' +
-        'receipt is refused without extra. Each file counts as one change and one log entry when ' +
+        'returns the ways to send them. The files themselves can’t go through this tool. Always ' +
+        'give the original file_name, never a new one: files for different expenses can have the ' +
+        'same name. ' +
+        'If you can send files, send each with an HTTP PUT of its raw bytes to its upload_link: ' +
+        'curl -T FILE "LINK". Send them one after another, not at the same time. A link takes one ' +
+        'JPEG, PNG, WebP or PDF of at most 5 MB. Send a photo as a JPEG of up to 2,000 pixels on ' +
+        'the long side. If you convert a file or make it smaller for this, file_name is still the ' +
+        'original name; delete any copies you made once they are sent. A link works for ' +
+        `${LINK_MINUTES} minutes without a sign-in, so don’t share it. The answer is attached, or ` +
+        'in_tray when the expense was deleted meanwhile; an error says what to do. ' +
+        'If you can’t send files, give the person page instead: they open it, signed in, and add ' +
+        'all the files there. Files go to their expenses by their original file names. When some ' +
+        'have the same name, the page shows the person each photo and asks which expense it’s ' +
+        'for. It also converts photos and makes them smaller, so the person never has to change a ' +
+        'photo first; only a PDF has to be at most 5 MB there too. ' +
+        `Files can arrive for ${EXPECTED_DAYS} days. To go on after an interruption, call ` +
+        'list_activity with the batch: waiting shows which files are still missing. For new ' +
+        'links, repeat the call, with batch if it can still be continued: files that arrived are ' +
+        'skipped as already_received. Give the details again too, because each call replaces ' +
+        'them. An expense waits for one file unless you set extra, so another file_name replaces ' +
+        'the one it waits for. An expense that already has a receipt is refused without extra. ' +
+        'Each file counts as one change and one log entry when ' +
         'you first ask for it, not when it arrives. receipt_storage, in bytes, is the space for ' +
         `receipts. ${ITEMS}${SKIPS}${BATCH}`,
       inputSchema: expectInput,

@@ -24,6 +24,7 @@ export type ReceiveRefusal =
   | { status: 'refused'; file: FileRefusal }
 
 interface WaitingExpense {
+  id: string
   date: string
   amount: string
   currency: string
@@ -37,6 +38,7 @@ export interface WaitingReceipts {
   waiting: {
     id: string
     file_name: string
+    extra: boolean
     vendor: string | null
     date: string | null
     total: string | null
@@ -79,7 +81,7 @@ export async function planReceived(
 
 async function liveExpenses(db: Database, keys: string[]): Promise<Map<string, WaitingExpense>> {
   const rows = await db.query<Omit<WaitingExpense, 'amount'> & { key: string; amount: number }>(
-    `SELECT ${EXPENSE_KEY_SQL} AS key, e.date, e.amount, e.currency, e.description,
+    `SELECT ${EXPENSE_KEY_SQL} AS key, e.id, e.date, e.amount, e.currency, e.description,
             c.name AS category,
             (SELECT COUNT(*) FROM receipts rc
              WHERE rc.expense_key = ${EXPENSE_KEY_SQL} AND rc.deleted_at IS NULL) AS receipts
@@ -104,9 +106,10 @@ export async function describeWaiting(
     rows.map((row) => row.expense_key),
   )
   return rows
-    .map(({ id, file_name, vendor, receipt_date, total, currency, expense_key }) => ({
+    .map(({ id, file_name, is_extra, vendor, receipt_date, total, currency, expense_key }) => ({
       id,
       file_name,
+      extra: is_extra === 1,
       vendor,
       date: receipt_date,
       total: total === null ? null : toDecimal(total),

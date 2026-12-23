@@ -194,6 +194,12 @@ describe('expect_receipts', () => {
     'don’t share',
     'Send them one after another',
     'list_activity',
+    'waiting shows which files are still missing',
+    'can have the same name',
+    'never a new one',
+    'asks which expense it’s for',
+    'never has to change a photo first',
+    'delete any copies you made',
   ])('is described with %j', async (words) => {
     expect((await tool())?.description).toContain(words)
   })

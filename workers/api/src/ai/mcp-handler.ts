@@ -46,6 +46,7 @@ function readLedger(
     totals: (query) => copy.totals(person, query),
     trayReceipts: (query) => copy.trayReceipts(person, query),
     receipt: (id) => copy.receipt(person, id),
+    waitingReceipts: (batch) => copy.waitingReceipts(person, batch),
   }
 }
 

@@ -698,6 +698,7 @@ describe('the files a batch waits for', () => {
 
     // #then
     const tea = {
+      id: early,
       date: '2026-10-02',
       amount: '7.00',
       currency: 'USD',
@@ -709,21 +710,29 @@ describe('the files a batch waits for', () => {
     expect(result).toEqual({
       batch: await batchOf(batch),
       waiting: [
-        { id: forEarly.id, file_name: 'cafe.jpg', ...DETAILS, expense: tea },
-        { id: extra.id, file_name: 'back.jpg', ...noDetails, expense: tea },
+        { id: forEarly.id, file_name: 'cafe.jpg', extra: false, ...DETAILS, expense: tea },
+        { id: extra.id, file_name: 'back.jpg', extra: true, ...noDetails, expense: tea },
         {
           id: forLate.id,
           file_name: 'lunch.jpg',
+          extra: false,
           ...noDetails,
           expense: {
             ...tea,
+            id: late,
             date: '2026-10-20',
             amount: '4.50',
             description: 'Lunch',
             receipts: 0,
           },
         },
-        { id: expect.any(String), file_name: 'gone.jpg', ...noDetails, expense: null },
+        {
+          id: expect.any(String),
+          file_name: 'gone.jpg',
+          extra: false,
+          ...noDetails,
+          expense: null,
+        },
       ],
     })
   })
