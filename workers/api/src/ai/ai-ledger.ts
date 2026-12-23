@@ -2,12 +2,12 @@ import { DurableObject } from 'cloudflare:workers'
 import type { Database } from '@pancakemaker/ledger/interface'
 import type { Bindings } from '../types.js'
 import { durableDatabase } from './durable-database.js'
+import { isForTheAi } from './errors.js'
 import { CopyOutOfDateError, logReader, refreshCopy, type Person } from './ledger-copy.js'
 import {
   getOverview,
   getReceiptDetails,
   getTotals,
-  isForTheAi,
   listTrayReceipts,
   searchExpenses,
   type ExpenseFilter,

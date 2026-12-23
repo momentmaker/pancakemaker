@@ -3,9 +3,9 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { findFile, receiptKey, receiptLimits, storageUsed } from '../lib/receipt-files.js'
 import { MAX_CALLS_PER_DAY } from './connections.js'
+import { isForTheAi } from './errors.js'
 import {
   DEFAULT_LIMIT,
-  isForTheAi,
   MAX_LIMIT,
   MAX_WORDS,
   type ExpenseFilter,
