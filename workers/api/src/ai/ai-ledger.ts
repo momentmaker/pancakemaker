@@ -3,9 +3,43 @@ import type { Database } from '@pancakemaker/ledger/interface'
 import type { Bindings } from '../types.js'
 import { durableDatabase } from './durable-database.js'
 import { CopyOutOfDateError, logReader, refreshCopy, type Person } from './ledger-copy.js'
+import {
+  getOverview,
+  getReceiptDetails,
+  getTotals,
+  listTrayReceipts,
+  searchExpenses,
+  type ExpenseFilter,
+  type ExpensePage,
+  type Overview,
+  type ReceiptDetails,
+  type ReceiptView,
+  type Totals,
+  type TotalsQuery,
+} from './reads.js'
 
 export class AiLedger extends DurableObject<Bindings> {
   private queue: Promise<unknown> = Promise.resolve()
+
+  overview(person: Person): Promise<Overview> {
+    return this.withCopy(person, getOverview)
+  }
+
+  search(person: Person, filter: ExpenseFilter): Promise<ExpensePage> {
+    return this.withCopy(person, (db) => searchExpenses(db, filter))
+  }
+
+  totals(person: Person, query: TotalsQuery): Promise<Totals> {
+    return this.withCopy(person, (db) => getTotals(db, query))
+  }
+
+  trayReceipts(person: Person): Promise<ReceiptView[]> {
+    return this.withCopy(person, listTrayReceipts)
+  }
+
+  receipt(person: Person, id: string): Promise<ReceiptDetails | null> {
+    return this.withCopy(person, (db) => getReceiptDetails(db, id))
+  }
 
   // One call at a time, because reading the log lets another call in halfway through.
   private withCopy<T>(person: Person, work: (db: Database) => Promise<T>): Promise<T> {
