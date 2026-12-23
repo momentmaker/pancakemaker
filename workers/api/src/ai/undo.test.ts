@@ -27,6 +27,7 @@ import { addConnection } from './connections.js'
 import type { EditOptions, EditResult, ExpenseChange, NewExpense } from './edits.js'
 import {
   anotherDevice,
+  applyingEveryEntry,
   firstDevice,
   nextMoment,
   syncDevice,
@@ -792,6 +793,31 @@ describe('a later batch', () => {
     expect(await onPhone(id)).toMatchObject({ amount: 9900, description: 'Shoes', tags: 'sport' })
     await everywhere()
   })
+})
+
+it('leaves a log that a new copy reads once, also after undoing an import with tags', async () => {
+  // #given
+  const tagFailure = ['expense_tags create']
+  const { batch, id } = await aiAddsCategory()
+  await aiAdds(coffee({ category_id: id }), { batch })
+  await ledger.undo(PERSON, batch)
+  let emptied = 0
+  const fresh = createStorage(() => {
+    emptied += 1
+  })
+  const newLedger = new AiLedger(
+    { storage: fresh } as unknown as DurableObjectState,
+    { DB: d1 } as ConstructorParameters<typeof AiLedger>[1],
+  )
+  await applyingEveryEntry(() => newLedger.overview(PERSON), tagFailure)
+  await syncDevice(d1, laptop, tagFailure)
+  await personAdds()
+
+  // #when
+  const { expense_count } = await applyingEveryEntry(() => newLedger.overview(PERSON))
+
+  // #then
+  expect([expense_count, emptied]).toEqual([1, 0])
 })
 
 describe('adding with the same external_id after an undo', () => {

@@ -94,6 +94,25 @@ describe('applyEntries', () => {
     expect(applied).toBe(1)
   })
 
+  it('lists the entries that failed when asked', async () => {
+    // #given
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const orphan = expenseEntry('exp-1', 'cat-missing')
+    const failed: SyncPullEntry[] = []
+
+    // #when
+    const applied = await applyEntries(
+      db,
+      [orphan, entry('entry-cat-1', 'categories', { ...category, route_id: routeId })],
+      new Set(),
+      failed,
+    )
+    log.mockRestore()
+
+    // #then
+    expect([applied, failed]).toEqual([1, [orphan]])
+  })
+
   it('never logs the payload of an entry it cannot parse', async () => {
     // #given
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})

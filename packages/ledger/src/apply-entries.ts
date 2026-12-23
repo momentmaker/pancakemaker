@@ -130,10 +130,12 @@ function inApplyOrder(entries: SyncPullEntry[], knownGroups: Set<string>): SyncP
     .map(({ entry }) => entry)
 }
 
+/** Entries that can't be applied are skipped, and added to `failed`. */
 export async function applyEntries(
   db: Database,
   entries: SyncPullEntry[],
   appliedTables: Set<string>,
+  failed: SyncPullEntry[] = [],
 ): Promise<number> {
   const knownGroups = await getGroupIds(db)
   await rememberUnknownGroups(db, entries, knownGroups)
@@ -153,6 +155,7 @@ export async function applyEntries(
         applied++
         appliedTables.add(entry.table_name)
       } catch (err) {
+        failed.push(entry)
         console.log(
           '[sync] apply failed: table=%s action=%s id=%s',
           entry.table_name,
