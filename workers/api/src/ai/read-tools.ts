@@ -61,8 +61,8 @@ const searchInput = z.strictObject({
     .describe(
       `Words to find, up to ${MAX_WORDS}. An expense matches when its description contains every ` +
         'word, in any order; a word also matches inside a longer one. Only descriptions are ' +
-        'searched, not categories, panels, tags or receipts. Upper and lower case are the same, ' +
-        'but if an accented word finds nothing, try it with a capital first letter.',
+        'searched, not categories, panels, tags or receipts. Capital letters usually don’t ' +
+        'matter, but accents do: cafe doesn’t find café.',
     ),
   minAmount: z
     .string()

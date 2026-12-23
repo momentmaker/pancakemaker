@@ -9,7 +9,7 @@ import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 export const DEFAULT_LIMIT = 50
 // The tags and receipts of a page of expenses are looked up with one bound value per expense.
 export const MAX_LIMIT = 100
-// A Durable Object query takes at most 100 values, and a word can need three.
+// A Durable Object query takes at most 100 values, and a word can need four.
 export const MAX_WORDS = 20
 
 type RouteType = 'personal' | 'business'
@@ -319,7 +319,10 @@ const asciiLower = (text: string): string =>
 
 // SQLite's LOWER changes only A-Z, so accented letters are looked for in each case.
 function wordCondition(word: string): Condition {
-  const forms = [...new Set([word, word.toLowerCase(), word.toUpperCase()].map(asciiLower))]
+  const lower = word.toLowerCase()
+  const [first, ...rest] = lower
+  const capitalized = first.toUpperCase() + rest.join('')
+  const forms = [...new Set([word, lower, word.toUpperCase(), capitalized].map(asciiLower))]
   const contains = forms.map(() => "INSTR(LOWER(COALESCE(e.description, '')), ?) > 0")
   return [word, `(${contains.join(' OR ')})`, forms]
 }

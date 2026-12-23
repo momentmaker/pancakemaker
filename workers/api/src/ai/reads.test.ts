@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { parseAmount } from '@pancakemaker/ledger/amount'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
@@ -211,14 +211,35 @@ describe('searchExpenses', () => {
       expect(await found({ text })).toEqual(expected)
     })
 
+    it.each(['électricité', 'Électricité', 'ÉLECTRICITÉ'])(
+      'finds an accented word in every usual case when asked for %s',
+      async (text) => {
+        // #given
+        await add({ description: 'Facture électricité' })
+        await add({ description: 'Électricité EDF' })
+        await add({ description: 'ÉLECTRICITÉ' })
+
+        // #then
+        expect(await found({ text })).toEqual([
+          'Facture électricité',
+          'ÉLECTRICITÉ',
+          'Électricité EDF',
+        ])
+      },
+    )
+
     it('takes only spaces as no text', async () => {
       expect(await found({ text: '   ' })).toHaveLength(8)
     })
 
     it('takes 20 words together with every other filter', async () => {
+      // #given
+      const query = vi.spyOn(db, 'query')
+      const everyFormDiffers = 'éÉé'
+
       // #when
       const page = await searchExpenses(db, {
-        text: Array(20).fill('Éa').join(' '),
+        text: Array(20).fill(everyFormDiffers).join(' '),
         from: '2026-01-01',
         to: '2026-12-31',
         minAmount: '1',
@@ -234,6 +255,7 @@ describe('searchExpenses', () => {
 
       // #then
       expect(page.expenses).toEqual([])
+      expect(Math.max(...query.mock.calls.map(([, values]) => values?.length ?? 0))).toBe(92)
     })
 
     it('refuses more than 20 words', async () => {
