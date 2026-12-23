@@ -22,7 +22,7 @@ import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-genera
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
 import { AiLedger } from './ai-ledger.js'
-import { changesToday, getBatch, UNDO_DAYS } from './batches.js'
+import { getBatch, savedToday, UNDO_DAYS } from './batches.js'
 import { addConnection } from './connections.js'
 import type { EditOptions, EditResult, ExpenseChange, NewExpense } from './edits.js'
 import {
@@ -1480,13 +1480,15 @@ describe('AiLedger.undo', () => {
     expect(await everythingSaved()).toEqual(before)
   })
 
-  it('counts nothing toward the limit of the day', async () => {
+  it('counts nothing toward the limits of the day', async () => {
     // #given
     const { batch } = await aiAdds()
+    const before = await savedToday(d1, PERSON.id, new Date())
     await ledger.undo(PERSON, batch)
 
     // #then
-    expect(await changesToday(d1, PERSON.id, new Date())).toBe(1)
+    expect(before).toEqual({ changes: 1, entries: 3 })
+    expect(await savedToday(d1, PERSON.id, new Date())).toEqual(before)
   })
 
   it('undoes 100 expenses with long descriptions from another device', async () => {

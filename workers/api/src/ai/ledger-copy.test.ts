@@ -950,6 +950,39 @@ describe('refreshCopy', () => {
     expect(tables).toEqual(['expenses'])
   })
 
+  it.each<[string, () => Promise<void>]>([
+    ['a new copy', () => refresh(copy)],
+    [
+      'a copy from before there was one',
+      async () => {
+        await refresh(copy)
+        await copy.execute('DROP INDEX idx_copy_tags_name')
+        await refresh(copy)
+      },
+    ],
+  ])('has an index that finds a tag by its name in %s', async (_name, makeCopy) => {
+    // #given
+    const device = await firstDevice(d1, PERSON)
+    const id = await addExpense(device, await place(device), 'Corner Cafe')
+    await syncDevice(d1, device)
+    await makeCopy()
+    const steps: string[] = []
+    const explaining: Database = {
+      ...copy,
+      query: async <T>(sql: string, values?: unknown[]) => {
+        const plan = await copy.query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, values)
+        if (sql.includes('FROM tags WHERE user_id')) steps.push(...plan.map((step) => step.detail))
+        return copy.query<T>(sql, values)
+      },
+    }
+
+    // #when
+    await tagExpense(explaining, PERSON.id, id, ['Work'])
+
+    // #then
+    expect(steps).toEqual(['SEARCH tags USING INDEX idx_copy_tags_name (user_id=? AND <expr>=?)'])
+  })
+
   it('refuses a copy made by another version of the rules', async () => {
     // #given
     await refresh(copy)

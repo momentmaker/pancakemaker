@@ -8,6 +8,10 @@ import { readLog, type LogPage } from '../lib/sync-log.js'
 // Raise this when a change to the shared rules would give an existing copy different rows.
 const COPY_VERSION = '1'
 
+// Only here, because an AI can add thousands of tags at once and each is first looked up by name.
+const TAG_NAME_INDEX = `CREATE INDEX IF NOT EXISTS idx_copy_tags_name
+  ON tags(user_id, LOWER(name), created_at)`
+
 export interface Person {
   id: string
   email: string
@@ -105,6 +109,7 @@ export async function refreshCopy(
 ): Promise<void> {
   await claimCopy(db, person)
   await runMigrations(db)
+  await db.execute(TAG_NAME_INDEX)
   await db.execute(
     `INSERT INTO users (id, email, base_currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(id) DO NOTHING`,

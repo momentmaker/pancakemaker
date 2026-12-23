@@ -860,6 +860,91 @@ describe('editing', () => {
     })
   })
 
+  describe('the number of log entries', () => {
+    const WHAT_COUNTS =
+      'An expense counts as one, each tag put on it or taken off as one, and a new tag as one more.'
+    const batchLimit = {
+      name: 'InvalidEditError',
+      message: `This batch would hold more than 5,000 log entries. Nothing was saved. ${WHAT_COUNTS} Use fewer tags or items, or start a new batch with a summary.`,
+    }
+    const entriesOf = (table: 'ai_batches' | 'ai_usage'): Promise<{ entries: number } | null> =>
+      d1.prepare(`SELECT entries FROM ${table}`).bind().first<{ entries: number }>()
+
+    it('is counted for the batch and the day, without those of an undo', async () => {
+      // #given
+      const { batch } = await add([coffee()])
+      await add([coffee({ tags: ['work', 'trip'] })], { batch: batch! })
+      await ledger.undo(PERSON, batch!)
+
+      // #then: an expense, a new tag and its link, then an expense, a new tag and two links.
+      expect([await entriesOf('ai_batches'), await entriesOf('ai_usage')]).toEqual([
+        { entries: 7 },
+        { entries: 7 },
+      ])
+    })
+
+    it('is at most 5,000 in a batch, in a preview too', async () => {
+      // #given
+      const { batch } = await add([coffee()])
+      await d1.prepare('UPDATE ai_batches SET entries = 4998').bind().run()
+      const options = { batch: batch! }
+      const withNewTag = coffee({ tags: ['trip'] })
+
+      // #then
+      await expect(add([withNewTag], options)).rejects.toMatchObject(batchLimit)
+      await expect(add([withNewTag], { ...options, preview: true })).rejects.toMatchObject(
+        batchLimit,
+      )
+      expect((await add([coffee()], options)).status).toBe('saved')
+      expect(await entriesOf('ai_batches')).toEqual({ entries: 5000 })
+    })
+
+    it('is at most 5,000 in one call', async () => {
+      // #given
+      const tags = (name: string, item: number): string[] =>
+        Array.from({ length: 20 }, (_, tag) => `${name}-${item}-${tag}`)
+      const { changes } = await add(
+        Array.from({ length: 100 }, (_, item) => coffee({ tags: tags('old', item) })),
+      )
+      const items = changes.map(({ id, version }, item) => ({
+        id: id!,
+        version: version!,
+        tags: tags('new', item),
+      }))
+      const before = await savedInD1()
+
+      // #then
+      await expect(ledger.updateExpenses(PERSON, CONNECTION, items, SUMMARY)).rejects.toMatchObject(
+        batchLimit,
+      )
+      expect(await savedInD1()).toEqual(before)
+    })
+
+    it('is at most 10,000 a day, in a preview too', async () => {
+      // #given
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T10:00:00.000Z') })
+      await d1
+        .prepare(
+          "INSERT INTO ai_usage (user_id, day, calls, entries) VALUES (?, '2026-12-31', 1, 9998)",
+        )
+        .bind(PERSON.id)
+        .run()
+
+      try {
+        // #then
+        for (const options of [SUMMARY, { preview: true }]) {
+          await expect(add([coffee()], options)).rejects.toMatchObject({
+            name: 'InvalidEditError',
+            message: `Today’s limit of 10,000 log entries would be passed. Nothing was saved. ${WHAT_COUNTS} Use fewer tags or items, or go on after it resets at 2027-01-01T00:00:00Z.`,
+          })
+        }
+        expect((await add([coffee({ tags: [] })])).status).toBe('saved')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   it('stops at 2,000 changes a day', async () => {
     // #given
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T10:00:00.000Z') })

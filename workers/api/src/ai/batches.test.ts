@@ -3,7 +3,6 @@ import { appendToLog, type LogEntry } from '../lib/sync-log.js'
 import { createTestD1 } from '../test-d1.js'
 import {
   addedInBatch,
-  changesToday,
   changesToUndo,
   earlierAdditions,
   eraseOldBatches,
@@ -15,8 +14,10 @@ import {
   LogMovedError,
   restorableDeletions,
   saveChanges,
+  savedToday,
   saveUndo,
   UNDO_DAYS,
+  type Amounts,
   type BatchView,
   type EarlierAddition,
   type StoredChange,
@@ -225,7 +226,7 @@ describe('saveChanges', () => {
         undone: false,
       })),
     )
-    expect(await changesToday(db, USER_ID, NOW)).toBe(4)
+    expect(await savedToday(db, USER_ID, NOW)).toEqual({ changes: 4, entries: 2 })
   })
 
   it('keeps text exactly as it was', async () => {
@@ -285,11 +286,14 @@ describe('saveChanges', () => {
       .run()
 
     // #when
-    await save({ changes: [added('expense-1'), added('expense-2')] })
+    await save({
+      entries: [logEntry('entry-1')],
+      changes: [added('expense-1'), added('expense-2')],
+    })
 
     // #then
     expect(await rowsOf('ai_usage')).toEqual([
-      { user_id: USER_ID, day: '2026-03-01', calls: 7, changes: 7 },
+      { user_id: USER_ID, day: '2026-03-01', calls: 7, changes: 7, entries: 1 },
     ])
   })
 
@@ -374,7 +378,7 @@ describe('saveChanges', () => {
 })
 
 describe('the check that the log has not grown', () => {
-  const EARLIER_USAGE = { user_id: USER_ID, day: '2026-03-01', calls: 3, changes: 2 }
+  const EARLIER_USAGE = { user_id: USER_ID, day: '2026-03-01', calls: 3, changes: 2, entries: 0 }
 
   async function countEarlierUse(): Promise<void> {
     await db
@@ -475,15 +479,16 @@ describe('the check that the log has not grown', () => {
   })
 })
 
-describe('changesToday', () => {
+describe('savedToday', () => {
   it('counts only that person and that day', async () => {
     // #given
-    await save()
+    await save({ entries: [logEntry('entry-1'), logEntry('entry-2')] })
 
     // #then
-    expect(await changesToday(db, USER_ID, NOW)).toBe(1)
-    expect(await changesToday(db, USER_ID, after(DAY))).toBe(0)
-    expect(await changesToday(db, OTHER_USER_ID, NOW)).toBe(0)
+    const nothing = { changes: 0, entries: 0 }
+    expect(await savedToday(db, USER_ID, NOW)).toEqual({ changes: 1, entries: 2 })
+    expect(await savedToday(db, USER_ID, after(DAY))).toEqual(nothing)
+    expect(await savedToday(db, OTHER_USER_ID, NOW)).toEqual(nothing)
   })
 })
 
@@ -505,7 +510,7 @@ describe('saveUndo', () => {
       not_undone: 1,
       can_undo: true,
     })
-    expect(await changesToday(db, USER_ID, NOW)).toBe(2)
+    expect(await savedToday(db, USER_ID, NOW)).toEqual({ changes: 2, entries: 0 })
   })
 
   it('keeps the time of the first undo', async () => {
@@ -597,7 +602,7 @@ describe('saveUndo', () => {
 describe('findOpenBatch', () => {
   const find = (
     where: Partial<Parameters<typeof findOpenBatch>[1]> = {},
-  ): Promise<{ changes: number } | null> =>
+  ): Promise<Amounts | null> =>
     findOpenBatch(db, {
       userId: USER_ID,
       connectionId: CONNECTION_ID,
@@ -606,10 +611,20 @@ describe('findOpenBatch', () => {
       ...where,
     })
 
-  beforeEach(() => save({ changes: [added('expense-1'), added('expense-2')] }))
+  beforeEach(() =>
+    save({ entries: [logEntry('entry-1')], changes: [added('expense-1'), added('expense-2')] }),
+  )
 
-  it('counts the changes of an open batch', async () => {
-    expect(await find({ now: after(23 * HOUR) })).toEqual({ changes: 2 })
+  it('counts the changes and entries of an open batch', async () => {
+    expect(await find({ now: after(23 * HOUR) })).toEqual({ changes: 2, entries: 1 })
+  })
+
+  it('counts those of every save', async () => {
+    // #given
+    await save({ summary: null, entries: [logEntry('entry-2'), logEntry('entry-3')] })
+
+    // #then
+    expect(await find()).toEqual({ changes: 3, entries: 3 })
   })
 
   it.each([

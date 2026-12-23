@@ -1,5 +1,6 @@
 export const MAX_CALLS_PER_DAY = 5000
 export const MAX_CHANGES_PER_DAY = 2000
+export const MAX_ENTRIES_PER_DAY = 10_000
 
 const MAX_IDLE_DAYS = 90
 

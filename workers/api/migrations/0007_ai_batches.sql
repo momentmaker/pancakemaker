@@ -1,3 +1,6 @@
+-- "entries" counts what the saves of an AI added to sync_log. An undo isn't counted.
+ALTER TABLE ai_usage ADD COLUMN entries INTEGER NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS ai_batches (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -5,7 +8,8 @@ CREATE TABLE IF NOT EXISTS ai_batches (
   client_name TEXT NOT NULL,
   summary TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  undone_at TEXT
+  undone_at TEXT,
+  entries INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_ai_batches_user ON ai_batches(user_id, created_at, id);

@@ -3,7 +3,6 @@ import type { Database } from '@pancakemaker/ledger/interface'
 import type { Bindings } from '../types.js'
 import {
   addedInBatch,
-  changesToday,
   changesToUndo,
   earlierAdditions,
   findOpenBatch,
@@ -12,15 +11,18 @@ import {
   lastChangesInOtherBatches,
   LogMovedError,
   MAX_BATCH_CHANGES,
+  MAX_BATCH_ENTRIES,
   OWN_BATCH_HOURS,
   restorableDeletions,
   saveChanges,
+  savedToday,
   saveUndo,
   UNDO_DAYS,
+  type Amounts,
   type BatchView,
   type OwnBatch,
 } from './batches.js'
-import { canEdit, limitsReset, MAX_CHANGES_PER_DAY } from './connections.js'
+import { canEdit, limitsReset, MAX_CHANGES_PER_DAY, MAX_ENTRIES_PER_DAY } from './connections.js'
 import { durableDatabase } from './durable-database.js'
 import { readSummary } from './edit-input.js'
 import {
@@ -93,8 +95,10 @@ interface BatchToSave {
   id: string
   connectionId: string
   summary: string | null
-  changes: number
+  holds: Amounts
 }
+
+const NOTHING: Amounts = { changes: 0, entries: 0 }
 
 async function batchFor(
   db: D1Database,
@@ -104,7 +108,7 @@ async function batchFor(
   const { connectionId } = where
   if (batch === undefined) {
     const id = crypto.randomUUID()
-    return { id, connectionId, summary: preview ? null : readSummary(summary), changes: 0 }
+    return { id, connectionId, summary: preview ? null : readSummary(summary), holds: NOTHING }
   }
   const open = await findOpenBatch(db, { ...where, batch })
   if (!open) {
@@ -112,23 +116,40 @@ async function batchFor(
       'This batch can’t be continued. Leave out batch and give a summary to start a new one.',
     )
   }
-  return { id: batch, connectionId, summary: null, changes: open.changes }
+  return { id: batch, connectionId, summary: null, holds: open }
 }
+
+const WHAT_COUNTS =
+  'An expense counts as one, each tag put on it or taken off as one, and a new tag as one more.'
 
 async function checkLimits(
   db: D1Database,
   userId: string,
-  sizes: { inBatch: number; added: number },
+  inBatch: Amounts,
+  added: Amounts,
   now: Date,
 ): Promise<void> {
-  if (sizes.inBatch + sizes.added > MAX_BATCH_CHANGES) {
+  if (inBatch.changes + added.changes > MAX_BATCH_CHANGES) {
     throw new InvalidEditError(
       `This batch would hold more than ${count(MAX_BATCH_CHANGES)} changes. Nothing was saved. Start a new one with a summary.`,
     )
   }
-  if ((await changesToday(db, userId, now)) + sizes.added > MAX_CHANGES_PER_DAY) {
+  if (inBatch.entries + added.entries > MAX_BATCH_ENTRIES) {
+    throw new InvalidEditError(
+      `This batch would hold more than ${count(MAX_BATCH_ENTRIES)} log entries. Nothing was saved. ` +
+        `${WHAT_COUNTS} Use fewer tags or items, or start a new batch with a summary.`,
+    )
+  }
+  const today = await savedToday(db, userId, now)
+  if (today.changes + added.changes > MAX_CHANGES_PER_DAY) {
     throw new InvalidEditError(
       `Today’s limit of ${count(MAX_CHANGES_PER_DAY)} changes would be passed. Nothing was saved. It resets at ${limitsReset(now)}.`,
+    )
+  }
+  if (today.entries + added.entries > MAX_ENTRIES_PER_DAY) {
+    throw new InvalidEditError(
+      `Today’s limit of ${count(MAX_ENTRIES_PER_DAY)} log entries would be passed. Nothing was saved. ` +
+        `${WHAT_COUNTS} Use fewer tags or items, or go on after it resets at ${limitsReset(now)}.`,
     )
   }
 }
@@ -308,13 +329,14 @@ export class AiLedger extends DurableObject<Bindings> {
         ...(await externalExpenseIds(userId, additions)),
         ...(await deletedLikeAdditions(db, additions)),
       ]),
-      addedInBatch: batch.changes > 0 ? await addedInBatch(d1, userId, batch.id) : new Set(),
+      addedInBatch: batch.holds.changes > 0 ? await addedInBatch(d1, userId, batch.id) : new Set(),
     }
     const { result: plan, entries } = await planChanges(db, (tx) => work(tx, context))
     if (!canSave(plan)) return editResult(plan, 'nothing_saved', null)
 
     const changes = plan.changes.map(({ change }) => change)
-    await checkLimits(d1, userId, { inBatch: batch.changes, added: changes.length }, now)
+    const added = { changes: changes.length, entries: entries.length }
+    await checkLimits(d1, userId, batch.holds, added, now)
     if (options.preview) return editResult(plan, 'preview', null)
 
     const cursor = await readCursor(db)

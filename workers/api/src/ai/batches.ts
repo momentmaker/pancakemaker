@@ -5,6 +5,8 @@ import { cursorValue, limitValue, TIME_CURSOR } from './reads.js'
 import type { Change } from './snapshots.js'
 
 export const MAX_BATCH_CHANGES = 1000
+// So that an undo fits in one write, however many tags the changes have.
+export const MAX_BATCH_ENTRIES = 5000
 export const UNDO_DAYS = 90
 
 const HOUR_MS = 60 * 60 * 1000
@@ -47,6 +49,12 @@ export interface Saving {
   now: Date
 }
 
+/** What a batch or a day holds, or what a save adds to it. */
+export interface Amounts {
+  changes: number
+  entries: number // in the log
+}
+
 const timeBefore = (now: Date, ms: number): string => new Date(now.getTime() - ms).toISOString()
 
 export interface OwnBatch {
@@ -66,17 +74,14 @@ const ownRecentValues = ({ userId, connectionId, batch, now }: OwnBatch): string
   timeBefore(now, OWN_MS),
 ]
 
-export async function findOpenBatch(
-  db: D1Database,
-  where: OwnBatch,
-): Promise<{ changes: number } | null> {
+export async function findOpenBatch(db: D1Database, where: OwnBatch): Promise<Amounts | null> {
   return db
     .prepare(
-      `SELECT (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id) AS changes
+      `SELECT (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id) AS changes, b.entries
        FROM ai_batches b WHERE ${IS_OWN_RECENT} AND b.undone_at IS NULL`,
     )
     .bind(...ownRecentValues(where))
-    .first<{ changes: number }>()
+    .first<Amounts>()
 }
 
 /** Whether this connection started the batch in the last 24 hours, undone or not. */
@@ -88,27 +93,33 @@ export async function isOwnRecentBatch(db: D1Database, where: OwnBatch): Promise
   return row !== null
 }
 
-export async function changesToday(db: D1Database, userId: string, now: Date): Promise<number> {
+/** What the AIs of a person saved today. */
+export async function savedToday(db: D1Database, userId: string, now: Date): Promise<Amounts> {
   const row = await db
-    .prepare('SELECT changes FROM ai_usage WHERE user_id = ? AND day = ?')
+    .prepare('SELECT changes, entries FROM ai_usage WHERE user_id = ? AND day = ?')
     .bind(userId, day(now))
-    .first<{ changes: number }>()
-  return row?.changes ?? 0
+    .first<Amounts>()
+  return row ?? { changes: 0, entries: 0 }
 }
 
 // A null count breaks the column's NOT NULL rule, which stops the whole batch.
-function countUnlessLogMoved(db: D1Database, saving: Saving, changes: number): D1PreparedStatement {
+function countUnlessLogMoved(
+  db: D1Database,
+  saving: Saving,
+  { changes, entries }: Amounts,
+): D1PreparedStatement {
   const { timestamp, id } = decodeCursor(saving.cursor)
   return db
     .prepare(
-      `INSERT INTO ai_usage (user_id, day, calls, changes)
-       SELECT ?, ?, 0, CASE WHEN EXISTS (
+      `INSERT INTO ai_usage (user_id, day, calls, entries, changes)
+       SELECT ?, ?, 0, ?, CASE WHEN EXISTS (
          SELECT 1 FROM sync_log
          WHERE user_id = ? AND server_timestamp >= ? AND (server_timestamp > ? OR id > ?)
        ) THEN NULL ELSE ? END WHERE true
-       ON CONFLICT(user_id, day) DO UPDATE SET changes = changes + excluded.changes`,
+       ON CONFLICT(user_id, day) DO UPDATE SET
+         changes = changes + excluded.changes, entries = entries + excluded.entries`,
     )
-    .bind(saving.userId, day(saving.now), saving.userId, timestamp, timestamp, id, changes)
+    .bind(saving.userId, day(saving.now), entries, saving.userId, timestamp, timestamp, id, changes)
 }
 
 const isLogMoved = (error: unknown): boolean =>
@@ -138,12 +149,12 @@ const isEditorGone = (error: unknown): boolean =>
 async function save(
   db: D1Database,
   saving: Saving,
-  changes: number,
+  counted: Amounts,
   statements: D1PreparedStatement[],
 ): Promise<void> {
   try {
     await db.batch([
-      countUnlessLogMoved(db, saving, changes),
+      countUnlessLogMoved(db, saving, counted),
       ...statements,
       ...appendToLog(db, saving.userId, saving.entries, saving.now.toISOString()),
     ])
@@ -218,13 +229,20 @@ export async function saveChanges(
     changes: Change[]
   },
 ): Promise<void> {
-  const { batch, changes, userId } = saving
+  const { batch, changes, entries, userId } = saving
   const { summary } = batch
   const statements = [requireEditor(db, saving, batch.connectionId)]
   if (summary !== null) statements.push(insertBatch(db, saving, { ...batch, summary }))
-  statements.push(...insertChanges(db, userId, batch, changes))
-  await save(db, saving, changes.length, statements)
+  statements.push(
+    ...insertChanges(db, userId, batch, changes),
+    db
+      .prepare('UPDATE ai_batches SET entries = entries + ? WHERE id = ? AND user_id = ?')
+      .bind(entries.length, batch.id, userId),
+  )
+  await save(db, saving, { changes: changes.length, entries: entries.length }, statements)
 }
+
+const NOT_COUNTED: Amounts = { changes: 0, entries: 0 }
 
 // Without this batch of this person, connection_id is null and the whole undo fails.
 function requireBatch(db: D1Database, userId: string, batch: string): D1PreparedStatement {
@@ -255,7 +273,7 @@ export async function saveUndo(
          WHERE batch_id = ? AND undone = 0 AND id IN (SELECT value FROM json_each(?))`,
       )
       .bind(value, batch, JSON.stringify(ids))
-  await save(db, saving, 0, [
+  await save(db, saving, NOT_COUNTED, [
     ...(connectionId === null ? [] : [requireEditor(db, saving, connectionId)]),
     requireBatch(db, userId, batch),
     mark(1, undone),
