@@ -13,9 +13,10 @@ import {
   type ExpensePage,
   type Overview,
   type ReceiptDetails,
-  type ReceiptView,
   type Totals,
   type TotalsQuery,
+  type TrayPage,
+  type TrayQuery,
 } from './reads.js'
 
 export class AiLedger extends DurableObject<Bindings> {
@@ -33,8 +34,8 @@ export class AiLedger extends DurableObject<Bindings> {
     return this.withCopy(person, (db) => getTotals(db, query))
   }
 
-  trayReceipts(person: Person): Promise<ReceiptView[]> {
-    return this.withCopy(person, listTrayReceipts)
+  trayReceipts(person: Person, query: TrayQuery = {}): Promise<TrayPage> {
+    return this.withCopy(person, (db) => listTrayReceipts(db, query))
   }
 
   receipt(person: Person, id: string): Promise<ReceiptDetails | null> {

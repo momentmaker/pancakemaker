@@ -4,10 +4,10 @@ import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import { isImportDate } from '@pancakemaker/ledger/import-values'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
-import { getReceipt, getUnlinkedReceipts, type ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 
 const DEFAULT_LIMIT = 50
-// The tags and receipts of a page are looked up with one bound value per expense.
+// The tags and receipts of a page of expenses are looked up with one bound value per expense.
 const MAX_LIMIT = 100
 
 type RouteType = 'personal' | 'business'
@@ -89,7 +89,6 @@ export interface OverviewRoute {
 }
 
 export interface Overview {
-  base_currency: string
   latest_change: string | null
   routes: OverviewRoute[]
   tags: string[]
@@ -107,15 +106,27 @@ export interface ReceiptView {
   date: string | null
   total: string | null
   currency: string | null
+  sales_tax: string | null
   description: string | null
+  category_hint: string | null
+  // Fields the scan wasn't sure of.
+  unclear: string[]
+}
+
+export interface TrayQuery {
+  cursor?: string
+  limit?: number
+}
+
+export interface TrayPage {
+  receipts: ReceiptView[]
+  next_cursor: string | null
 }
 
 export interface ReceiptDetails extends ReceiptView {
   expense_id: string | null
 }
 
-// A caller outside the Durable Object gets a plain Error. Without the enhanced_error_serialization
-// flag its name is "Error" too, and ours is moved to the front of the message.
 export class NothingSyncedError extends Error {
   constructor() {
     super('Open Pancakemaker on a device, sign in and sync first')
@@ -158,12 +169,36 @@ function dateValue(field: string, value: string | undefined): string | undefined
   return date
 }
 
+function dateRange(
+  from: string | undefined,
+  to: string | undefined,
+): [string | undefined, string | undefined] {
+  const start = dateValue('from', from)
+  const end = dateValue('to', to)
+  if (start !== undefined && end !== undefined && start > end) {
+    throw new InvalidFilterError('from must not be later than to')
+  }
+  return [start, end]
+}
+
 function amountValue(field: string, value: string | undefined): number | undefined {
   const text = given(value)
   if (text === undefined) return undefined
   const cents = parseAmount(text)
   if (cents === null) throw new InvalidFilterError(`${field} must be an amount like 1234.56`)
   return cents
+}
+
+function amountRange(
+  min: string | undefined,
+  max: string | undefined,
+): [number | undefined, number | undefined] {
+  const low = amountValue('minAmount', min)
+  const high = amountValue('maxAmount', max)
+  if (low !== undefined && high !== undefined && low > high) {
+    throw new InvalidFilterError('minAmount must not be more than maxAmount')
+  }
+  return [low, high]
 }
 
 function routeValue(value: RouteType | undefined): RouteType | undefined {
@@ -181,10 +216,13 @@ function limitValue(limit: number = DEFAULT_LIMIT): number {
   return limit
 }
 
-function cursorValue(value: string | undefined): string[] | undefined {
+const EXPENSE_CURSOR = /^(\d{4}-\d{2}-\d{2})\|(.+)$/
+const RECEIPT_CURSOR = /^(\d{4}-\d{2}-\d{2}[^|]*)\|(.+)$/
+
+function cursorValue(value: string | undefined, shape: RegExp): string[] | undefined {
   const cursor = given(value)
   if (cursor === undefined) return undefined
-  const match = /^(\d{4}-\d{2}-\d{2})\|(.+)$/.exec(cursor)
+  const match = shape.exec(cursor)
   if (!match) throw new InvalidFilterError('cursor must be a next_cursor from an earlier page')
   return match.slice(1)
 }
@@ -205,7 +243,6 @@ async function requireSynced(db: Database): Promise<void> {
 
 export async function getOverview(db: Database): Promise<Overview> {
   await requireSynced(db)
-  const [user] = await db.query<{ base_currency: string }>('SELECT base_currency FROM users')
   const [state] = await db.query<{ value: string }>(
     "SELECT value FROM copy_state WHERE key = 'cursor'",
   )
@@ -242,7 +279,6 @@ export async function getOverview(db: Database): Promise<Overview> {
   )
 
   return {
-    base_currency: user.base_currency,
     latest_change: state ? state.value.slice(0, state.value.lastIndexOf('|')) : null,
     routes: routes.map(({ id, type }) => ({
       id,
@@ -277,20 +313,22 @@ type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipt
 
 function searchConditions(filter: ExpenseFilter): Condition[] {
   const { hasReceipt } = filter
-  const cursor = cursorValue(filter.cursor)
+  const cursor = cursorValue(filter.cursor, EXPENSE_CURSOR)
+  const [from, to] = dateRange(filter.from, filter.to)
+  const [minAmount, maxAmount] = amountRange(filter.minAmount, filter.maxAmount)
   return [
-    [dateValue('from', filter.from), 'e.date >= ?'],
-    [dateValue('to', filter.to), 'e.date <= ?'],
+    [from, 'e.date >= ?'],
+    [to, 'e.date <= ?'],
     [given(filter.text), "INSTR(LOWER(COALESCE(e.description, '')), LOWER(?)) > 0"],
-    [amountValue('minAmount', filter.minAmount), 'e.amount >= ?'],
-    [amountValue('maxAmount', filter.maxAmount), 'e.amount <= ?'],
+    [minAmount, 'e.amount >= ?'],
+    [maxAmount, 'e.amount <= ?'],
     [given(filter.currency)?.toUpperCase(), 'e.currency = ?'],
     [given(filter.categoryId), 'e.category_id = ?'],
     [given(filter.panelId), 'e.panel_id = ?'],
     [routeValue(filter.route), 'r.type = ?'],
     [
       // SQLite's LOWER leaves accented capitals alone, and tags are saved in lower case.
-      given(filter.tag)?.toLowerCase(),
+      given(filter.tag)?.replace(/^\++/, '').toLowerCase(),
       `EXISTS (SELECT 1 FROM expense_tags et JOIN tags t ON t.id = et.tag_id
                WHERE et.expense_id = e.id AND LOWER(t.name) = LOWER(?))`,
     ],
@@ -374,9 +412,10 @@ export async function getTotals(db: Database, query: TotalsQuery): Promise<Total
     throw new InvalidFilterError(`groupBy must be one of ${Object.keys(GROUPS).join(', ')}`)
   }
   const group = GROUPS[query.groupBy]
+  const [from, to] = dateRange(query.from, query.to)
   const where = liveWhere([
-    [dateValue('from', query.from), 'e.date >= ?'],
-    [dateValue('to', query.to), 'e.date <= ?'],
+    [from, 'e.date >= ?'],
+    [to, 'e.date <= ?'],
     [routeValue(query.route), 'r.type = ?'],
   ])
   const rows = await db.query<Omit<TotalsRow, 'total'> & { total: number }>(
@@ -395,6 +434,17 @@ export async function getTotals(db: Database, query: TotalsQuery): Promise<Total
   }
 }
 
+function unclearFields(stored: string): string[] {
+  let fields: unknown
+  try {
+    fields = JSON.parse(stored)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return []
+  }
+  return Array.isArray(fields) && fields.every((field) => typeof field === 'string') ? fields : []
+}
+
 function receiptView(receipt: ReceiptRow): ReceiptView {
   return {
     id: receipt.id,
@@ -404,15 +454,35 @@ function receiptView(receipt: ReceiptRow): ReceiptView {
     date: receipt.receipt_date,
     total: receipt.total === null ? null : toDecimal(receipt.total),
     currency: receipt.currency,
+    sales_tax: receipt.sales_tax === null ? null : toDecimal(receipt.sales_tax),
     description: receipt.description,
+    category_hint: receipt.category_hint,
+    unclear: unclearFields(receipt.unclear),
   }
 }
 
-export async function listTrayReceipts(db: Database): Promise<ReceiptView[]> {
-  return (await getUnlinkedReceipts(db)).map(receiptView)
+export async function listTrayReceipts(db: Database, query: TrayQuery = {}): Promise<TrayPage> {
+  await requireSynced(db)
+  const limit = limitValue(query.limit)
+  const cursor = cursorValue(query.cursor, RECEIPT_CURSOR)
+  const rows = await db.query<ReceiptRow>(
+    `SELECT * FROM receipts
+     WHERE expense_key IS NULL AND deleted_at IS NULL
+     ${cursor ? 'AND (created_at, id) < (?, ?)' : ''}
+     ORDER BY created_at DESC, id DESC
+     LIMIT ?`,
+    [...(cursor ?? []), limit + 1],
+  )
+  const page = rows.slice(0, limit)
+  const last = page.at(-1)
+  return {
+    receipts: page.map(receiptView),
+    next_cursor: rows.length > limit && last ? `${last.created_at}|${last.id}` : null,
+  }
 }
 
 export async function getReceiptDetails(db: Database, id: string): Promise<ReceiptDetails | null> {
+  await requireSynced(db)
   const receipt = await getReceipt(db, id)
   if (!receipt || receipt.deleted_at !== null) return null
   const [expense] = await db.query<{ id: string }>(

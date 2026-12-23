@@ -22,6 +22,7 @@ import {
   type ExpenseFilter,
   type ExpenseView,
   type TotalsQuery,
+  type TrayQuery,
 } from './reads.js'
 import { firstDevice, testPerson } from './test-device.js'
 import { createTestSqlStore } from './test-sql-store.js'
@@ -138,6 +139,10 @@ describe('searchExpenses', () => {
     ['currency', { currency: 'eur' }, ['Train']],
     ['route', { route: 'business' }, ['Paper']],
     ['tag', { tag: 'TRIP' }, ['Coffee']],
+    ['tag written with a +', { tag: '+Trip' }, ['Coffee']],
+    ['a bare +', { tag: '+' }, []],
+    ['from and to on one day', { from: '2026-10-05', to: '2026-10-05' }, ['Lunch']],
+    ['equal minAmount and maxAmount', { minAmount: '18', maxAmount: '18.00' }, ['Lunch']],
     ['hasReceipt true', { hasReceipt: true }, ['Lunch']],
     ['hasReceipt false', { hasReceipt: false }, ['Coffee', 'Paper', 'Train']],
     ['from and to', { from: '2026-10-01', to: '2026-10-31' }, ['Lunch', 'Train']],
@@ -295,6 +300,21 @@ describe('searchExpenses', () => {
     ])
   })
 
+  it('takes no notice of a removed receipt', async () => {
+    // #given
+    const expense = await add({ description: 'Dinner' })
+    await addReceipt('receipt-dinner', expense.id)
+    await changeReceipt(db, userId, 'receipt-dinner', { deleted_at: '2026-10-06T10:00:00.000Z' })
+
+    // #when
+    const withReceipt = await found({ text: 'Dinner', hasReceipt: true })
+    const page = await searchExpenses(db, { text: 'Dinner', hasReceipt: false })
+
+    // #then
+    expect(withReceipt).toEqual([])
+    expect(page.expenses).toMatchObject([{ description: 'Dinner', receipts: [] }])
+  })
+
   it('marks the first charge of a series as recurring', async () => {
     // #given
     await addMonthly({ description: 'Power' })
@@ -317,6 +337,8 @@ describe('searchExpenses', () => {
     ['limit', { limit: 1.5 }],
     ['cursor', { cursor: 'nonsense' }],
     ['cursor', { cursor: '2026-10-05|' }],
+    ['from', { from: '2026-10-02', to: '2026-10-01' }],
+    ['minAmount', { minAmount: '2', maxAmount: '1.99' }],
   ])('refuses a bad %s', async (field, filter) => {
     // #when
     const search = searchExpenses(db, filter)
@@ -454,6 +476,24 @@ describe('getTotals', () => {
     })
   })
 
+  it('counts an expense once under two tags of the same name', async () => {
+    // #given
+    const expense = await add({ description: 'Hotel +trip', amount: 900 })
+    await db.execute(
+      "INSERT INTO tags (id, user_id, name, created_at) VALUES ('tag-twin', ?, 'Trip', '2026')",
+      [userId],
+    )
+    await db.execute("INSERT INTO expense_tags (expense_id, tag_id) VALUES (?, 'tag-twin')", [
+      expense.id,
+    ])
+
+    // #when
+    const groups = await totals({ groupBy: 'tag' })
+
+    // #then
+    expect(groups).toMatchObject([{ key: 'trip', total: '9.00', count: 1 }])
+  })
+
   it('adds many cents exactly', async () => {
     // #given
     for (let i = 0; i < 300; i++) await add({ amount: 10 })
@@ -504,6 +544,7 @@ describe('getTotals', () => {
 
   it.each<[string, TotalsQuery]>([
     ['from', { groupBy: 'month', from: '2026-13-01' }],
+    ['from', { groupBy: 'month', from: '2026-10-02', to: '2026-10-01' }],
     ['route', { groupBy: 'month', route: 'other' as Route }],
     ['groupBy', { groupBy: 'toString' as TotalsQuery['groupBy'] }],
   ])('refuses a bad %s', async (field, query) => {
@@ -515,6 +556,29 @@ describe('getTotals', () => {
     await expect(result).rejects.toThrow(field)
   })
 })
+
+async function trayIds(query: TrayQuery = {}): Promise<string[]> {
+  const ids: string[] = []
+  let cursor = query.cursor
+  do {
+    const page = await listTrayReceipts(db, { ...query, cursor })
+    ids.push(...page.receipts.map((receipt) => receipt.id))
+    cursor = page.next_cursor ?? undefined
+  } while (cursor)
+  return ids
+}
+
+const UNSCANNED = {
+  content_type: 'image/jpeg',
+  vendor: null,
+  date: null,
+  total: null,
+  currency: null,
+  sales_tax: null,
+  description: null,
+  category_hint: null,
+  unclear: [],
+}
 
 describe('receipts', () => {
   it('lists the ones waiting for an expense, newest first', async () => {
@@ -530,35 +594,90 @@ describe('receipts', () => {
       receipt_date: '2026-10-02',
       total: 1234,
       currency: 'USD',
+      sales_tax: 5,
       description: 'Two coffees',
+      category_hint: 'Personal / Meals',
+      unclear: JSON.stringify(['total', 'date']),
     })
 
     // #when
-    const receipts = await listTrayReceipts(db)
+    const page = await listTrayReceipts(db)
 
     // #then
-    expect(receipts).toEqual([
-      {
-        id: 'receipt-new',
-        content_type: 'image/jpeg',
-        added: '2026-10-02T10:00:00.000Z',
-        vendor: 'Corner Cafe',
-        date: '2026-10-02',
-        total: '12.34',
-        currency: 'USD',
-        description: 'Two coffees',
-      },
-      {
-        id: 'receipt-old',
-        content_type: 'image/jpeg',
-        added: '2026-10-01T10:00:00.000Z',
-        vendor: null,
-        date: null,
-        total: null,
-        currency: null,
-        description: null,
-      },
-    ])
+    expect(page).toEqual({
+      receipts: [
+        {
+          id: 'receipt-new',
+          content_type: 'image/jpeg',
+          added: '2026-10-02T10:00:00.000Z',
+          vendor: 'Corner Cafe',
+          date: '2026-10-02',
+          total: '12.34',
+          currency: 'USD',
+          sales_tax: '0.05',
+          description: 'Two coffees',
+          category_hint: 'Personal / Meals',
+          unclear: ['total', 'date'],
+        },
+        { ...UNSCANNED, id: 'receipt-old', added: '2026-10-01T10:00:00.000Z' },
+      ],
+      next_cursor: null,
+    })
+  })
+
+  it.each(['not json', '"total"', '{"total":true}', '[1,"total"]', 'null'])(
+    'lists nothing as unclear when the row holds %s',
+    async (stored) => {
+      // #given
+      await addReceipt('receipt-odd', null)
+      await changeReceipt(db, userId, 'receipt-odd', { unclear: stored })
+
+      // #when
+      const receipt = await getReceiptDetails(db, 'receipt-odd')
+
+      // #then
+      expect(receipt?.unclear).toEqual([])
+    },
+  )
+
+  it('pages through receipts added at one moment without repeating or skipping', async () => {
+    // #given
+    for (const id of ['receipt-b', 'receipt-c', 'receipt-a']) await addReceipt(id, null)
+    await addReceipt('receipt-earlier', null, '2026-10-01T10:00:00.000Z')
+
+    // #when
+    const ids = await trayIds({ limit: 1 })
+
+    // #then
+    expect(ids).toEqual(['receipt-c', 'receipt-b', 'receipt-a', 'receipt-earlier'])
+  })
+
+  it('returns 50 receipts at first and at most 100', async () => {
+    // #given
+    for (let i = 0; i < 101; i++) await addReceipt(`receipt-${i}`, null)
+
+    // #when
+    const usual = await listTrayReceipts(db, { cursor: '' })
+    const most = await listTrayReceipts(db, { limit: 100 })
+
+    // #then
+    expect(usual.receipts).toHaveLength(50)
+    expect(most.receipts).toHaveLength(100)
+    expect(most.next_cursor).not.toBeNull()
+  })
+
+  it.each<[string, TrayQuery]>([
+    ['limit', { limit: 0 }],
+    ['limit', { limit: 101 }],
+    ['cursor', { cursor: 'nonsense' }],
+    ['cursor', { cursor: '2026-10-05T10:00:00.000Z|' }],
+  ])('refuses a bad %s', async (field, query) => {
+    // #when
+    const result = listTrayReceipts(db, query)
+
+    // #then
+    await expect(result).rejects.toThrow(InvalidFilterError)
+    await expect(result).rejects.toThrow(field)
   })
 
   it('names the generated charge a receipt is on', async () => {
@@ -624,8 +743,8 @@ describe('getOverview', () => {
         .bind(device.userId)
         .all<{ server_timestamp: string }>()
     ).results
+    expect(overview).not.toHaveProperty('base_currency')
     expect(overview).toMatchObject({
-      base_currency: 'USD',
       latest_change: server_timestamp,
       tags: [],
       currencies: ['USD'],
@@ -674,6 +793,8 @@ describe('a copy with nothing synced', () => {
     ['getOverview', getOverview],
     ['searchExpenses', (empty) => searchExpenses(empty, {})],
     ['getTotals', (empty) => getTotals(empty, { groupBy: 'month' })],
+    ['listTrayReceipts', (empty) => listTrayReceipts(empty)],
+    ['getReceiptDetails', (empty) => getReceiptDetails(empty, 'receipt')],
   ])('makes %s say so', async (_name, read) => {
     // #when
     const result = read(await emptyDatabase())
@@ -684,16 +805,5 @@ describe('a copy with nothing synced', () => {
       name: 'NothingSyncedError',
       message: 'Open Pancakemaker on a device, sign in and sync first',
     })
-  })
-
-  it('still answers about receipts', async () => {
-    // #given
-    const empty = await emptyDatabase()
-
-    // #when
-    const answers = [await listTrayReceipts(empty), await getReceiptDetails(empty, 'receipt')]
-
-    // #then
-    expect(answers).toEqual([[], null])
   })
 })
