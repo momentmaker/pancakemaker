@@ -170,23 +170,29 @@ export async function readWholeLog(d1: D1Database, person: Person): Promise<Sync
   }
 }
 
-// A delete is logged without its time, so each device sets deleted_at and updated_at from its
-// own clock. Everything else has to be the same everywhere.
+// A delete is logged without its time, and a charge past the end of its series is removed
+// without being logged, so each device sets deleted_at and updated_at on those from its own
+// clock. Everything else has to be the same everywhere.
 export async function ledgerRows(
   db: Database,
   log: SyncPullEntry[],
 ): Promise<Record<string, DatabaseRow[]>> {
-  const deletedRemotely = new Set(
+  const deletedRemotely = new Set<unknown>(
     log
       .filter((entry) => entry.table_name === 'expenses' && entry.action === 'delete')
       .map((entry) => entry.record_id),
   )
+  const pastEnd = await db.query<{ id: string }>(
+    `SELECT charge.id FROM expenses charge JOIN expenses original
+     ON original.id = charge.source_expense_id AND charge.date > original.recurrence_end_date`,
+  )
+  const removedByOwnClock = new Set([...deletedRemotely, ...pastEnd.map((row) => row.id)])
   const tables: Record<string, DatabaseRow[]> = {}
   for (const [table, order] of Object.entries(COMPARED_TABLES)) {
     tables[table] = await db.query(`SELECT * FROM ${table} ORDER BY ${order}`)
   }
   tables.expenses = tables.expenses.map((row) =>
-    row.deleted_at !== null && deletedRemotely.has(row.id as string)
+    row.deleted_at !== null && removedByOwnClock.has(row.id)
       ? { ...row, deleted_at: 'deleted', updated_at: 'deleted' }
       : row,
   )

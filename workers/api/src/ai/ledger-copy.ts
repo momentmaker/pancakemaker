@@ -1,6 +1,7 @@
 import { applyEntries } from '@pancakemaker/ledger/apply-entries'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { removeChargesOfStoppedSeries } from '@pancakemaker/ledger/recurring-generator'
 import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { readLog, type LogPage } from '../lib/sync-log.js'
 
@@ -76,6 +77,7 @@ export async function refreshCopy(
   // pages before the category it needs.
   await db.transaction(async (tx) => {
     await applyEntries(tx, entries, new Set())
+    await removeChargesOfStoppedSeries(tx)
     await writeState(tx, 'cursor', cursor)
   })
 }

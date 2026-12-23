@@ -85,6 +85,8 @@ async function expectSameRowsEverywhere(
   for (const rows of others) expect(rows).toEqual(expected)
   expect(await ledgerRows(copy, log)).toEqual(expected)
   expect(await ledgerRows(rebuilt, log)).toEqual(expected)
+  expect(await count(copy, 'sync_log')).toBe(0)
+  expect(await count(rebuilt, 'sync_log')).toBe(0)
 }
 
 interface Place {
@@ -157,6 +159,13 @@ async function occurrence(device: TestDevice, date: string): Promise<EditableExp
 async function count(db: Database, where: string): Promise<number> {
   const [{ n }] = await db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM ${where}`)
   return n
+}
+
+async function liveExpenses(db: Database): Promise<unknown[]> {
+  return db.query(
+    `SELECT id, amount, currency, date, panel_id, category_id FROM expenses
+     WHERE deleted_at IS NULL ORDER BY date, id`,
+  )
 }
 
 async function deviceWithSeries(): Promise<TestDevice> {
@@ -432,6 +441,82 @@ describe('a copy and a device', () => {
 
     // #then
     await expectSameRowsEverywhere([laptop, phone])
+  })
+
+  it('have the same charges when a series is stopped before a later charge arrives', async () => {
+    // #given
+    const laptop = await deviceWithSeries()
+    const phone = await anotherDevice(d1, PERSON)
+    await generateRecurringExpenses(phone.db, '2027-01-22')
+    await sync(phone)
+
+    // #when
+    await removeRecurringSeries(laptop.db, laptop.userId, await occurrence(laptop, '2026-12-05'))
+    for (const device of [laptop, phone, laptop]) {
+      await sync(device)
+      await generateRecurringExpenses(device.db, '2027-01-22')
+    }
+
+    // #then: the laptop never took on the January charge, so it has no deleted row for it.
+    await expectSameRowsEverywhere([phone])
+    expect(await liveExpenses(copy)).toEqual(await liveExpenses(laptop.db))
+    expect(await count(copy, "expenses WHERE date > '2026-12-01' AND deleted_at IS NULL")).toBe(0)
+  })
+
+  it('have the same charges when one past the end arrives after the series was stopped', async () => {
+    // #given
+    const laptop = await deviceWithSeries()
+    const phone = await anotherDevice(d1, PERSON)
+    await generateRecurringExpenses(phone.db, '2027-01-22')
+    await sync(phone)
+    await generateRecurringExpenses(phone.db, '2027-02-22')
+    await nextMoment()
+    await changeAmount(phone, (await occurrence(phone, '2027-01-05')).id, 7300)
+    await removeRecurringSeries(laptop.db, laptop.userId, await occurrence(laptop, '2026-12-05'))
+    await sync(laptop)
+
+    // #when
+    for (const device of [phone, laptop]) {
+      await sync(device)
+      await generateRecurringExpenses(device.db, '2027-02-22')
+    }
+
+    // #then: only the phone has a deleted row for February, which reached the log after the stop.
+    const rebuilt = emptyCopy()
+    await refresh(rebuilt)
+    const expected = await liveExpenses(laptop.db)
+    expect(expected).toHaveLength(4)
+    for (const db of [phone.db, copy, rebuilt]) expect(await liveExpenses(db)).toEqual(expected)
+  })
+
+  it('have the same receipt after its charge is removed past the end of a series', async () => {
+    // #given
+    const laptop = await deviceWithSeries()
+    const phone = await anotherDevice(d1, PERSON)
+    await generateRecurringExpenses(phone.db, '2027-01-22')
+    await createReceipt(phone.db, phone.userId, {
+      id: 'receipt-january',
+      expenseKey: expenseOccurrenceKey(await occurrence(phone, '2027-01-05')),
+      contentType: 'image/jpeg',
+      byteSize: 1000,
+    })
+    await sync(phone)
+
+    // #when
+    await removeRecurringSeries(laptop.db, laptop.userId, await occurrence(laptop, '2026-12-05'))
+    await sync(laptop)
+    expect(await copy.query('SELECT expense_key FROM receipts')).not.toEqual([
+      { expense_key: null },
+    ])
+    for (const device of [phone, laptop, phone]) {
+      await sync(device)
+      await generateRecurringExpenses(device.db, '2027-01-22')
+      await sync(device)
+    }
+
+    // #then
+    await expectSameRowsEverywhere([phone])
+    expect(await copy.query('SELECT expense_key FROM receipts')).toEqual([{ expense_key: null }])
   })
 
   it('have the same tags, including one name made on two devices', async () => {
