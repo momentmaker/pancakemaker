@@ -39,7 +39,7 @@ async function completeVerification(
     user = await findUser()
   }
   if (!user) {
-    throw new Error(`User for ${row.email} missing after insert`)
+    throw new Error('User missing after insert')
   }
 
   const jwt = await createToken(user.id, jwtSecret)

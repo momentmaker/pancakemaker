@@ -158,7 +158,7 @@ async function sendCode(
       ? { message: { kind: 'info', text: CODE_SENT }, status: 200 }
       : { message: { kind: 'error', text: TOO_MANY_CODES }, status: 429 }
   } catch (error) {
-    // The error's message can hold the address and the provider's answer, so only its name is logged.
+    // An error from the database or the network can say more than the log needs, so only its name is kept.
     console.error(
       'Sending a sign-in code from the approval page failed',
       error instanceof Error ? error.name : 'unknown',

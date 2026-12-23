@@ -22,8 +22,7 @@ export async function sendEmail(params: SendEmailParams): Promise<{ id: string }
   })
 
   if (!res.ok) {
-    const body = await res.text()
-    throw new Error(`Resend API error (${res.status}): ${body}`)
+    throw new Error(`Resend API error (${res.status})`)
   }
 
   return res.json() as Promise<{ id: string }>
