@@ -127,6 +127,7 @@ aiRoutes.post('/activity/:id/undo', requireAuth, async (c) => {
     if (!isForTheAi(error)) throw error
     // By name, because an error from the Durable Object isn't an instance of its class here.
     if (error.name === 'UnknownBatchError') return batchNotFound(c)
+    if (isHistoryTooLong(error)) return historyTooLong(c, 'undo')
     return c.json({ error: error.message, code: 'cannot_undo' }, 409)
   }
 })
@@ -175,6 +176,9 @@ const HISTORY_TOO_LONG = {
   waiting:
     'This account has more history than an AI connection can read, so what is waiting can’t be ' +
     'shown. You can add each receipt to its expense in Pancakemaker instead.',
+  undo:
+    'This account has more history than an AI connection can read, so nothing was undone. You can ' +
+    'still change the expenses yourself in Pancakemaker.',
 }
 
 const historyTooLong = (c: Context<AiEnv>, answer: keyof typeof HISTORY_TOO_LONG): Response =>

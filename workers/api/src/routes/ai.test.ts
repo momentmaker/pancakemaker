@@ -353,6 +353,19 @@ describe('the activity', () => {
       'Nothing in this batch is left to undo',
       [409, { error: 'Nothing in this batch is left to undo', code: 'cannot_undo' }],
     ],
+    [
+      'HistoryTooLongError',
+      'The person can still export their expenses',
+      [
+        409,
+        {
+          error:
+            'This account has more history than an AI connection can read, so nothing was undone. ' +
+            'You can still change the expenses yourself in Pancakemaker.',
+          code: 'history_too_long',
+        },
+      ],
+    ],
   ])('answers a %s of the copy', async (name, message, answer) => {
     // #given
     ai.copyOf('user-1').undo.mockRejectedValue(Object.assign(new Error(message), { name }))
