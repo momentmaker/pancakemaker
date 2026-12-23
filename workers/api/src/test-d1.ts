@@ -43,12 +43,17 @@ export function interruptTokenLookup(
   } as unknown as D1Database
 }
 
+export function readMigrations(): { file: string; sql: string }[] {
+  const directory = new URL('../migrations/', import.meta.url)
+  return readdirSync(directory)
+    .filter((file) => file.endsWith('.sql'))
+    .sort()
+    .map((file) => ({ file, sql: readFileSync(new URL(file, directory), 'utf8') }))
+}
+
 export function createTestD1(): TestD1 {
   const sqlite = new BetterSqlite3(':memory:')
-  const migrationsDir = new URL('../migrations/', import.meta.url)
-  for (const file of readdirSync(migrationsDir).sort()) {
-    if (file.endsWith('.sql')) sqlite.exec(readFileSync(new URL(file, migrationsDir), 'utf8'))
-  }
+  for (const { sql } of readMigrations()) sqlite.exec(sql)
 
   const boundStatement = (sql: string, params: unknown[]) => {
     const statement = sqlite.prepare(sql)
