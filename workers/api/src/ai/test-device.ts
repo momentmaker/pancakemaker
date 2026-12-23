@@ -48,19 +48,33 @@ export function nextMoment(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 2))
 }
 
+export interface FailedEntry {
+  kind: string // such as 'expense_tags create'
+  id: string
+}
+
+/** The kinds of entries a case expects to fail, or a check of each one that failed. */
+export type ExpectedFailures = string[] | ((entry: FailedEntry) => Promise<boolean>)
+
 // applyEntries logs an entry that fails and goes on, which would hide a missing row.
-// Name the entries a case expects to fail, such as 'expense_tags create'.
 export async function applyingEveryEntry<T>(
   work: () => Promise<T>,
-  expectedFailures: string[] = [],
+  expectedFailures: ExpectedFailures = [],
 ): Promise<T> {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   try {
     const result = await work()
-    const failures = log.mock.calls
+    const failed = log.mock.calls
       .filter(([message]) => String(message).startsWith('[sync] apply failed'))
       .map(([, table, action, id, error]) => ({ kind: `${table} ${action}`, id, error }))
-      .filter(({ kind }) => !expectedFailures.includes(kind))
+    const isExpected = await Promise.all(
+      failed.map((entry) =>
+        Array.isArray(expectedFailures)
+          ? expectedFailures.includes(entry.kind)
+          : expectedFailures(entry),
+      ),
+    )
+    const failures = failed.filter((_, index) => !isExpected[index])
     if (failures.length > 0) {
       const list = failures.map(({ kind, id, error }) => `${kind} ${id}: ${error}`).join('\n')
       throw new Error(`Entries failed to apply:\n${list}`)
@@ -115,7 +129,7 @@ export async function firstDevice(d1: D1Database, person: Person): Promise<TestD
 export async function anotherDevice(
   d1: D1Database,
   person: Person,
-  expectedFailures: string[] = [],
+  expectedFailures: ExpectedFailures = [],
 ): Promise<TestDevice> {
   const db = createTestDatabase()
   await runMigrations(db)
@@ -133,7 +147,7 @@ export async function anotherDevice(
 export async function syncDevice(
   d1: D1Database,
   device: TestDevice,
-  expectedFailures: string[] = [],
+  expectedFailures: ExpectedFailures = [],
 ): Promise<void> {
   await push(d1, device)
   for (;;) {

@@ -56,6 +56,12 @@ export function watched(db: D1Database, interruptions: Interruptions): D1Databas
   } as unknown as D1Database
 }
 
+/** The rows of a copy, read like those of a device. */
+export const copyAsDatabase = ({ db }: TestDevice, storage: TestStorage): Database => ({
+  ...db,
+  query: async <T>(sql: string) => storage.sql.exec(sql).toArray() as T[],
+})
+
 /** Expects the same rows on every device, on a new one and in the copy. */
 export async function expectSameRows(
   d1: D1Database,
@@ -66,13 +72,9 @@ export async function expectSameRows(
   for (const each of [device, ...others]) await syncDevice(d1, each)
   await ledger.overview(person)
   const log = await readWholeLog(d1, person)
-  const copy: Database = {
-    ...device.db,
-    query: async <T>(sql: string) => storage.sql.exec(sql).toArray() as T[],
-  }
   const expected = await ledgerRows(device.db, log)
   const joined = await anotherDevice(d1, person)
-  for (const { db } of [...others, joined, { db: copy }]) {
+  for (const { db } of [...others, joined, { db: copyAsDatabase(device, storage) }]) {
     expect(await ledgerRows(db, log)).toEqual(expected)
   }
 }

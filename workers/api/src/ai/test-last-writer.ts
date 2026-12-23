@@ -1,91 +1,92 @@
 import type { Database } from '@pancakemaker/ledger/interface'
+import {
+  comparedFields,
+  FIELDS,
+  isSame,
+  isSameCategory,
+  readSeenRows,
+  type Field,
+  type SeenCategory,
+  type SeenExpense,
+  type SeenRows,
+} from './test-seen-rows.js'
+import type { KeptChange } from './undo.js'
 
 type Writer = 'person' | 'ai'
-
-interface SeenExpense {
-  deleted: number
-  amount: number
-  description: string | null
-  date: string
-  category_id: string
-  panel_id: string
-  tags: string | null
-}
-
-type Field = keyof SeenExpense
 type Values = Record<Field, { value: unknown; by: Writer }[]> // the last one is the current one
 
-const FIELDS_OF_DELETED: Field[] = ['deleted', 'amount', 'description', 'date']
-// A deleted expense can still move with its series or its category, which nobody sees.
-const FIELDS: Field[] = [...FIELDS_OF_DELETED, 'category_id', 'panel_id', 'tags']
-
-const comparedFields = (expense: SeenExpense): Field[] =>
-  expense.deleted ? FIELDS_OF_DELETED : FIELDS
-
-const isSame = (a: SeenExpense, b: SeenExpense): boolean =>
-  a.deleted === b.deleted && comparedFields(a).every((field) => a[field] === b[field])
-
-async function readExpenses(db: Database): Promise<Map<string, SeenExpense>> {
-  const rows = await db.query<SeenExpense & { id: string }>(
-    `SELECT e.id, e.deleted_at IS NOT NULL AS deleted, e.amount, e.description, e.date,
-            e.category_id, e.panel_id,
-            (SELECT GROUP_CONCAT(name) FROM (
-               SELECT DISTINCT LOWER(t.name) AS name FROM expense_tags et
-               JOIN tags t ON t.id = et.tag_id WHERE et.expense_id = e.id ORDER BY 1)) AS tags
-     FROM expenses e`,
-  )
-  return new Map(rows.map(({ id, ...expense }) => [id, expense]))
-}
-
 export interface UndoFaults {
-  lost: string[] // what the person wrote last, and the undo changed or removed
-  leftBehind: string[] // what only this batch had changed, and the undo didn't put back
+  lost: string[] // what the undo may not change or remove
+  leftBehind: string[] // what the undo neither put back nor reported as kept
+  wronglyKept: string[] // reported as kept, for a reason that isn't true
 }
 
 export interface LastWriter {
   personWrote: () => Promise<void>
   aiWrote: (batch: string) => Promise<void>
-  aiUndid: (batch: string, keptIds: string[]) => Promise<UndoFaults>
+  aiUndid: (batch: string, kept: KeptChange[]) => Promise<UndoFaults>
 }
 
 interface BatchedExpense {
-  before: SeenExpense | undefined
-  left: SeenExpense[] // after each call that changed it
+  changes: { before: SeenExpense | undefined; after: SeenExpense }[] // the ones not undone yet
+  fields: Set<Field> // what the batch changed
+  hasDeletion: boolean
   isTouchedByOthers: boolean
 }
 
+interface Batch {
+  expenses: Map<string, BatchedExpense>
+  addedCategories: Map<string, SeenCategory>
+}
+
+// The undo of an edit leaves the review alone, so it doesn't look at it.
+const FIELDS_COMPARED_BY_UNDO = FIELDS.filter((field) => field !== 'review')
+
 /**
- * Keeps track of who wrote each value of an expense last. It only looks at the rows of a device
- * that gets every change, and knows nothing of what the undo itself compares.
+ * Keeps track of who wrote what last. It only looks at the rows of a device that gets every
+ * change, and knows nothing of what the undo itself compares.
  */
 export async function trackLastWriter(db: Database): Promise<LastWriter> {
-  let expenses = new Map<string, SeenExpense>()
+  let seen: SeenRows = { expenses: new Map(), categories: new Map(), panels: new Set() }
   const written = new Map<string, Values>()
-  const batches = new Map<string, Map<string, BatchedExpense>>()
+  const batches = new Map<string, Batch>()
+
+  function batchOf(id: string): Batch {
+    const batch = batches.get(id) ?? { expenses: new Map(), addedCategories: new Map() }
+    batches.set(id, batch)
+    return batch
+  }
 
   function touch(id: string, byBatch?: string): void {
-    for (const [batch, changed] of batches) {
-      const expense = changed.get(id)
-      if (expense && batch !== byBatch) expense.isTouchedByOthers = true
+    for (const [batchId, { expenses }] of batches) {
+      const change = expenses.get(id)
+      if (change && batchId !== byBatch) change.isTouchedByOthers = true
     }
   }
 
-  function addToBatch(batch: string, id: string, expense: SeenExpense): void {
-    const changed = batches.get(batch) ?? new Map<string, BatchedExpense>()
-    const known = changed.get(id) ?? {
-      before: expenses.get(id),
-      left: [],
+  function addToBatch(batch: Batch, id: string, expense: SeenExpense, fields: Field[]): void {
+    const change = batch.expenses.get(id) ?? {
+      changes: [],
+      fields: new Set<Field>(),
+      hasDeletion: false,
       isTouchedByOthers: false,
     }
-    known.left.push(expense)
-    batches.set(batch, changed.set(id, known))
+    change.changes.push({ before: seen.expenses.get(id), after: expense })
+    for (const field of fields) change.fields.add(field)
+    if (expense.deleted) change.hasDeletion = true
+    batch.expenses.set(id, change)
   }
 
   async function wrote(by: Writer, batch?: string): Promise<void> {
-    const now = await readExpenses(db)
-    for (const [id, expense] of now) {
-      const was = expenses.get(id)
-      const changed = FIELDS.filter((field) => !was || was[field] !== expense[field])
+    const now = await readSeenRows(db)
+    for (const [id, expense] of now.expenses) {
+      const was = seen.expenses.get(id)
+      // Under the same external ID it can come back with a review or receipt that a device added
+      // while it was deleted. Those then count as part of the addition.
+      const isAddedAgain = by === 'ai' && was?.deleted === 1 && expense.deleted === 0
+      const changed = FIELDS.filter(
+        (field) => !was || isAddedAgain || was[field] !== expense[field],
+      )
       if (changed.length === 0) continue
       const values = was
         ? written.get(id)!
@@ -93,10 +94,15 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
       written.set(id, values)
       for (const field of changed) values[field].push({ value: expense[field], by })
       touch(id, batch)
-      if (batch) addToBatch(batch, id, expense)
+      if (batch) addToBatch(batchOf(batch), id, expense, changed)
     }
-    for (const id of expenses.keys()) if (!now.has(id)) touch(id)
-    expenses = now
+    for (const id of seen.expenses.keys()) if (!now.expenses.has(id)) touch(id)
+    if (batch) {
+      for (const [id, category] of now.categories) {
+        if (!seen.categories.has(id)) batchOf(batch).addedCategories.set(id, category)
+      }
+    }
+    seen = now
   }
 
   // A value that comes back belongs to whoever wrote it.
@@ -108,50 +114,161 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     }
   }
 
-  function lostValues(id: string, now: SeenExpense | undefined, left: SeenExpense[]): string[] {
-    const was = expenses.get(id)!
+  // When the person set an expense back to exactly what the AI had, an undo can't tell.
+  function isSetBack(was: SeenExpense, field: Field, change?: BatchedExpense): boolean {
+    const left = change?.changes
+      .map(({ after }) => after)
+      .filter(({ deleted }) => deleted === was.deleted)
+      .at(-1)
+    if (!change?.isTouchedByOthers || !change.fields.has(field)) return false
+    if (!left || left[field] !== was[field]) return false
+    const fields = was.deleted ? comparedFields(was) : FIELDS_COMPARED_BY_UNDO
+    return isSame(left, was, fields)
+  }
+
+  function isLost(field: Field, was: SeenExpense, now: SeenExpense | undefined): boolean {
+    if (!now || now.deleted > was.deleted) return true
+    // Receipts that went with an expense can come back next to newer ones.
+    if (field === 'receipts') {
+      const receipts = now.receipts?.split(',') ?? []
+      return !(was.receipts?.split(',') ?? []).every((id) => receipts.includes(id))
+    }
+    return now[field] !== was[field]
+  }
+
+  function lostValues(id: string, now?: SeenExpense, change?: BatchedExpense): string[] {
+    const was = seen.expenses.get(id)!
     const values = written.get(id)!
     const isPersons = (field: Field): boolean => values[field].at(-1)!.by === 'person'
     if (!now && was.deleted && isPersons('deleted')) return []
-    // When the person set an expense back to exactly what the AI had, an undo can't tell.
-    const lastLeft = left.filter(({ deleted }) => deleted === was.deleted).at(-1)
-    if (lastLeft && isSame(lastLeft, was)) return []
-
-    const isRemoved = !now || now.deleted > was.deleted
     return comparedFields(was)
-      .filter((field) => (isRemoved || now[field] !== was[field]) && isPersons(field))
-      .map((field) => `${id} ${field}: ${was[field]} -> ${isRemoved ? 'removed' : now[field]}`)
+      .filter((field) => isPersons(field) && isLost(field, was, now))
+      .filter((field) => !isSetBack(was, field, change))
+      .map((field) => `${id} ${field}: ${was[field]} -> ${now ? now[field] : 'gone'}`)
   }
 
-  async function aiUndid(batch: string, keptIds: string[]): Promise<UndoFaults> {
-    const now = await readExpenses(db)
-    const changed = batches.get(batch) ?? new Map<string, BatchedExpense>()
-    const lost = [...expenses.keys()].flatMap((id) =>
-      lostValues(id, now.get(id), changed.get(id)?.left ?? []),
+  // Undoing its own batch again restores one that was kept because its series was stopped.
+  const canStillBeRestored = (id: string, undoing: string, { is_past_end }: SeenExpense): boolean =>
+    [...batches].some(
+      ([batchId, { expenses }]) =>
+        expenses.get(id)?.hasDeletion && (batchId !== undoing || is_past_end === 1),
     )
-    const leftBehind = [...changed]
-      .filter(([id, { isTouchedByOthers }]) => !isTouchedByOthers && !keptIds.includes(id))
-      .filter(([id, { before }]) => {
-        const expense = now.get(id)
+
+  function lostForGood(batch: string, now: SeenRows): string[] {
+    return [...seen.expenses]
+      .filter(([id, was]) => was.deleted && !now.expenses.has(id))
+      .filter(([id, was]) => canStillBeRestored(id, batch, was))
+      .map(([id]) => `${id} can't be restored any more`)
+  }
+
+  function lostCategories(now: SeenRows, { addedCategories }: Batch): string[] {
+    return [...seen.categories]
+      .filter(([id, was]) => {
+        const category = now.categories.get(id)
+        if (category) return !isSameCategory(was, category)
+        const added = addedCategories.get(id)
+        return !added || !isSameCategory(was, added)
+      })
+      .map(([id, was]) => `${id} ${JSON.stringify(was)}`)
+  }
+
+  function findLeftBehind(now: SeenRows, batch: Batch, keptIds: Set<string>): string[] {
+    const expenses = [...batch.expenses]
+      .filter(([id, { isTouchedByOthers }]) => !isTouchedByOthers && !keptIds.has(id))
+      .map(([id, { changes }]) => ({ id, before: changes[0].before }))
+      .filter(({ id, before }) => {
+        const expense = now.expenses.get(id)
         if (!before || before.deleted) return expense?.deleted === 0
         return !expense || !isSame(before, expense)
       })
-      .map(
-        ([id, { before }]) =>
-          `${id} should be ${before?.deleted === 0 ? JSON.stringify(before) : 'deleted'}`,
-      )
+      .map(({ id, before }) => `${id} should be ${JSON.stringify(before ?? 'deleted')}`)
+    const categories = [...batch.addedCategories.keys()].filter(
+      (id) => now.categories.has(id) && !keptIds.has(id),
+    )
+    return [...expenses, ...categories]
+  }
 
-    for (const [id, was] of expenses) {
-      const expense = now.get(id)
+  // Reviewed before it was added again. The undo keeps every addition with a review.
+  const hasOldReview = ({ changes }: BatchedExpense): boolean =>
+    changes[0].before?.deleted !== 0 && changes.some(({ after }) => after.review !== null)
+
+  function isTrue({ id, reason }: KeptChange, batchId: string, now: SeenRows): boolean {
+    const { expenses, addedCategories } = batchOf(batchId)
+    const change = expenses.get(id)
+    const isLive = now.expenses.get(id)?.deleted === 0
+    const inCategory = [...now.expenses].filter(([, expense]) => {
+      const first = now.expenses.get(expense.source_expense_id ?? '')
+      return expense.category_id === id || (expense.deleted && first?.category_id === id)
+    })
+    switch (reason) {
+      case 'It was changed later': {
+        const [added, category] = [addedCategories.get(id), now.categories.get(id)]
+        if (added) return category !== undefined && !isSameCategory(added, category)
+        return isLive && (change!.isTouchedByOthers || hasOldReview(change!))
+      }
+      case 'It was deleted later':
+        return !isLive && change!.isTouchedByOthers
+      case 'Its old category or panel was deleted':
+        return (
+          isLive &&
+          change!.changes.some(
+            ({ before: place }) =>
+              place && !(now.categories.has(place.category_id) && now.panels.has(place.panel_id)),
+          )
+        )
+      case 'It can’t be restored, because its category or panel was deleted':
+        return !seen.expenses.has(id)
+      case 'It can’t be restored, because its series was stopped':
+        return !isLive && seen.expenses.get(id)?.is_past_end === 1
+      case 'It has expenses':
+        return inCategory.some(([, expense]) => !expense.deleted)
+      case 'It has deleted expenses that can still be restored':
+        return inCategory.some(
+          ([expenseId, expense]) =>
+            expense.deleted && canStillBeRestored(expenseId, batchId, expense),
+        )
+      default:
+        return false
+    }
+  }
+
+  async function aiUndid(batchId: string, kept: KeptChange[]): Promise<UndoFaults> {
+    const now = await readSeenRows(db)
+    const batch = batchOf(batchId)
+    const keptIds = new Set(kept.map(({ id }) => id))
+    const faults: UndoFaults = {
+      lost: [
+        ...[...seen.expenses.keys()].flatMap((id) =>
+          lostValues(id, now.expenses.get(id), batch.expenses.get(id)),
+        ),
+        ...lostForGood(batchId, now),
+        ...lostCategories(now, batch),
+      ],
+      leftBehind: findLeftBehind(now, batch, keptIds),
+      wronglyKept: kept
+        .filter((change) => !isTrue(change, batchId, now))
+        .map(({ id, reason }) => `${id}: ${reason}`),
+    }
+
+    for (const id of batch.expenses.keys()) if (!keptIds.has(id)) batch.expenses.delete(id)
+    for (const id of batch.addedCategories.keys()) {
+      if (!keptIds.has(id)) batch.addedCategories.delete(id)
+    }
+    for (const [id, was] of seen.expenses) {
+      const expense = now.expenses.get(id)
       if (expense && FIELDS.every((field) => expense[field] === was[field])) continue
-      touch(id, batch)
+      touch(id, batchId)
       if (!expense) continue
       goBack(written.get(id)!, expense)
-      const left = changed.get(id)?.left
-      if (left) left.length = left.findIndex((state) => isSame(state, expense)) + 1
+      const changes = batch.expenses.get(id)?.changes ?? []
+      const undone = changes.findIndex(({ before }) => before && isSame(before, expense))
+      if (undone > 0) changes.length = undone
     }
-    expenses = now
-    return { lost, leftBehind }
+    for (const [id, change] of batch.expenses) {
+      if (now.expenses.get(id)?.deleted === 0) change.hasDeletion = false
+    }
+    seen = now
+    return faults
   }
 
   await wrote('person')

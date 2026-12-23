@@ -1,7 +1,6 @@
 import {
   belongsToSeries,
   editExpense,
-  ExpenseEditError,
   getEditableExpense,
   removeExpense,
   removeRecurringSeries,
@@ -25,7 +24,7 @@ import type { AiLedger } from './ai-ledger.js'
 import type { EditOptions, EditResult } from './edits.js'
 import type { Person } from './ledger-copy.js'
 import type { TestDevice } from './test-device.js'
-import { hasSeries } from './test-known-differences.js'
+import { hasSeries, isRefusedUndo, needsCategory } from './test-known-differences.js'
 import type { Random } from './test-random.js'
 
 const DESCRIPTIONS = ['Shoes', 'Bus', 'Tea', 'Milk']
@@ -59,6 +58,10 @@ const categoriesOf = (db: Database): Promise<Group[]> =>
 const panelsOf = (db: Database): Promise<Group[]> =>
   db.query('SELECT id, route_id FROM panels WHERE recurrence_type IS NULL ORDER BY id')
 
+// Half of the time the newest, which are often the AI's.
+const newestOrAll = <T>(random: Random, newestFirst: T[]): T[] =>
+  random.isOneIn(2) ? newestFirst.slice(0, 2) : newestFirst
+
 // What was done, or null when there was nothing to do it with.
 type Done = { text: string; undo?: Undo } | null
 type Action = (device: PersonDevice, random: Random, devices: PersonDevices) => Promise<Done>
@@ -70,10 +73,11 @@ const onExpense =
   async (device, random) => {
     const { db, userId } = device
     const live = await db.query<{ id: string }>(
-      'SELECT id FROM expenses WHERE deleted_at IS NULL ORDER BY id',
+      'SELECT id FROM expenses WHERE deleted_at IS NULL ORDER BY updated_at DESC, id',
     )
     if (live.length === 0) return null
-    const expense = await getEditableExpense(db, userId, random.pick(live).id)
+    const { id } = random.pick(newestOrAll(random, live))
+    const expense = await getEditableExpense(db, userId, id)
     return work(expense!, device, random)
   }
 
@@ -108,17 +112,8 @@ async function edit(
   return { text: `changes ${short(expense.id)} to ${JSON.stringify(values)}`, undo }
 }
 
-// Moved to the other route on one device, an expense can get a category of its old route when
-// another device deletes the category it had. The app then asks for a category first.
-async function needsCategory({ db }: PersonDevice, expense: EditableExpense): Promise<boolean> {
-  const [category] = await db.query<Group>('SELECT id, route_id FROM categories WHERE id = ?', [
-    expense.category_id,
-  ])
-  return category.route_id !== expense.route_id
-}
-
 const change = onExpense(async (expense, device, random) => {
-  if (await needsCategory(device, expense)) return null
+  if (await needsCategory(device.db, expense)) return null
   const values = [{ amount: randomCents(random) }, { description: random.pick(DESCRIPTIONS) }]
   const dates = belongsToSeries(expense) ? [] : [{ date: randomDate(random) }]
   return edit(expense, device, random.pick<Partial<ExpenseEdit>>([...values, ...dates]))
@@ -150,17 +145,14 @@ const remove = onExpense(async (expense, { db, userId }) => {
 })
 
 const undoLast: Action = async (device) => {
-  if (!device.undoLast) return null
+  const undo = device.undoLast!
+  device.undoLast = null
   try {
-    await device.undoLast()
+    await undo()
     return { text: 'undoes that' }
   } catch (error) {
-    // It changed on another device, or its old category or panel was deleted there.
-    const isRefused =
-      error instanceof ExpenseEditError ||
-      (error instanceof Error && error.message === 'FOREIGN KEY constraint failed')
-    if (!isRefused) throw error
-    return null
+    if (isRefusedUndo(error)) return null
+    throw error
   }
 }
 
@@ -171,11 +163,12 @@ const attach = onExpense(async (expense, { db, userId }) => {
   return { text: `attaches ${short(id)} to ${short(expense.id)}` }
 })
 
-const detach: Action = async ({ db, userId }, random) => {
+const detach: Action = async (device, random, devices) => {
+  const { db, userId } = device
   const receipts = await db.query<{ id: string }>(
     'SELECT id FROM receipts WHERE deleted_at IS NULL ORDER BY id',
   )
-  if (receipts.length === 0) return null
+  if (receipts.length === 0) return attach(device, random, devices)
   const { id } = random.pick(receipts)
   await changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() })
   return { text: `removes the receipt ${short(id)}` }
@@ -202,10 +195,11 @@ const addGroup: Action = async ({ db, userId }, random) => {
 }
 
 const rename: Action = async ({ db, userId }, random) => {
-  const { id } = random.pick(await categoriesOf(db))
-  const category = await updateCategory(db, id, { name: `Renamed ${random.below(1000)}` })
+  const { id } = random.pick(newestOrAll(random, await categoriesOf(db)))
+  const values = random.pick([{ name: `Renamed ${random.below(1000)}` }, { color: '#f97316' }])
+  const category = await updateCategory(db, id, values)
   await logSyncEntry(db, userId, 'categories', id, 'update', { ...category })
-  return { text: `renames ${short(id)}` }
+  return { text: `changes ${short(id)} to ${JSON.stringify(values)}` }
 }
 
 const removeGroup: Action = async ({ db, userId }, random, devices) => {
@@ -259,12 +253,11 @@ const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [3, move],
   [2, tag],
   [3, remove],
-  [2, undoLast],
   [1, attach],
-  [1, detach],
-  [1, review],
+  [4, detach],
+  [2, review],
   [2, addGroup],
-  [1, rename],
+  [2, rename],
   [2, removeGroup],
   [1, stopSeries],
 ]
@@ -278,7 +271,9 @@ export async function personActs(
   random: Random,
   devices: PersonDevices,
 ): Promise<string | null> {
-  const done = await random.pick(WEIGHTED_ACTIONS)(device, random, devices)
+  const isUndo = device.undoLast !== null && random.isOneIn(3)
+  const action = isUndo ? undoLast : random.pick(WEIGHTED_ACTIONS)
+  const done = await action(device, random, devices)
   if (!done) return null
   device.undoLast = done.undo ?? null
   return done.text

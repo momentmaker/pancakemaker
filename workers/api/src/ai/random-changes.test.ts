@@ -17,9 +17,9 @@ import {
   syncDevice,
   testPerson,
 } from './test-device.js'
-import { withoutKnownDifferences } from './test-known-differences.js'
+import { isTagOfGoneExpense, withoutKnownDifferences } from './test-known-differences.js'
 import { trackLastWriter } from './test-last-writer.js'
-import { createStorage } from './test-ledger.js'
+import { copyAsDatabase, createStorage } from './test-ledger.js'
 import { aSecondPasses, onFakeClock, seededRandom } from './test-random.js'
 import {
   aiActs,
@@ -37,8 +37,6 @@ const STEPS = 40
 const FROM = Number(process.env.RANDOM_FROM ?? 1)
 const SEEDS = Number(process.env.RANDOM_SEEDS ?? 40)
 const DAYS = ['2026-10-20', '2026-11-20', '2026-12-20']
-// The tags of an expense that went for good with its category can come after it.
-const EXPECTED_FAILURES = ['expense_tags create']
 
 const totals = { steps: 0, undos: 0, comparisons: 0 }
 
@@ -86,14 +84,15 @@ async function run(seed: number, steps: string[]): Promise<void> {
     access: 'edit',
     now: new Date(),
   })
+  const isExpected = isTagOfGoneExpense(() => readWholeLog(d1, PERSON))
   let today = DAYS[0]
 
   // Like the app, which adds the charges that are due after each sync.
   async function sync(device: PersonDevice): Promise<void> {
-    await syncDevice(d1, device, EXPECTED_FAILURES)
+    await syncDevice(d1, device, isExpected)
     aSecondPasses()
     const added = await generateRecurringExpenses(device.db, today)
-    if (added > 0) await syncDevice(d1, device, EXPECTED_FAILURES)
+    if (added > 0) await syncDevice(d1, device, isExpected)
   }
 
   const first = await firstDevice(d1, PERSON)
@@ -111,7 +110,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const alwaysOnline = await anotherDevice(d1, PERSON)
   const lastWriter = await trackLastWriter(alwaysOnline.db)
   async function syncAlwaysOnline(): Promise<void> {
-    await syncDevice(d1, alwaysOnline, EXPECTED_FAILURES)
+    await syncDevice(d1, alwaysOnline, isExpected)
     await removeChargesOfStoppedSeries(alwaysOnline.db)
   }
 
@@ -139,16 +138,20 @@ async function run(seed: number, steps: string[]): Promise<void> {
     totals.undos += 1
     const text = `Undo of ${batch.id.slice(0, 8)}: ${undone} undone, kept ${JSON.stringify(kept)}`
     await syncAlwaysOnline()
-    const keptIds = kept.map(({ id }) => id)
-    expect(await lastWriter.aiUndid(batch.id, keptIds), text).toEqual({ lost: [], leftBehind: [] })
+    expect(await lastWriter.aiUndid(batch.id, kept), text).toEqual({
+      lost: [],
+      leftBehind: [],
+      wronglyKept: [],
+    })
     return text
   }
 
   async function personDoes(): Promise<string | null> {
     const device = random.pick(devices.all)
-    let text: string | null = 'syncs'
-    if (random.isOneIn(4)) await sync(device)
-    else text = await personActs(device, random, devices)
+    const syncs = random.isOneIn(2)
+    if (syncs) await sync(device)
+    const does = syncs && random.isOneIn(2) ? null : await personActs(device, random, devices)
+    const text = [syncs && 'syncs', does].filter(Boolean).join(', then ') || null
     await syncAlwaysOnline()
     await lastWriter.personWrote()
     return text && `The ${device.name} ${text}`
@@ -169,7 +172,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
       if (turn < 9) return undo()
       if (turn < 19) return personDoes()
       return Promise.resolve(aMonthPasses())
-    }, EXPECTED_FAILURES)
+    }, isExpected)
     if (step) steps.push(step)
   }
   totals.steps += steps.length
@@ -181,11 +184,10 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const rowsOf = async (db: Database): Promise<Awaited<ReturnType<typeof ledgerRows>>> =>
     withoutKnownDifferences(await ledgerRows(db, log), log)
   const rowsOfCopy = async (): ReturnType<typeof rowsOf> => {
-    await applyingEveryEntry(() => ledger.overview(PERSON), EXPECTED_FAILURES)
-    const query = async <T>(sql: string): Promise<T[]> => storage.sql.exec(sql).toArray() as T[]
-    return rowsOf({ ...laptop.db, query })
+    await applyingEveryEntry(() => ledger.overview(PERSON), isExpected)
+    return rowsOf(copyAsDatabase(laptop, storage))
   }
-  const newDevice = await anotherDevice(d1, PERSON, EXPECTED_FAILURES)
+  const newDevice = await anotherDevice(d1, PERSON, isExpected)
   await generateRecurringExpenses(newDevice.db, today)
   const others = {
     phone: () => rowsOf(phone.db),
