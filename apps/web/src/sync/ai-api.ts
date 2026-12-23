@@ -33,6 +33,8 @@ export interface AiBatch {
   changes: number
   not_undone: number
   can_undo: boolean
+  /** An older server leaves it out. */
+  waiting_receipts?: number
 }
 
 type RouteType = 'personal' | 'business'
@@ -57,6 +59,16 @@ export interface AiCategoryValues {
   route: RouteType
 }
 
+/** Without an expense ID, the receipt was in Receipts to review. */
+export interface AiReceiptValues {
+  expense_id: string | null
+  expense: string | null
+  vendor: string | null
+  date: string | null
+  total: string | null
+  currency: string | null
+}
+
 // An expense can be in a batch more than once, so the ID doesn't tell two changes apart.
 interface ChangedRecord {
   id: string
@@ -64,11 +76,14 @@ interface ChangedRecord {
   undone: boolean
 }
 
-export type AiExpenseChange = ChangedRecord & { type: 'expense' } & (
-    | { kind: 'added'; before: null; after: AiExpenseValues }
-    | { kind: 'changed'; before: AiExpenseValues; after: AiExpenseValues }
-    | { kind: 'deleted'; before: AiExpenseValues; after: null }
-  )
+type BeforeAndAfter<Values> =
+  | { kind: 'added'; before: null; after: Values }
+  | { kind: 'changed'; before: Values; after: Values }
+  | { kind: 'deleted'; before: Values; after: null }
+
+export type AiExpenseChange = ChangedRecord & { type: 'expense' } & BeforeAndAfter<AiExpenseValues>
+
+export type AiReceiptChange = ChangedRecord & { type: 'receipt' } & BeforeAndAfter<AiReceiptValues>
 
 export type AiCategoryChange = ChangedRecord & {
   type: 'category'
@@ -77,7 +92,7 @@ export type AiCategoryChange = ChangedRecord & {
   after: AiCategoryValues
 }
 
-export type AiChange = AiExpenseChange | AiCategoryChange
+export type AiChange = AiExpenseChange | AiCategoryChange | AiReceiptChange
 
 export interface AiBatchPage {
   batches: AiBatch[]
@@ -91,8 +106,9 @@ export interface AiChangePage {
 }
 
 export interface AiKeptRecord {
-  type: 'expense' | 'category'
+  type: 'expense' | 'category' | 'receipt'
   id: string
+  /** A receipt without a vendor is called `receipt`. */
   name: string
   reason: string
 }

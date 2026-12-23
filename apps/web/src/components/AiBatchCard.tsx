@@ -7,12 +7,14 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { Link } from 'react-router-dom'
 import { formatAdded } from '@pancakemaker/ledger/format'
 import {
   undoAiBatch,
   whatToDo,
   type AiBatch,
   type AiChangePage,
+  type AiKeptRecord,
   type AiUndoResult,
   type AskAi,
 } from '../sync/ai-api'
@@ -29,6 +31,8 @@ const NOTE = 'mt-1 text-xs text-text-secondary'
 const wasOrWere = (count: number): string => (count === 1 ? 'was' : 'were')
 
 const countChanges = (count: number): string => (count === 1 ? '1 change' : `${count} changes`)
+
+const countReceipts = (count: number): string => (count === 1 ? '1 receipt' : `${count} receipts`)
 
 /** A batch with the number of the request that brought it. */
 export interface LoadedBatch extends AiBatch {
@@ -117,25 +121,34 @@ const LEAD_COLORS: Record<Answer['kind'], string> = {
   unsure: 'text-neon-amber',
 }
 
+function KeptName({ type, name }: AiKeptRecord): ReactNode {
+  if (type === 'expense') return <bdi>{name}</bdi>
+  if (type === 'receipt' && name === 'receipt') return 'Receipt'
+  return (
+    <>
+      <span className="text-text-secondary">{type === 'receipt' ? 'Receipt' : 'Category'} </span>
+      <bdi>{name}</bdi>
+    </>
+  )
+}
+
 function UndoResultDetails({ result }: { result: AiUndoResult }): ReactNode {
   const { kept, receipts_erased: erased, later_charges: laterCharges } = result
   return (
     <>
       {kept.length > 0 && (
         <ul aria-label="Kept" className="mt-2 space-y-2">
-          {kept.map(({ type, id, name, reason }) => (
-            <li key={`${type}-${id}`} className="text-sm text-text-primary">
-              {type === 'category' && <span className="text-text-secondary">Category </span>}
-              <bdi>{name}</bdi>
-              <span className="block text-xs text-text-secondary">{reason}</span>
+          {kept.map((record) => (
+            <li key={`${record.type}-${record.id}`} className="text-sm text-text-primary">
+              <KeptName {...record} />
+              <span className="block text-xs text-text-secondary">{record.reason}</span>
             </li>
           ))}
         </ul>
       )}
       {erased > 0 && (
         <p className="mt-2 text-xs text-text-secondary">
-          {erased === 1 ? '1 receipt' : `${erased} receipts`} couldn’t be restored. A removed
-          receipt is erased after 30 days.
+          {countReceipts(erased)} couldn’t be restored. A removed receipt is erased after 30 days.
         </p>
       )}
       {laterCharges > 0 && (
@@ -147,6 +160,27 @@ function UndoResultDetails({ result }: { result: AiUndoResult }): ReactNode {
         </p>
       )}
     </>
+  )
+}
+
+interface WaitingReceiptsProps {
+  batchId: string
+  count: number
+  summaryId: string
+}
+
+function WaitingReceipts({ batchId, count, summaryId }: WaitingReceiptsProps): ReactNode {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 text-sm text-text-primary">
+      <span>Waiting for {countReceipts(count)}</span>
+      <Link
+        to={`/receipts/from-ai/${encodeURIComponent(batchId)}`}
+        aria-describedby={summaryId}
+        className="inline-flex min-h-11 items-center text-neon-cyan hover:underline"
+      >
+        {count === 1 ? 'Add receipt' : 'Add receipts'}
+      </Link>
+    </div>
   )
 }
 
@@ -299,6 +333,7 @@ export function AiBatchCard({
   const isGone = outcome?.kind === 'gone' && isOutOfDate
   const canCheckAgain = isOutOfDate && !isGone && !isChecking
   const canUndo = batch.can_undo && !isGone && !canCheckAgain
+  const waiting = isOutOfDate ? 0 : (batch.waiting_receipts ?? 0)
   const isTooOld = !batch.can_undo && batch.not_undone > 0
   const news = [
     isOutOfDate && outcome.kind === 'unsure' && 'This batch may have been undone.',
@@ -383,19 +418,24 @@ export function AiBatchCard({
           </div>
         </div>
       )}
-      <button
-        type="button"
-        aria-expanded={isOpen}
-        aria-describedby={summaryId}
-        onClick={() => setIsOpen(!isOpen)}
-        className="-mb-2 mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm text-neon-cyan hover:underline"
-      >
-        {countChanges(batch.changes)}
-        <span aria-hidden="true" className="font-mono text-xs">
-          {isOpen ? '−' : '+'}
-        </span>
-      </button>
-      {isOpen && (
+      {waiting > 0 && <WaitingReceipts batchId={batch.id} count={waiting} summaryId={summaryId} />}
+      {batch.changes > 0 ? (
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-describedby={summaryId}
+          onClick={() => setIsOpen(!isOpen)}
+          className="-mb-2 mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm text-neon-cyan hover:underline"
+        >
+          {countChanges(batch.changes)}
+          <span aria-hidden="true" className="font-mono text-xs">
+            {isOpen ? '−' : '+'}
+          </span>
+        </button>
+      ) : (
+        <p className={NOTE}>No changes</p>
+      )}
+      {isOpen && batch.changes > 0 && (
         <AiBatchChanges
           key={`${batch.changes}-${batch.not_undone}-${batch.undone_at}`}
           batchId={batch.id}

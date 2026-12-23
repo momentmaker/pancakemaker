@@ -8,6 +8,7 @@ import type {
   AiCategoryValues,
   AiChange,
   AiExpenseValues,
+  AiReceiptValues,
   AiUndoResult,
 } from '../sync/ai-api.js'
 import { useSync } from '../sync/SyncContext.js'
@@ -80,6 +81,45 @@ const addedCategory = (values: Partial<AiCategoryValues> = {}): AiChange => ({
   kind: 'added',
   before: null,
   after: { name: 'Tea', color: '#60a5fa', route: 'business', ...values },
+})
+
+const receipt = (changes: Partial<AiReceiptValues> = {}): AiReceiptValues => ({
+  expense_id: 'expense-1',
+  expense: 'Green tea',
+  vendor: 'Corner Cafe',
+  date: '2026-12-10',
+  total: '4.50',
+  currency: 'USD',
+  ...changes,
+})
+
+const IN_TRAY = { expense_id: null, expense: null }
+
+const addedReceipt = (values: Partial<AiReceiptValues> = {}): AiChange => ({
+  ...RECORD,
+  type: 'receipt',
+  kind: 'added',
+  before: null,
+  after: receipt(values),
+})
+
+const removedReceipt = (values: Partial<AiReceiptValues> = {}): AiChange => ({
+  ...RECORD,
+  type: 'receipt',
+  kind: 'deleted',
+  before: receipt(values),
+  after: null,
+})
+
+const changedReceipt = (
+  after: Partial<AiReceiptValues>,
+  before: Partial<AiReceiptValues> = {},
+): AiChange => ({
+  ...RECORD,
+  type: 'receipt',
+  kind: 'changed',
+  before: receipt(before),
+  after: receipt({ ...before, ...after }),
 })
 
 type Answer = (cursor: string | null) => Response | Promise<Response>
@@ -262,6 +302,23 @@ describe('AiActivity availability', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    ['coming back to the page', () => comeBackToThePage()],
+    ['coming back online', () => fireEvent(window, new Event('online'))],
+  ])('shows the list on %s once the server has the AI connection', async (_name, comeBack) => {
+    // #given
+    server.list = json(OFF, 404)
+    renderScreen()
+    await screen.findByText('AI activity isn’t available on this server.')
+    server.list = listing(batch())
+
+    // #when
+    comeBack()
+
+    // #then
+    expect(await screen.findByText('Add December')).toBeInTheDocument()
+  })
+
   it('asks to sign in once the server rejects the sign-in', async () => {
     // #given
     server.sync.rejectedPaths = ['/ai/activity', ...EVERY_SYNC_PATH]
@@ -422,6 +479,54 @@ describe('AiActivity list', () => {
       await screen.findByText('This is over 90 days old, so it can’t be undone.'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+
+  it.each([
+    [3, 'Waiting for 3 receipts', 'Add receipts'],
+    [1, 'Waiting for 1 receipt', 'Add receipt'],
+  ])('says that a batch waits for %i, and leads to adding them', async (count, text, link) => {
+    // #given
+    server.list = listing(batch({ waiting_receipts: count }))
+
+    // #when
+    renderScreen()
+
+    // #then
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    const toPage = screen.getByRole('link', { name: link })
+    expect(toPage).toHaveAttribute('href', '/receipts/from-ai/batch-1')
+    expect(toPage).toHaveAccessibleDescription('Add December')
+  })
+
+  it.each([
+    ['a batch waits for none', { waiting_receipts: 0 }],
+    ['an older server doesn’t say', {}],
+  ])('says nothing about waiting when %s', async (_name, waiting) => {
+    // #given
+    server.list = listing(batch(waiting))
+
+    // #when
+    renderScreen()
+    await screen.findByText('Add December')
+
+    // #then
+    expect(screen.queryByText(/Waiting/)).toBeNull()
+    expect(screen.queryByRole('link', { name: /^Add receipt/ })).toBeNull()
+  })
+
+  it('offers nothing to open on a batch that only waits for receipts', async () => {
+    // #given
+    server.list = listing(
+      batch({ changes: 0, not_undone: 0, can_undo: false, waiting_receipts: 2 }),
+    )
+
+    // #when
+    renderScreen()
+
+    // #then
+    expect(await screen.findByText('Waiting for 2 receipts')).toBeInTheDocument()
+    expect(screen.getByText('No changes')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('adds the next page and moves focus to its first batch', async () => {
@@ -658,6 +763,133 @@ describe('AiActivity changes', () => {
     }
   })
 
+  it('shows an added receipt with its vendor, total, date and expense', async () => {
+    // #when
+    const row = await showChange(addedReceipt())
+
+    // #then
+    expect(row).toHaveTextContent(
+      /^Added receipt Corner Cafe\s*\$4\.50\s*Dec 10, 2026 · On expense Green tea$/,
+    )
+  })
+
+  it('shows a removed receipt with the expense it was on', async () => {
+    // #when
+    const row = await showChange(removedReceipt())
+
+    // #then
+    expect(row).toHaveTextContent(
+      /^Removed receipt Corner Cafe\s*\$4\.50\s*Dec 10, 2026 · From expense Green tea$/,
+    )
+  })
+
+  it.each([
+    ['added to the tray', addedReceipt(IN_TRAY), 'In Receipts to review'],
+    ['removed from the tray', removedReceipt(IN_TRAY), 'From Receipts to review'],
+    [
+      'added to an expense without a description',
+      addedReceipt({ expense: null }),
+      'On an expense without a description',
+    ],
+    [
+      'removed from an expense without a description',
+      removedReceipt({ expense: null }),
+      'From an expense without a description',
+    ],
+  ])('says where a receipt is or was when it was %s', async (_name, change, place) => {
+    // #when
+    const row = await showChange(change)
+
+    // #then
+    expect(row).toHaveTextContent(`Dec 10, 2026 · ${place}`)
+  })
+
+  it.each([
+    [
+      'linked to an expense',
+      changedReceipt({ expense_id: 'expense-1', expense: 'Green tea' }, IN_TRAY),
+      'from Receipts to review → to Green tea',
+    ],
+    [
+      'moved to another expense',
+      changedReceipt({ expense_id: 'expense-2', expense: 'Bread' }),
+      'from Green tea → to Bread',
+    ],
+    [
+      'moved to another expense of the same name',
+      changedReceipt({ expense_id: 'expense-2' }),
+      'from Green tea → to Green tea (a different one)',
+    ],
+    [
+      'moved to an expense without a description',
+      changedReceipt({ expense_id: 'expense-2', expense: null }),
+      'from Green tea → to an expense without a description',
+    ],
+    ['moved to the tray', changedReceipt(IN_TRAY), 'from Green tea → to Receipts to review'],
+  ])('shows a receipt that was %s', async (_name, change, where) => {
+    // #when
+    const row = await showChange(change)
+
+    // #then
+    expect(row).toHaveTextContent(/^Moved receipt Corner Cafe\s*Dec 10, 2026 · \$4\.50/)
+    expect(within(row).getAllByRole('term')).toHaveLength(1)
+    expect(fieldValue(row, 'Where')).toBe(where)
+  })
+
+  it.each([
+    ['Vendor', { vendor: 'Corner Shop' }, {}, 'from Corner Cafe → to Corner Shop'],
+    ['Vendor', { vendor: 'Corner Shop' }, { vendor: null }, 'from none → to Corner Shop'],
+    ['Date', { date: '2026-12-11' }, {}, 'from Dec 10, 2026 → to Dec 11, 2026'],
+    ['Date', { date: '2026-12-11' }, { date: null }, 'from none → to Dec 11, 2026'],
+    ['Total', { total: '5.00' }, {}, 'from $4.50 → to $5.00'],
+    ['Total', { total: '5.00' }, { total: null }, 'from none → to $5.00'],
+    ['Total', { currency: 'EUR' }, { currency: null }, 'from 4.50 → to €4.50'],
+    ['Currency', { currency: 'EUR' }, { total: null, currency: null }, 'from none → to EUR'],
+  ])('shows a receipt’s changed %s (%o, %o)', async (name, after, before, expected) => {
+    // #when
+    const row = await showChange(changedReceipt(after, before))
+
+    // #then
+    expect(row).toHaveTextContent(/^Changed receipt Corner/)
+    expect(row).toHaveTextContent('On expense Green tea')
+    expect(within(row).getAllByRole('term')).toHaveLength(1)
+    expect(fieldValue(row, name)).toBe(expected)
+  })
+
+  it('shows a receipt that was linked and got its details at once', async () => {
+    // #given
+    const unread = { ...IN_TRAY, vendor: null, date: null, total: null, currency: null }
+
+    // #when
+    const row = await showChange(changedReceipt(receipt(), unread))
+
+    // #then
+    const fields = within(row).getAllByRole('term')
+    expect(row).toHaveTextContent(/^Moved receipt Corner Cafe/)
+    expect(fields.map((field) => field.textContent)).toEqual(['Where', 'Vendor', 'Date', 'Total'])
+  })
+
+  it('shows a receipt that nothing is known about', async () => {
+    // #when
+    const row = await showChange(
+      addedReceipt({ vendor: null, date: null, total: null, currency: null }),
+    )
+
+    // #then
+    expect(row).toHaveTextContent(/^Added receipt\s*On expense Green tea$/)
+  })
+
+  it('shows a receipt’s vendor and expense as text of their own', async () => {
+    // #when
+    const row = await showChange(
+      changedReceipt({ vendor: '<i>x</i>', expense_id: 'expense-2', expense: '<b>y</b>' }),
+    )
+
+    // #then
+    const texts = within(row).getAllByText(/<i>x<\/i>|<b>y<\/b>|Corner Cafe|Green tea/)
+    expect(texts.map((text) => text.tagName)).toEqual(Array(5).fill('BDI'))
+  })
+
   it('marks what was undone and what was kept', async () => {
     // #given
     const partly = undoneBatch({ not_undone: 1, can_undo: true })
@@ -867,6 +1099,39 @@ describe('AiActivity undo', () => {
     expect(await screen.findByText('Nothing was undone. This was kept:')).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Kept' })).toHaveTextContent('Category Tea')
     expect(screen.queryByText('This device is up to date.')).toBeNull()
+  })
+
+  it.each([
+    ['its vendor', 'Corner Cafe', 'Receipt Corner Cafe'],
+    ['no vendor', 'receipt', 'Receipt'],
+  ])('lists a kept receipt with %s', async (_name, name, shown) => {
+    // #given
+    server.undo = undoResult({
+      kept: [{ type: 'receipt', id: 'receipt-1', name, reason: 'It was changed later' }],
+    })
+    renderScreen()
+
+    // #when
+    await confirmUndo()
+
+    // #then
+    const kept = await screen.findByRole('list', { name: 'Kept' })
+    expect(within(kept).getByRole('listitem').textContent).toBe(`${shown}It was changed later`)
+  })
+
+  it('stops asking for receipts once the server doesn’t have the batch', async () => {
+    // #given
+    server.list = listing(batch({ waiting_receipts: 2 }))
+    server.undo = json({ error: 'No batch has this ID' }, 404)
+    renderScreen()
+    await screen.findByText('Waiting for 2 receipts')
+
+    // #when
+    await confirmUndo()
+
+    // #then
+    await screen.findByText(/^The server no longer has this batch/)
+    expect(screen.queryByText(/Waiting/)).toBeNull()
   })
 
   it('says when receipts were already erased', async () => {

@@ -4,6 +4,7 @@ import { Card } from './Card'
 import { Button } from './Button'
 import { Modal } from './Modal'
 import { SignInCodePanel } from './SignInCodePanel'
+import { useLoadOnReturn } from '../hooks/useLoadOnReturn'
 import { useSync } from '../sync/SyncContext'
 import { getStoredToken, getStoredUserEmail, isSignedInAs } from '../sync/api-client'
 import {
@@ -172,19 +173,7 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
     }
   }, [email, signInRejected])
 
-  useEffect(() => {
-    const reload = (): void => void load()
-    const reloadWhenVisible = (): void => {
-      if (document.visibilityState === 'visible') reload()
-    }
-    reload()
-    document.addEventListener('visibilitychange', reloadWhenVisible)
-    window.addEventListener('online', reload)
-    return () => {
-      document.removeEventListener('visibilitychange', reloadWhenVisible)
-      window.removeEventListener('online', reload)
-    }
-  }, [load])
+  useLoadOnReturn(load)
 
   // The button that had focus went with its row. The heading can't take focus until the dialog has gone.
   useEffect(() => {
