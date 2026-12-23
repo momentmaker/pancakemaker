@@ -317,11 +317,13 @@ export async function getOverview(db: Database): Promise<Overview> {
 const asciiLower = (text: string): string =>
   text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
 
+const capitalizeFirst = (letters: string, first: string): string =>
+  first.toUpperCase() + letters.slice(first.length)
+
 // SQLite's LOWER changes only A-Z, so accented letters are looked for in each case.
 function wordCondition(word: string): Condition {
   const lower = word.toLowerCase()
-  const [first, ...rest] = lower
-  const capitalized = first.toUpperCase() + rest.join('')
+  const capitalized = lower.replace(/(\p{L})[\p{L}\p{M}]*/gu, capitalizeFirst)
   const forms = [...new Set([word, lower, word.toUpperCase(), capitalized].map(asciiLower))]
   const contains = forms.map(() => "INSTR(LOWER(COALESCE(e.description, '')), ?) > 0")
   return [word, `(${contains.join(' OR ')})`, forms]

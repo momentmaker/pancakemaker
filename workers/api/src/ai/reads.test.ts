@@ -228,6 +228,24 @@ describe('searchExpenses', () => {
       },
     )
 
+    it.each(['l', 'L'].flatMap((l) => ["'", '’'].map((mark) => `${l}${mark}été`)))(
+      'finds an accented word after an apostrophe in every usual case when asked for %s',
+      async (text) => {
+        // #given
+        const mark = text[1]
+        await add({ description: `Marché de l${mark}été` })
+        await add({ description: `L${mark}Été indien` })
+        await add({ description: `L${mark}ÉTÉ` })
+
+        // #then
+        expect((await found({ text })).sort()).toEqual([
+          `L${mark}ÉTÉ`,
+          `L${mark}Été indien`,
+          `Marché de l${mark}été`,
+        ])
+      },
+    )
+
     it('takes only spaces as no text', async () => {
       expect(await found({ text: '   ' })).toHaveLength(8)
     })
