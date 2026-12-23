@@ -11,6 +11,7 @@ import { logSyncEntry } from '@pancakemaker/ledger/queries'
 import { logExpenseReview, type ExpenseReviewRecord } from '@pancakemaker/ledger/expense-reviews'
 import { logTagLink } from '@pancakemaker/ledger/lenses'
 import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { withoutPastEnd } from '@pancakemaker/ledger/series-end'
 import { applyEntries, applyRemoteEntry } from '@pancakemaker/ledger/apply-entries'
 import { cursorAfter, storeSyncCursor, type SyncPullEntry } from './api-client.js'
 
@@ -252,7 +253,9 @@ async function queueDeviceRows(db: Database, userId: string, device: DeviceRows)
   )
   for (const expense of expenses) {
     const id = expense.id as string
-    if (device.expenses.has(id)) await logSyncEntry(db, userId, 'expenses', id, 'create', expense)
+    if (device.expenses.has(id)) {
+      await logSyncEntry(db, userId, 'expenses', id, 'create', withoutPastEnd(expense))
+    }
   }
   for (const link of await db.query<{ expense_id: string; tag_id: string }>(
     'SELECT expense_id, tag_id FROM expense_tags',

@@ -46,6 +46,7 @@ export interface PersonDevices {
   all: PersonDevice[]
   alwaysOnline: TestDevice // has what the others will get
   syncAll: () => Promise<void>
+  seriesEnds: Set<string> // the log entries that stopped a series, or undid that
 }
 
 interface Group {
@@ -309,7 +310,10 @@ const removeGroup: Action = async ({ db, userId }, random, devices) => {
   return { text: `deletes ${short(id)} from the ${table} and ${expenses}` }
 }
 
-const stopSeries: Action = async ({ db, userId }, random) => {
+const updatesOf = (db: Database, expenseId: string): Promise<{ id: string }[]> =>
+  db.query("SELECT id FROM sync_log WHERE record_id = ? AND action = 'update'", [expenseId])
+
+const stopSeries: Action = async ({ db, userId }, random, { seriesEnds }) => {
   const charges = await db.query<{ id: string }>(
     `SELECT charge.id FROM expenses charge
      JOIN expenses original ON original.id = charge.source_expense_id
@@ -317,8 +321,19 @@ const stopSeries: Action = async ({ db, userId }, random) => {
   )
   if (charges.length === 0) return null
   const charge = (await getEditableExpense(db, userId, random.pick(charges).id))!
-  const { undo } = await removeRecurringSeries(db, userId, charge)
-  return { text: `stops the series of ${short(charge.id)} from ${charge.date}`, undo }
+  async function remembered<T>(work: () => Promise<T>): Promise<T> {
+    const before = new Set((await updatesOf(db, charge.source_expense_id!)).map(({ id }) => id))
+    const result = await work()
+    for (const { id } of await updatesOf(db, charge.source_expense_id!)) {
+      if (!before.has(id)) seriesEnds.add(id)
+    }
+    return result
+  }
+  const { undo } = await remembered(() => removeRecurringSeries(db, userId, charge))
+  return {
+    text: `stops the series of ${short(charge.id)} from ${charge.date}`,
+    undo: () => remembered(undo),
+  }
 }
 
 const PERSON_ACTIONS: [weight: number, action: Action][] = [

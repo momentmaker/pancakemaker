@@ -1,7 +1,8 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import type { Database } from '@pancakemaker/ledger/interface'
+import type { Database, DatabaseRow } from '@pancakemaker/ledger/interface'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { createTestD1 } from '../test-d1.js'
 import { createTestR2 } from '../test-r2.js'
 import { AiLedger } from './ai-ledger.js'
@@ -72,6 +73,31 @@ async function addSeries({ db }: { db: Database }): Promise<void> {
   })
 }
 
+/** The end that the last stop or its undo in the log gave each series. */
+function lastEnds(log: SyncPullEntry[], seriesEnds: Set<string>): Map<unknown, unknown> {
+  return new Map(
+    log
+      .filter(({ id }) => seriesEnds.has(id))
+      .map(({ record_id, payload }) => [
+        record_id,
+        (JSON.parse(payload) as { recurrence_end_date: string | null }).recurrence_end_date,
+      ]),
+  )
+}
+
+/** Each expense that isn't a generated charge, with its own end or the one it should have. */
+const endsOf = (expenses: DatabaseRow[], ends?: Map<unknown, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    expenses
+      .filter((row) => row.source_expense_id === null)
+      .map((row) => [row.id, ends ? (ends.get(row.id) ?? null) : row.recurrence_end_date]),
+  )
+
+function hasOtherDeletedAt({ payload }: SyncPullEntry): boolean {
+  const { deleted_at } = JSON.parse(payload) as { deleted_at?: string | null }
+  return typeof deleted_at === 'string' && Number.isNaN(Date.parse(deleted_at))
+}
+
 async function run(seed: number, steps: string[]): Promise<void> {
   const random = seededRandom(seed)
   const d1 = onFakeClock(createTestD1().db)
@@ -112,6 +138,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
     syncAll: async () => {
       for (const device of [laptop, phone, laptop, phone]) await sync(device)
     },
+    seriesEnds: new Set(),
   }
 
   const lastWriter = await trackLastWriter(alwaysOnline.db)
@@ -262,6 +289,10 @@ async function run(seed: number, steps: string[]): Promise<void> {
     },
   }
   const expected = await rowsOf(laptop.db)
+  expect(endsOf(expected.expenses), 'Ends of the series').toEqual(
+    endsOf(expected.expenses, lastEnds(log, devices.seriesEnds)),
+  )
+  expect(log.filter(hasOtherDeletedAt), 'Entries whose deleted_at is not a time').toEqual([])
   for (const [name, rows] of Object.entries(others)) {
     expect(await rows(), `Rows of the ${name}, compared with the laptop`).toEqual(expected)
     totals.comparisons += 1

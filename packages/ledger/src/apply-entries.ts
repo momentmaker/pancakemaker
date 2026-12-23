@@ -132,6 +132,20 @@ function inApplyOrder(entries: SyncPullEntry[], knownGroups: Set<string>): SyncP
     .map(({ entry }) => entry)
 }
 
+// The end of a series counts while its first charge is in a recurring panel. A device that gets
+// everything at once has to remove the charges past it before the series moves, like the others.
+async function canLeaveRecurringPanel(db: Database, entry: SyncPullEntry): Promise<boolean> {
+  if (entry.table_name === 'panels') return entry.action === 'delete'
+  if (entry.table_name !== 'expenses' || entry.action !== 'update') return false
+  const { panel_id } = JSON.parse(entry.payload) as Partial<ExpenseRow>
+  if (panel_id === undefined) return false
+  const moved = await db.query(
+    'SELECT 1 FROM expenses WHERE id = ? AND recurrence_end_date IS NOT NULL AND panel_id != ?',
+    [entry.record_id, panel_id],
+  )
+  return moved.length > 0
+}
+
 /** Entries that can't be applied are skipped, and added to `failed`. */
 export async function applyEntries(
   db: Database,
@@ -148,6 +162,7 @@ export async function applyEntries(
     const batch = sorted.slice(i, i + APPLY_BATCH_SIZE)
     for (const entry of batch) {
       try {
+        if (await canLeaveRecurringPanel(db, entry)) await applySeriesEnds(db)
         if (isGroupDelete(entry)) {
           await applyGroupDeleteEntry(db, entry)
           appliedTables.add('expenses')

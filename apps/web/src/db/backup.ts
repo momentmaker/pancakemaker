@@ -8,6 +8,7 @@ import {
 } from '@pancakemaker/ledger/expense-reviews'
 import { expenseOccurrenceKey, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
 import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { applySeriesEnds, withoutPastEnd } from '@pancakemaker/ledger/series-end'
 
 export const BACKUP_FORMAT = 'pancakemaker-backup'
 export const BACKUP_VERSION = 1
@@ -54,7 +55,7 @@ export async function createBackup(db: Database): Promise<PancakeBackup> {
     panels: await db.query<Row>('SELECT * FROM panels'),
     // Deleted rows are kept so a restored recurring series does not regrow
     // months the user removed.
-    expenses: await db.query<Row>('SELECT * FROM expenses'),
+    expenses: (await db.query<Row>('SELECT * FROM expenses')).map(withoutPastEnd),
     tags: await db.query<Row>('SELECT * FROM tags'),
     expenseTags: await db.query<Row>('SELECT * FROM expense_tags'),
     expenseReviews: await db.query<ExpenseReviewRecord>('SELECT * FROM expense_reviews'),
@@ -253,6 +254,7 @@ export async function restoreBackup(
         summary.unchanged++
       }
     }
+    await applySeriesEnds(db)
 
     for (const review of backup.expenseReviews ?? []) {
       const [existing] = await db.query<ExpenseReviewRecord>(
