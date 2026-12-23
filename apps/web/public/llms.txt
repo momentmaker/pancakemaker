@@ -4,9 +4,12 @@
 
 Track recurring expenses and upcoming renewals, group expenses with tags and Lenses, and explore spending in Monthly review and Yearly review. Settings offers AI-assisted import, date-range exports, and restore from Pancakemaker-generated `.pancake` backups.
 
+People can connect their own AI app over MCP, to read their expenses or also to change them, and undo what it did. The address is in Settings under AI connection.
+
 ## Guides
 
-- [AI assistance guide](./ai-guide.md) — Help with expense capture, imports, exports, backups, and trip recaps.
+- [AI assistance guide](./ai-guide.md) — Help with expense capture, imports, exports, backups, and trip recaps, and the rules for a connected AI app.
+- [Leaving Wave](./leaving-wave.md) — Move expenses and receipts from Wave with a connected AI.
 - [Project README](https://raw.githubusercontent.com/momentmaker/pancakemaker/main/README.md) — Features, development setup, and self-hosting with optional sync.
 - [Self-hosting guide](https://raw.githubusercontent.com/momentmaker/pancakemaker/main/SELF_HOSTING.md) — Run your own copy of Pancakemaker on your Cloudflare account.
 - [Changelog](https://raw.githubusercontent.com/momentmaker/pancakemaker/main/CHANGELOG.md) — Check what shipped in each release.
