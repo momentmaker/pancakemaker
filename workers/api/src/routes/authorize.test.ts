@@ -412,13 +412,18 @@ describe('the approval page’s script', () => {
       addEventListener: page.addEventListener.bind(page),
     })
     return {
-      submit: () => form.dispatchEvent(new Event('submit', { cancelable: true })),
+      submit: (timeStamp = 1000) =>
+        form.dispatchEvent(
+          Object.defineProperty(new Event('submit', { cancelable: true }), 'timeStamp', {
+            value: timeStamp,
+          }),
+        ),
       show: (persisted: boolean) =>
         page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted })),
     }
   }
 
-  it('lets only the first submit through', async () => {
+  it('lets only the first of several quick submits through', async () => {
     // #given
     const { submit } = await runScript()
 
@@ -427,6 +432,18 @@ describe('the approval page’s script', () => {
 
     // #then
     expect(sent).toEqual([true, false, false])
+  })
+
+  it('lets another submit through five seconds after the first', async () => {
+    // #given
+    const { submit } = await runScript()
+    submit(1000)
+
+    // #when
+    const sent = [submit(3000), submit(5999), submit(6000), submit(6001)]
+
+    // #then
+    expect(sent).toEqual([false, false, true, false])
   })
 
   it('lets a submit through again when the browser brings the page back', async () => {

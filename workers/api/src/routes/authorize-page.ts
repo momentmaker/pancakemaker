@@ -110,16 +110,17 @@ button:hover { border-color: var(--cyan); }
 `)
 
 // A form works only once, so a double click must not send it again. The button stays enabled,
-// because the browser leaves the choice of a disabled one out.
+// because the browser leaves the choice of a disabled one out. After five seconds the form can
+// be sent again, in case the page was stopped on its way.
 const SEND_ONCE = raw(`
 (() => {
-  let sent = false
+  let sentAt = -Infinity
   document.querySelector('form').addEventListener('submit', (event) => {
-    if (sent) event.preventDefault()
-    sent = true
+    if (event.timeStamp - sentAt < 5000) event.preventDefault()
+    else sentAt = event.timeStamp
   })
   addEventListener('pageshow', (event) => {
-    if (event.persisted) sent = false
+    if (event.persisted) sentAt = -Infinity
   })
 })()
 `)
