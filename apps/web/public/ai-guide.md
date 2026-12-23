@@ -106,7 +106,7 @@ The description of each tool has the details. These are the rules that matter mo
 | Undo by the AI                              | 24 hours, same connection                      |
 | Undo by the person                          | 90 days                                        |
 
-Each expense added, changed or deleted is one change. So is each new category, each receipt file asked for, and each receipt linked or removed. Log entries matter only for jobs with many tags or receipts: each expense, tag and receipt counts as one, and a new tag as one more. Reading counts as calls too. The day starts at midnight UTC. If an account has more than 30,000 synced changes, or very large ones, a connected AI may not be able to read it.
+Each expense added, changed or deleted is one change. So is each new category, each receipt file asked for, and each receipt linked or removed. Log entries matter only for jobs with many tags or receipts: each expense, tag and receipt counts as one, and a new tag as one more. Reading counts as calls too. The day starts at midnight UTC. If an account has more than 30,000 synced changes, or very large ones, a connected AI may not be able to read it, and **Undo** in **AI activity** may not work either.
 
 ### Moving from Wave
 

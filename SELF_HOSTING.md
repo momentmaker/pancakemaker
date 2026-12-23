@@ -65,7 +65,7 @@ Setup keeps your settings in `.selfhost.json` and only changes what's new. Your 
 npm run doctor
 ```
 
-Doctor checks the API, the database, the sign-in secret and the app, plus receipt storage, the scanning key and the AI connection if you turned those on. It tells you how to fix anything that fails.
+Doctor checks the API, the database, the sign-in secret and the app, plus receipt storage, the scanning key and the AI connection if you turned those on. If the AI connection is off in your settings, doctor checks that it's off in the API too. It tells you how to fix anything that fails.
 
 ## Optional: email sign-in
 
@@ -135,7 +135,7 @@ A connection ends for good when the person chooses **Disconnect** next to the ap
 
 **If you delete `.selfhost.json`**, setup no longer knows that the AI connection was on. Pass `--with-ai` again together with `--use-existing`, or setup turns it off.
 
-**Going back to an older version:** a copy that has had the AI connection can't be deployed from a version before 1.15.0, even after you turn it off. If something is wrong with the AI connection, stay on the current version and turn it off instead.
+**Going back to an older version:** a copy that has had the AI connection can't be deployed from a version before 1.15.0, even after you turn it off. If something is wrong with the AI connection, stay on the current version and turn it off instead. If you ran the older version's setup anyway, it removed the AI setting from `.selfhost.json`, even if its deploy failed. If you want the AI connection, run `npm run setup -- --with-ai --use-existing` after you return to a current version. A plain `npm run setup` would turn it off.
 
 ## Optional: your own domain
 
@@ -154,7 +154,7 @@ Switching addresses moves the app, not your data. Before you switch, open the ap
 
 ## Cost and limits
 
-Cloudflare's free Workers plan covers personal and family use. As of December 2026 it includes 100,000 Worker requests a day, and for D1 5 million rows read a day, 100,000 rows written a day, and storage of 500 MB per database (5 GB per account). If a daily D1 limit is reached, sync pauses until midnight UTC. Your ledger keeps working on your devices in the meantime, because it lives in the browser. See [Cloudflare's pricing](https://developers.cloudflare.com/workers/platform/pricing/) for current numbers. Receipts use [R2](https://developers.cloudflare.com/r2/pricing/), which charges for storage and requests beyond its free allowance. The [AI connection](#optional-ai-connection) may need the Workers Paid plan.
+Cloudflare's free Workers plan covers personal and family use. As of December 2026 it includes 100,000 Worker requests a day, and for D1 5 million rows read a day, 100,000 rows written a day, and storage of 500 MB per database (5 GB per account). For KV, which only the AI connection uses, it includes [1,000 writes a day](https://developers.cloudflare.com/kv/platform/limits/), which is enough for a family. If a daily D1 limit is reached, sync pauses until midnight UTC. Your ledger keeps working on your devices in the meantime, because it lives in the browser. See [Cloudflare's pricing](https://developers.cloudflare.com/workers/platform/pricing/) for current numbers. Receipts use [R2](https://developers.cloudflare.com/r2/pricing/), which charges for storage and requests beyond its free allowance. The [AI connection](#optional-ai-connection) may need the Workers Paid plan.
 
 ## Setup flags
 
@@ -197,6 +197,8 @@ Start with `npm run doctor`.
 | Doctor: `API accepts the app` failed                                          | The app address changed, for example to a custom domain. Run `npm run setup -- --app-url https://…`.                                                                                                                                                                                          |
 | `AI apps can’t connect to the saved API address …`                            | Run setup again with `--api-url` and the right address. The message shows what it should look like.                                                                                                                                                                                           |
 | `This Worker has had the AI connection before …`                              | The AI connection is off after this run. Setup found no saved choice for it, for example because `.selfhost.json` was deleted. If you want it on, run `npm run setup -- --with-ai --use-existing`.                                                                                            |
+| `Couldn’t check whether the AI connection was on …`                           | Setup couldn't list your KV namespaces. If you never turned on the AI connection, ignore this. If you did, it's off after this run. To turn it back on, run `npm run setup -- --with-ai --use-existing`.                                                                                      |
+| Doctor: `AI connection is off` failed                                         | The API still has the AI connection, but your settings say it's off, for example because the deploy that turns it off failed. Run `npm run setup` to turn it off. To keep it on instead, run `npm run setup -- --with-ai --use-existing`.                                                     |
 | Doctor: `AI connection storage exists` failed                                 | Run `npm run setup`. If the KV namespace was deleted, setup makes a new one, and each AI app has to be connected again.                                                                                                                                                                       |
 | Doctor: `API has the AI connection` or `AI apps get the right address` failed | Run `npm run setup` to deploy the API again with the right settings.                                                                                                                                                                                                                          |
 | AI answers fail while sync works                                              | Most likely the free plan's CPU limit. See the cost under [AI connection](#optional-ai-connection).                                                                                                                                                                                           |
@@ -212,7 +214,7 @@ In the Cloudflare dashboard, delete the Worker and the Pages project under **Wor
 
 If you turned on receipts, delete the R2 bucket too, under **Storage & Databases → R2**. Cloudflare only deletes an empty bucket, so first empty it from the bucket's **Settings** tab. This deletes the receipt files.
 
-If you turned on the AI connection, also delete its KV namespace on the dashboard's [Workers KV](https://dash.cloudflare.com/?to=/:account/workers/kv/namespaces) page. It's named after your Worker, `pancakemaker-api-ai-access` by default. Do this even if you turned the AI connection off later. The ledger copies that the AI connection kept are deleted along with the Worker.
+If you turned on the AI connection, also delete its KV namespace on the dashboard's [Workers KV](https://dash.cloudflare.com/?to=/:account/workers/kv/namespaces) page. It's named after your Worker, `pancakemaker-api-ai-access` by default. Do this even if you turned the AI connection off later. The ledger copies that the AI connection kept belong to the Worker. Cloudflare's [API reference](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/delete/) describes deleting them along with it, but doesn't mention the dashboard. To be sure, open the dashboard's [Durable Objects](https://dash.cloudflare.com/?to=/:account/workers/durable-objects) page after you delete the Worker, and check that nothing of it is left there.
 
 ## For AI agents
 

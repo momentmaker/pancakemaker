@@ -56,6 +56,8 @@ Let your device sync, and check the amounts, dates, categories and receipts. If 
 
 > Read https://pancakemaker.com/leaving-wave.md and follow its rules for the AI. The trial was fine. Continue from pancakemaker-move.md in the folder "Wave export": add the rest with the receipts, then check the result and tell me what you left out.
 
+The AI can make 2,000 changes a day, and an expense with its receipt counts as two. So a move of more than about 1,000 expenses with receipts takes more than a day. The day starts at midnight UTC. After that, tell the AI to continue.
+
 If the AI can't send the receipt files, it gives you a link to a page named **Add the receipts your AI read**, or several links for a large move. Open each one, signed in to the same account, and add its receipt files. Choose the files themselves, because the page doesn't take a folder. You have 30 days for this.
 
 Then disconnect the app, or connect it again with **Read only**.
@@ -68,7 +70,7 @@ Then disconnect the app, or connect it again with **Read only**.
 
 ## Undo the move
 
-Open **Settings → AI connection → AI activity** and choose **Undo** next to each job of the move, starting with the newest. This works for 90 days.
+Open **Settings → AI connection → AI activity** and choose **Undo** next to each job of the move, starting with the newest. This works for 90 days. If your account has [too much history for an AI to read](https://pancakemaker.com/ai-guide.md#limits), it may not work.
 
 - Expenses the move added are deleted, with their receipts.
 - Receipts it added to expenses you already had are removed. Those expenses stay.
