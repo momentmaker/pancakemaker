@@ -14,6 +14,7 @@ import {
   MAX_BATCH_CHANGES,
   MAX_BATCH_ENTRIES,
   OWN_BATCH_HOURS,
+  receiptsRemovedInOtherBatches,
   restorableDeletions,
   saveChanges,
   savedToday,
@@ -62,6 +63,7 @@ import {
   type ExpectResult,
   type ReceiptToExpect,
 } from './plan-expected.js'
+import { planLink, planRemoval, type ReceiptLink, type ReceiptRemoval } from './plan-receipts.js'
 import {
   getOverview,
   getReceiptDetails,
@@ -139,7 +141,7 @@ async function batchFor(
 
 const WHAT_COUNTS =
   'An expense counts as one, each tag put on it or taken off as one, a new tag as one more, ' +
-  'and each receipt removed or attached as one.'
+  'and each receipt attached, changed or removed as one.'
 
 async function checkLimits(
   db: D1Database,
@@ -268,6 +270,24 @@ export class AiLedger extends DurableObject<Bindings> {
     options: EditOptions,
   ): Promise<EditResult> {
     return this.edit(person, connectionId, options, (tx) => planCategory(tx, person.id, item))
+  }
+
+  linkReceipt(
+    person: Person,
+    connectionId: string,
+    item: ReceiptLink,
+    options: EditOptions,
+  ): Promise<EditResult> {
+    return this.edit(person, connectionId, options, (tx) => planLink(tx, person.id, item))
+  }
+
+  removeReceipt(
+    person: Person,
+    connectionId: string,
+    item: ReceiptRemoval,
+    options: EditOptions,
+  ): Promise<EditResult> {
+    return this.edit(person, connectionId, options, (tx) => planRemoval(tx, person.id, item))
   }
 
   expectReceipts(
@@ -493,6 +513,7 @@ export class AiLedger extends DurableObject<Bindings> {
       startedAt,
       addedInBatch: await addedInBatch(d1, userId, batch),
       changesInOtherBatches: await lastChangesInOtherBatches(d1, userId, batch),
+      removedInOtherBatches: await receiptsRemovedInOtherBatches(d1, userId, batch),
       restorable: await restorableDeletions(d1, userId, deleted, { exceptBatch: batch, now }),
     }
 

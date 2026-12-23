@@ -54,7 +54,7 @@ const NO_CURRENCY = 'total needs a currency'
 const REPEATED_FILE = 'This expense and file_name are in the call more than once'
 const REPEATED_EXPENSE =
   'This expense is in the call more than once. Set extra on all of its items but one'
-const HAS_RECEIPT = 'This expense already has a receipt. Set extra if this is another one'
+export const HAS_RECEIPT = 'This expense already has a receipt. Set extra if this is another one'
 
 interface FoundExpense {
   id: string

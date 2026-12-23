@@ -881,7 +881,12 @@ describe('planUpdates', () => {
 
     // #then
     expect(result.problems).toEqual([
-      { item: 0, message: 'This expense changed since you read it', current: expense },
+      {
+        item: 0,
+        message:
+          'This expense changed since you read it. Look at current, and use its version if the change is still right',
+        current: expense,
+      },
     ])
   })
 
@@ -937,8 +942,14 @@ describe('planUpdates', () => {
 
     // #then
     expect(result.problems).toEqual([
-      { item: 0, message: 'No expense has this ID. It may have been deleted' },
-      { item: 1, message: 'No expense has this ID. It may have been deleted' },
+      {
+        item: 0,
+        message: 'No expense has this ID. It may have been deleted. Use search_expenses to find it',
+      },
+      {
+        item: 1,
+        message: 'No expense has this ID. It may have been deleted. Use search_expenses to find it',
+      },
       { item: 3, message: 'This expense is in the call more than once' },
     ])
   })
@@ -1079,8 +1090,8 @@ describe('planDeletions', () => {
 
     // #then
     expect(messages(result)).toEqual([
-      'This expense changed since you read it',
-      'No expense has this ID. It may have been deleted',
+      'This expense changed since you read it. Look at current, and use its version if the change is still right',
+      'No expense has this ID. It may have been deleted. Use search_expenses to find it',
       'This expense is in the call more than once',
     ])
   })

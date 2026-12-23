@@ -192,7 +192,7 @@ const problem = (message: string, item = 0): object => ({
   problems: [{ item, message }],
 })
 
-const UNKNOWN = 'No expense has this ID. It may have been deleted'
+const UNKNOWN = 'No expense has this ID. It may have been deleted. Use search_expenses to find it'
 const HAS_RECEIPT = 'This expense already has a receipt. Set extra if this is another one'
 
 describe('expecting a receipt', () => {

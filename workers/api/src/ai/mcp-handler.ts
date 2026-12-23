@@ -66,6 +66,8 @@ function receiptLedger(env: AiBindings, person: Person, connectionId: string): R
     userId: person.id,
     connectionId,
     expect: (items, options) => copy.expectReceipts(person, connectionId, items, options),
+    link: (item, options) => copy.linkReceipt(person, connectionId, item, options),
+    remove: (item, options) => copy.removeReceipt(person, connectionId, item, options),
   }
 }
 

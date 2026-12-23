@@ -2,7 +2,7 @@ import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
 import { getExpenseReceipts, getReceipt, type ScanStatus } from '@pancakemaker/ledger/receipts'
-import { findExpenseByKey, LIVE_EXPENSES, toDecimal } from './reads.js'
+import { findExpenseByKey, LIVE_EXPENSES, toDecimal, unclearFields } from './reads.js'
 
 export interface ExpenseSnapshot {
   date: string
@@ -33,6 +33,7 @@ export interface ReceiptSnapshot {
   total: number | null // cents
   currency: string | null
   scan_status: ScanStatus
+  unclear: string[] // details the scan wasn't sure of
 }
 
 export type Change =
@@ -94,6 +95,7 @@ export async function readReceipt(db: Database, id: string): Promise<ReceiptSnap
     total,
     currency,
     scan_status,
+    unclear: unclearFields(receipt.unclear),
   }
 }
 
@@ -121,7 +123,7 @@ export function isSameExpense(a: ExpenseSnapshot, b: ExpenseSnapshot): boolean {
 
 const COMPARED_RECEIPT_VALUES = ['expense_key', 'vendor', 'date', 'total', 'currency'] as const
 
-// scan_status is left out, because the app sets it by itself when a scan fails.
+// scan_status and unclear are left out, because the app sets them by itself after a scan.
 export function isSameReceipt(a: ReceiptSnapshot, b: ReceiptSnapshot): boolean {
   return COMPARED_RECEIPT_VALUES.every((field) => a[field] === b[field])
 }
@@ -130,7 +132,9 @@ export interface ChangeView {
   type: RecordType
   kind: 'added' | 'changed' | 'deleted'
   id: string | null // null for an addition in a preview, whose ID isn't final
-  version: string | null // null in a preview and the activity, after a deletion, and for a category
+  // Of the expense, also for a receipt. Null in a preview and the activity, for a deleted expense
+  // and for a category.
+  version: string | null
   before: Record<string, unknown> | null
   after: Record<string, unknown> | null
 }

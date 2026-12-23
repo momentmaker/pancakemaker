@@ -2,11 +2,12 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { receiptStorage } from '../lib/receipt-files.js'
 import { MAX_EXTERNAL_ID_LENGTH, MAX_FILE_NAME_LENGTH, MAX_VENDOR_LENGTH } from './edit-input.js'
-import { BATCH, CHANGE, FAILED, ITEMS, options, SKIPS } from './edit-tools.js'
-import type { EditOptions } from './edits.js'
+import { BATCH, CHANGE, FAILED, ITEMS, options, SKIPS, STALE, version } from './edit-tools.js'
+import type { EditOptions, EditResult } from './edits.js'
 import { EXPECTED_DAYS } from './expected-receipts.js'
 import { AMOUNT_FORMAT } from './plain-amount.js'
 import { MAX_EXPECTED, type ExpectResult, type ReceiptToExpect } from './plan-expected.js'
+import type { ReceiptLink, ReceiptRemoval } from './plan-receipts.js'
 import { LINK_MINUTES, makeUploadLink } from './receipt-links.js'
 import type { AiBindings } from './setup.js'
 import { answer, refusal, toolRunner } from './tool-answers.js'
@@ -16,6 +17,8 @@ export interface ReceiptLedger {
   userId: string
   connectionId: string
   expect(items: ReceiptToExpect[], options: EditOptions): Promise<ExpectResult>
+  link(item: ReceiptLink, options: EditOptions): Promise<EditResult>
+  remove(item: ReceiptRemoval, options: EditOptions): Promise<EditResult>
 }
 
 const NO_RECEIPTS = 'This server doesn’t keep receipts.'
@@ -61,6 +64,44 @@ const expectInput = z.strictObject({
     .min(1)
     .max(MAX_EXPECTED)
     .describe(`1 to ${MAX_EXPECTED} of them, one for each file.`),
+  ...options,
+})
+
+const receipt_id = z.string().describe('ID of the receipt.')
+
+const linkInput = z.strictObject({
+  receipt_id,
+  expense_id: z.string().describe('ID of the expense to put it on.'),
+  version,
+  from_expense_id: z
+    .string()
+    .optional()
+    .describe(
+      'ID of the expense the receipt is on now. Needed only to move it from one expense to another.',
+    ),
+  vendor: z
+    .string()
+    .optional()
+    .describe(`Shop on the receipt, up to ${MAX_VENDOR_LENGTH} characters.`),
+  date: z.string().optional().describe('Date on the receipt, like 2026-01-31.'),
+  total: z
+    .string()
+    .optional()
+    .describe(
+      `Total on the receipt, 0 or more, ${AMOUNT_FORMAT}. Give currency too if the receipt has none.`,
+    ),
+  currency: z.string().optional().describe('Currency code of the total, like USD.'),
+  extra: z
+    .boolean()
+    .optional()
+    .describe('true for one more receipt of an expense that already has one.'),
+  ...options,
+})
+
+const removalInput = z.strictObject({
+  receipt_id,
+  expense_id: z.string().describe('ID of the expense it is on.'),
+  version,
   ...options,
 })
 
@@ -125,5 +166,51 @@ export function registerReceiptTools(
       annotations: CHANGE,
     },
     (input) => run('expect_receipts', (to) => expectReceipts(to, env, input)),
+  )
+
+  const change = (
+    tool: string,
+    save: (to: ReceiptLedger) => Promise<EditResult>,
+  ): Promise<CallToolResult> =>
+    run(tool, async (to) => (env.RECEIPTS ? answer(await save(to)) : refusal(NO_RECEIPTS)))
+
+  server.registerTool(
+    'link_receipt',
+    {
+      title: 'Link receipt',
+      description:
+        'Puts one receipt that is already in Pancakemaker on an expense, or moves it there from ' +
+        'another one. list_receipts lists those that aren’t on an expense yet, and get_receipt ' +
+        'shows what a receipt says. For a file that isn’t in Pancakemaker, use expect_receipts. ' +
+        'To move a receipt, give the expense it is on as from_expense_id. An expense that already ' +
+        'has a receipt is refused without extra. Vendor, date, total and currency replace what is ' +
+        'stored; what you leave out stays. Give them for the expense the receipt is on to correct ' +
+        'them there. A receipt that is there already, without anything new, is skipped as ' +
+        'no_change. If the expense waits for a file from expect_receipts, it stops waiting for ' +
+        'it, unless that file was asked for as extra. Returns the fields that changed, before and ' +
+        'after. version is the new version of the expense the receipt is on now; for the one it ' +
+        `was on, use search_expenses again. ${STALE}` +
+        `If there is a problem, nothing is saved, and problems says why. ${BATCH}`,
+      inputSchema: linkInput,
+      annotations: CHANGE,
+    },
+    ({ summary, batch, preview, ...item }) =>
+      change('link_receipt', (to) => to.link(item, { summary, batch, preview })),
+  )
+
+  server.registerTool(
+    'remove_receipt',
+    {
+      title: 'Remove receipt',
+      description:
+        'Removes one receipt from its expense. Its file is erased after 30 days, and until then ' +
+        'an undo brings it back. To put it on another expense instead, use link_receipt. The ' +
+        'expense stays. Returns the receipt as it was before, and the new version of the expense. ' +
+        `${STALE}If there is a problem, nothing is saved, and problems says why. ${BATCH}`,
+      inputSchema: removalInput,
+      annotations: CHANGE,
+    },
+    ({ summary, batch, preview, ...item }) =>
+      change('remove_receipt', (to) => to.remove(item, { summary, batch, preview })),
   )
 }

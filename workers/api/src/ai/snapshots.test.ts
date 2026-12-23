@@ -231,6 +231,7 @@ const RECEIPT: ReceiptSnapshot = {
   total: 1250,
   currency: 'USD',
   scan_status: 'done',
+  unclear: ['total'],
 }
 
 describe('readReceipt', () => {
@@ -239,7 +240,8 @@ describe('readReceipt', () => {
     const expense = await add()
     await addReceipt('receipt-1', expense, '2026-10-05T10:00:00.000Z')
     const details = { vendor: 'Corner Cafe', receipt_date: '2026-10-05', total: 0, currency: 'USD' }
-    await changeReceipt(db, userId, 'receipt-1', { ...details, scan_status: 'done' })
+    const read = { scan_status: 'done', unclear: '["total"]' } as const
+    await changeReceipt(db, userId, 'receipt-1', { ...details, ...read })
 
     // #then
     expect(await readReceipt(db, 'receipt-1')).toEqual({
@@ -264,6 +266,7 @@ describe('readReceipt', () => {
       total: null,
       currency: null,
       scan_status: 'none',
+      unclear: [],
     })
   })
 
@@ -345,6 +348,7 @@ describe('isSameReceipt', () => {
     { expense: 'Lunch' },
     { expense_id: 'expense-of-another-device' },
     { scan_status: 'failed' },
+    { unclear: [] },
   ])('is the same with %j', (change) => {
     expect(isSameReceipt(RECEIPT, { ...RECEIPT, ...change })).toBe(true)
   })

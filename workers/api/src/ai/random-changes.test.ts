@@ -6,7 +6,9 @@ import {
 } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
+import { createTestR2 } from '../test-r2.js'
 import { AiLedger } from './ai-ledger.js'
+import { getBatch } from './batches.js'
 import { addConnection } from './connections.js'
 import {
   anotherDevice,
@@ -23,6 +25,7 @@ import { copyAsDatabase, createStorage } from './test-ledger.js'
 import { aSecondPasses, onFakeClock, seededRandom } from './test-random.js'
 import {
   aiActs,
+  aiExpectsFile,
   describeChanges,
   personActs,
   type PersonDevice,
@@ -38,7 +41,12 @@ const FROM = Number(process.env.RANDOM_FROM ?? 1)
 const SEEDS = Number(process.env.RANDOM_SEEDS ?? 40)
 const DAYS = ['2026-10-20', '2026-11-20', '2026-12-20']
 
-const totals = { steps: 0, undos: 0, comparisons: 0 }
+const JPEG = {
+  bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer,
+  contentType: 'image/jpeg',
+} as const
+
+const totals = { steps: 0, undos: 0, files: 0, receiptChanges: 0, comparisons: 0 }
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -73,7 +81,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const storage = createStorage()
   const ledger = new AiLedger(
     { storage } as unknown as DurableObjectState,
-    { DB: d1 } as ConstructorParameters<typeof AiLedger>[1],
+    { DB: d1, RECEIPTS: createTestR2().bucket } as ConstructorParameters<typeof AiLedger>[1],
   )
   await addConnection(d1, {
     id: CONNECTION,
@@ -116,24 +124,56 @@ async function run(seed: number, steps: string[]): Promise<void> {
 
   const batches: { id: string; canContinue: boolean }[] = []
 
-  async function aiChanges(): Promise<string | null> {
+  const waitingFiles = new Map<string, string>() // the batch that asked for each
+
+  function nextAiTurn(): Parameters<typeof aiActs>[0] {
     const last = batches.at(-1)
     const options =
       last?.canContinue && random.isOneIn(2) ? { batch: last.id } : { summary: 'Tidy October' }
-    const result = await aiActs(ledger, PERSON, CONNECTION, options, random)
+    return { ledger, person: PERSON, connectionId: CONNECTION, options, random }
+  }
+
+  function remember(batch: string): void {
+    if (batch !== batches.at(-1)?.id) batches.push({ id: batch, canContinue: true })
+  }
+
+  async function aiChanges(): Promise<string | null> {
+    const result = await aiActs(nextAiTurn())
     const { batch } = result
     if (batch === null) return null
-    if (batch !== last?.id) batches.push({ id: batch, canContinue: true })
+    remember(batch)
+    totals.receiptChanges += result.changes.filter(({ type }) => type === 'receipt').length
     await syncAlwaysOnline()
     await lastWriter.aiWrote(batch)
     return `The AI in ${batch.slice(0, 8)}: ${describeChanges(result)}`
   }
 
+  async function aiExpects(): Promise<string | null> {
+    const expected = await aiExpectsFile(nextAiTurn())
+    if (!expected) return null
+    remember(expected.batch)
+    waitingFiles.set(expected.id, expected.batch)
+    return `The AI in ${expected.batch.slice(0, 8)} expects the file ${expected.id.slice(0, 13)}`
+  }
+
+  async function fileArrives(): Promise<string | null> {
+    if (waitingFiles.size === 0) return null
+    const [id, batch] = random.pick([...waitingFiles])
+    waitingFiles.delete(id)
+    const by = random.isOneIn(2) ? CONNECTION : null
+    const result = await ledger.receiveReceipt(PERSON, by, id, JPEG)
+    if (result.status !== 'refused') totals.files += 1
+    await syncAlwaysOnline()
+    await lastWriter.aiWrote(batch)
+    return `The file ${id.slice(0, 13)} arrives: ${JSON.stringify(result)}`
+  }
+
   async function undo(): Promise<string | null> {
     if (batches.length === 0) return null
     const batch = random.pick(batches)
-    const { undone, kept } = await ledger.undo(PERSON, batch.id)
-    if (undone > 0) batch.canContinue = false
+    if (!(await getBatch(d1, PERSON.id, batch.id, new Date()))?.can_undo) return null
+    const { undone, kept, stopped_waiting } = await ledger.undo(PERSON, batch.id)
+    if (undone > 0 || stopped_waiting > 0) batch.canContinue = false
     if (kept.length === 0) batches.splice(batches.indexOf(batch), 1)
     totals.undos += 1
     const text = `Undo of ${batch.id.slice(0, 8)}: ${undone} undone, kept ${JSON.stringify(kept)}`
@@ -164,16 +204,38 @@ async function run(seed: number, steps: string[]): Promise<void> {
     return `It is ${today}`
   }
 
+  async function compareNow(): Promise<void> {
+    await syncAlwaysOnline()
+    const log = await readWholeLog(d1, PERSON)
+    const rowsOf = async (db: Database): ReturnType<typeof ledgerRows> =>
+      withoutKnownDifferences(await ledgerRows(db, log), log)
+    await applyingEveryEntry(() => ledger.overview(PERSON), isExpected)
+    const rows = await rowsOf(alwaysOnline.db)
+    expect(await rowsOf(copyAsDatabase(laptop, storage)), 'Rows of the copy').toEqual(rows)
+
+    const { results: files } = await d1
+      .prepare('SELECT id, deleted_at IS NOT NULL AS deleted FROM receipt_files ORDER BY id')
+      .bind()
+      .all<{ id: string; deleted: number }>()
+    const removed = new Set(rows.receipts.filter((row) => row.deleted_at).map((row) => row.id))
+    const expectedFiles = files.map(({ id }) => ({ id, deleted: removed.has(id) ? 1 : 0 }))
+    expect(files, 'Files that will be erased').toEqual(expectedFiles)
+    totals.comparisons += 1
+  }
+
   while (steps.length < STEPS) {
     aSecondPasses()
-    const turn = random.below(20)
+    const turn = random.below(23)
     const step = await applyingEveryEntry(() => {
       if (turn < 6) return aiChanges()
       if (turn < 9) return undo()
-      if (turn < 19) return personDoes()
+      if (turn < 11) return aiExpects()
+      if (turn < 13) return fileArrives()
+      if (turn < 22) return personDoes()
       return Promise.resolve(aMonthPasses())
     }, isExpected)
     if (step) steps.push(step)
+    await compareNow()
   }
   totals.steps += steps.length
 

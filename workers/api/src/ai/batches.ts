@@ -3,6 +3,7 @@ import { day, idleCutoff, IS_LIVE } from './connections.js'
 import { EditingEndedError } from './errors.js'
 import {
   eraseWaiting,
+  eraseWaitingFor,
   expectedCutoff,
   markReceived,
   putExpected,
@@ -260,15 +261,26 @@ async function saveInBatch(
   await save(db, saving, counted.today, statements)
 }
 
+// A receipt that is only corrected was there before, next to the file its expense waits for.
+function newlyLinked(changes: Change[]): string[] {
+  return changes.flatMap((change) => {
+    if (change.table !== 'receipts') return []
+    const key = change.after?.expense_key ?? null
+    return key === null || key === change.before?.expense_key ? [] : [key]
+  })
+}
+
 export async function saveChanges(
   db: D1Database,
   saving: SavingInBatch & { changes: Change[] },
 ): Promise<void> {
-  const { changes, entries } = saving
+  const { changes, entries, userId, now } = saving
+  const expenseKeys = newlyLinked(changes)
   const today = { changes: changes.length, entries: entries.length }
-  await saveInBatch(db, saving, { batchEntries: entries.length, today }, (batch) =>
-    insertChanges(db, batch, changes),
-  )
+  await saveInBatch(db, saving, { batchEntries: entries.length, today }, (batch) => [
+    ...insertChanges(db, batch, changes),
+    ...(expenseKeys.length > 0 ? eraseWaitingFor(db, { userId, expenseKeys, now }) : []),
+  ])
 }
 
 /** Each receipt counts as the change and the log entry that its file will add. */
@@ -487,7 +499,7 @@ export async function addedInBatch(
   return new Set(results.map((row) => row.id))
 }
 
-// Each of these starts from the expenses. CROSS JOIN keeps SQLite from starting from the person's
+// Each of these starts from the records. CROSS JOIN keeps SQLite from starting from the person's
 // batches, which would read every change of the last 90 days.
 
 export type EarlierAddition = 'undone' | 'not_undone'
@@ -518,7 +530,10 @@ export async function earlierAdditions(
   return new Map(results.map((row) => [row.id, row.is_undone ? 'undone' : 'not_undone']))
 }
 
-/** For each expense of a batch, the newest change that another batch made and is still in place. */
+/**
+ * For each expense and receipt that a batch changed, the newest change that another batch made and
+ * is still in place.
+ */
 export async function lastChangesInOtherBatches(
   db: D1Database,
   userId: string,
@@ -527,15 +542,58 @@ export async function lastChangesInOtherBatches(
   const { results } = await db
     .prepare(
       `SELECT c.record_id AS id, MAX(c.id) AS change_id
-       FROM (SELECT DISTINCT changed.record_id
+       FROM (SELECT DISTINCT changed.table_name, changed.record_id
              FROM ai_batches undoing CROSS JOIN ai_batch_changes changed
                ON changed.batch_id = undoing.id
              WHERE undoing.id = ? AND undoing.user_id = ?
-               AND changed.table_name = 'expenses') own
-       CROSS JOIN ai_batch_changes c ON c.record_id = own.record_id
+               AND changed.table_name IN ('expenses', 'receipts')) own
+       CROSS JOIN ai_batch_changes c
+         ON c.record_id = own.record_id AND c.table_name = own.table_name
        CROSS JOIN ai_batches b ON b.id = c.batch_id
-       WHERE b.user_id = ? AND b.id <> ? AND c.table_name = 'expenses' AND c.undone = 0
+       WHERE b.user_id = ? AND b.id <> ? AND c.undone = 0
        GROUP BY c.record_id`,
+    )
+    .bind(batch, userId, userId, batch)
+    .all<{ id: string; change_id: number }>()
+  return new Map(results.map((row) => [row.id, row.change_id]))
+}
+
+/**
+ * For each receipt that a batch removed, by itself or with its expense, the newest removal that
+ * another batch made in either way and is still in place.
+ */
+export async function receiptsRemovedInOtherBatches(
+  db: D1Database,
+  userId: string,
+  batch: string,
+): Promise<Map<string, number>> {
+  const { results } = await db
+    .prepare(
+      `WITH removals AS (
+         SELECT changed.table_name, changed.record_id, changed.before
+         FROM ai_batches undoing CROSS JOIN ai_batch_changes changed
+           ON changed.batch_id = undoing.id
+         WHERE undoing.id = ? AND undoing.user_id = ? AND changed.after IS NULL
+       ), own AS (
+         SELECT receipt.value AS id, removals.record_id AS expense_id
+         FROM removals CROSS JOIN json_each(removals.before, '$.receipts') receipt
+         WHERE removals.table_name = 'expenses'
+         UNION
+         SELECT record_id, json_extract(before, '$.expense_id')
+         FROM removals WHERE table_name = 'receipts'
+       )
+       SELECT own.id, MAX(c.id) AS change_id
+       FROM own
+       CROSS JOIN ai_batch_changes c ON c.record_id IN (own.id, own.expense_id)
+       CROSS JOIN ai_batches b ON b.id = c.batch_id
+       WHERE b.user_id = ? AND b.id <> ? AND c.after IS NULL AND c.undone = 0
+         AND CASE c.table_name
+           WHEN 'receipts' THEN c.record_id = own.id
+           WHEN 'expenses' THEN EXISTS (
+             SELECT 1 FROM json_each(c.before, '$.receipts') receipt WHERE receipt.value = own.id
+           )
+         END
+       GROUP BY own.id`,
     )
     .bind(batch, userId, userId, batch)
     .all<{ id: string; change_id: number }>()

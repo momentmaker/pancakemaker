@@ -1,8 +1,9 @@
 import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
+import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { logSyncEntry, restoreExpense } from '@pancakemaker/ledger/queries'
-import { changeReceipt } from '@pancakemaker/ledger/receipts'
+import { changeReceipt, getReceipt } from '@pancakemaker/ledger/receipts'
 import { KEEP_DELETED_MS } from '../lib/receipt-cleanup.js'
 import type { LogEntry } from '../lib/sync-log.js'
 import type { StoredChange } from './batches.js'
@@ -10,6 +11,7 @@ import { countLaterCharges, type UndoneChange } from './later-charges.js'
 import type { Person } from './ledger-copy.js'
 import { overwriteExpense } from './overwrite-expense.js'
 import { planChanges } from './plan-changes.js'
+import { findExpenseByKey } from './reads.js'
 import {
   isSameExpense,
   isSameReceipt,
@@ -19,6 +21,7 @@ import {
   RECORD_TYPES,
   type CategorySnapshot,
   type ExpenseSnapshot,
+  type ReceiptSnapshot,
   type RecordType,
 } from './snapshots.js'
 
@@ -64,8 +67,11 @@ type Step =
 export interface UndoContext {
   startedAt: string
   addedInBatch: ReadonlySet<string>
-  // The newest change still in place that another batch made to each expense.
+  // The newest change still in place that another batch made to each expense and receipt.
   changesInOtherBatches: ReadonlyMap<string, number>
+  // The newest one still in place of each receipt that this batch removed too, by itself or with
+  // its expense.
+  removedInOtherBatches: ReadonlyMap<string, number>
   // Deleted expenses that undoing another batch can still restore. A category with one of them
   // stays, because deleting it would remove them for good.
   restorable: ReadonlySet<string>
@@ -77,6 +83,7 @@ interface Undoing extends Omit<UndoContext, 'restorable'> {
   userId: string
   now: Date
   erasedReceipts: Set<string>
+  putInTray: Set<string> // receipts of this undo whose expense is gone
 }
 
 // With the first expense of a series, its deleted charges go for good from every category.
@@ -138,20 +145,27 @@ function putBackValues(
   return overwriteExpense(tx, userId, id, values)
 }
 
-// By ID, because the copy doesn't know the time at which the expense was deleted.
+const isErased = ({ now }: Undoing, deletedAt: string): boolean =>
+  deletedAt < new Date(now.getTime() - KEEP_DELETED_MS).toISOString()
+
+// By ID, because the copy doesn't know the time at which the expense was deleted. A receipt that
+// came back and was then removed from another expense, or by a later batch, didn't go with it.
 async function restoreReceipts(
-  { tx, userId, now, erasedReceipts }: Undoing,
+  undoing: Undoing,
+  { id: expenseId, change_id }: StoredChange,
   ids: string[],
 ): Promise<{ restored: number }> {
+  const { tx, userId, erasedReceipts, removedInOtherBatches } = undoing
   const removed = await tx.query<{ id: string; deleted_at: string }>(
     `SELECT id, deleted_at FROM receipts
-     WHERE deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))`,
-    [JSON.stringify(ids)],
+     WHERE deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))
+       AND expense_key = (SELECT ${EXPENSE_KEY_SQL} FROM expenses e WHERE e.id = ?)`,
+    [JSON.stringify(ids), expenseId],
   )
-  const cutoff = new Date(now.getTime() - KEEP_DELETED_MS).toISOString()
   let restored = 0
   for (const { id, deleted_at } of removed) {
-    if (deleted_at < cutoff) {
+    if ((removedInOtherBatches.get(id) ?? 0) > change_id) continue
+    if (isErased(undoing, deleted_at)) {
       erasedReceipts.add(id)
     } else {
       await changeReceipt(tx, userId, id, { deleted_at: null })
@@ -161,11 +175,16 @@ async function restoreReceipts(
   return { restored }
 }
 
-async function restore(undoing: Undoing, id: string, before: ExpenseSnapshot): Promise<void> {
+async function restore(
+  undoing: Undoing,
+  change: StoredChange,
+  before: ExpenseSnapshot,
+): Promise<void> {
   const { tx, userId } = undoing
+  const { id } = change
   const restored = await restoreExpense(tx, id)
   await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...restored })
-  await restoreReceipts(undoing, before.receipts)
+  await restoreReceipts(undoing, change, before.receipts)
 }
 
 function isAsLeft(
@@ -248,7 +267,7 @@ async function undoDeletion(
   )
   if (!row) return undoing.addedInBatch.has(id) ? 'already_gone' : { kept: WENT_WITH_PLACE }
   if (row.deleted_at === null) {
-    const { restored } = await restoreReceipts(undoing, before.receipts)
+    const { restored } = await restoreReceipts(undoing, change, before.receipts)
     return restored > 0 ? 'receipts_put_back' : 'already_gone'
   }
   if (isChangedByLaterBatch(undoing, change) || !hasSameValues(row, before)) {
@@ -259,7 +278,7 @@ async function undoDeletion(
     undoing.restorable.add(id)
     return { kept: SERIES_STOPPED }
   }
-  return { undo: () => restore(undoing, id, before) }
+  return { undo: () => restore(undoing, change, before) }
 }
 
 async function undoCategory(
@@ -281,15 +300,91 @@ async function undoCategory(
   return { undo: () => deleteGroup(tx, userId, 'categories', id) }
 }
 
-async function undoReceipt(
-  { tx, userId, now }: Undoing,
-  { id, before, after }: Extract<StoredChange, { table: 'receipts' }>,
+function isReceiptAsLeft(
+  undoing: Undoing,
+  change: StoredChange,
+  after: ReceiptSnapshot,
+  current: ReceiptSnapshot,
+): boolean {
+  const expected = undoing.putInTray.has(change.id) ? { ...after, expense_key: null } : after
+  return !isChangedByLaterBatch(undoing, change) && isSameReceipt(expected, current)
+}
+
+// The tray takes a receipt whose expense is gone.
+async function keyToPutBack(
+  { tx, putInTray }: Undoing,
+  id: string,
+  { expense_key }: ReceiptSnapshot,
+): Promise<string | null> {
+  putInTray.delete(id)
+  if (expense_key === null || (await findExpenseByKey(tx, expense_key))) return expense_key
+  putInTray.add(id)
+  return null
+}
+
+async function undoReceiptAddition(
+  undoing: Undoing,
+  change: StoredChange,
+  after: ReceiptSnapshot,
 ): Promise<Step> {
-  if (before || !after) throw new Error('Only an added receipt can be undone')
+  const { tx, userId, now } = undoing
+  const { id } = change
   const current = await readReceipt(tx, id)
   if (!current) return 'already_gone'
-  if (!isSameReceipt(after, current)) return { kept: CHANGED_LATER }
+  if (!isReceiptAsLeft(undoing, change, after, current)) return { kept: CHANGED_LATER }
   return { undo: () => changeReceipt(tx, userId, id, { deleted_at: now.toISOString() }) }
+}
+
+async function undoReceiptChange(
+  undoing: Undoing,
+  change: StoredChange,
+  before: ReceiptSnapshot,
+  after: ReceiptSnapshot,
+): Promise<Step> {
+  const { tx, userId, erasedReceipts } = undoing
+  const { id } = change
+  // A later change of this batch removed it, over 30 days ago.
+  if (erasedReceipts.has(id)) return 'already_gone'
+  const current = await readReceipt(tx, id)
+  if (!current) return { kept: DELETED_LATER }
+  if (!isReceiptAsLeft(undoing, change, after, current)) return { kept: CHANGED_LATER }
+  const { vendor, date: receipt_date, total, currency, scan_status } = before
+  const details = { vendor, receipt_date, total, currency, scan_status }
+  const unclear = JSON.stringify(before.unclear)
+  const expense_key = await keyToPutBack(undoing, id, before)
+  return { undo: () => changeReceipt(tx, userId, id, { ...details, unclear, expense_key }) }
+}
+
+async function undoReceiptRemoval(
+  undoing: Undoing,
+  change: StoredChange,
+  before: ReceiptSnapshot,
+): Promise<Step> {
+  const { tx, userId, erasedReceipts, removedInOtherBatches } = undoing
+  const { id } = change
+  const row = await getReceipt(tx, id)
+  if (!row || row.deleted_at === null) return 'already_gone'
+  // On another expense or in the tray, it had come back before it was removed again.
+  const isRemovedLater = (removedInOtherBatches.get(id) ?? 0) > change.change_id
+  if (isRemovedLater || row.expense_key !== before.expense_key) {
+    return { kept: DELETED_LATER }
+  }
+  if (isErased(undoing, row.deleted_at)) {
+    erasedReceipts.add(id)
+    return 'already_gone'
+  }
+  const expense_key = await keyToPutBack(undoing, id, before)
+  return { undo: () => changeReceipt(tx, userId, id, { deleted_at: null, expense_key }) }
+}
+
+async function undoReceipt(
+  undoing: Undoing,
+  change: Extract<StoredChange, { table: 'receipts' }>,
+): Promise<Step> {
+  const { before, after } = change
+  if (before && after) return undoReceiptChange(undoing, change, before, after)
+  if (after) return undoReceiptAddition(undoing, change, after)
+  return undoReceiptRemoval(undoing, change, before!)
 }
 
 function nextStep(undoing: Undoing, change: StoredChange): Promise<Step> {
@@ -317,6 +412,7 @@ export async function planUndo(
       userId: person.id,
       now,
       erasedReceipts: new Set(),
+      putInTray: new Set(),
     }
     const undone: number[] = []
     const already_gone: number[] = []

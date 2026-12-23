@@ -24,6 +24,8 @@ type CopyMethod =
   | 'deleteExpenses'
   | 'createCategory'
   | 'expectReceipts'
+  | 'linkReceipt'
+  | 'removeReceipt'
   | 'receiveReceipt'
   | 'waitingReceipts'
   | 'undo'
@@ -50,6 +52,8 @@ function fakeCopy(): FakeCopy {
     deleteExpenses: vi.fn(),
     createCategory: vi.fn(),
     expectReceipts: vi.fn(),
+    linkReceipt: vi.fn(),
+    removeReceipt: vi.fn(),
     receiveReceipt: vi.fn(),
     waitingReceipts: vi.fn(async () => null),
     undo: vi.fn(),

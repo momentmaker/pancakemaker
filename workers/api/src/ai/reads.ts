@@ -550,7 +550,7 @@ export async function getTotals(db: Database, query: TotalsQuery): Promise<Total
   }
 }
 
-function unclearFields(stored: string): string[] {
+export function unclearFields(stored: string): string[] {
   let fields: unknown
   try {
     fields = JSON.parse(stored)

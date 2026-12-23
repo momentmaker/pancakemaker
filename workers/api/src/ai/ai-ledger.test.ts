@@ -655,7 +655,8 @@ describe('editing', () => {
       expect(refused.problems).toEqual([
         {
           item: 0,
-          message: 'This expense changed since you read it',
+          message:
+            'This expense changed since you read it. Look at current, and use its version if the change is still right',
           current: await found(old.id),
         },
       ])
@@ -862,7 +863,7 @@ describe('editing', () => {
 
   describe('the number of log entries', () => {
     const WHAT_COUNTS =
-      'An expense counts as one, each tag put on it or taken off as one, a new tag as one more, and each receipt removed or attached as one.'
+      'An expense counts as one, each tag put on it or taken off as one, a new tag as one more, and each receipt attached, changed or removed as one.'
     const batchLimit = {
       name: 'InvalidEditError',
       message: `This batch would hold more than 5,000 log entries. Nothing was saved. ${WHAT_COUNTS} Use fewer tags or items, or start a new batch with a summary.`,

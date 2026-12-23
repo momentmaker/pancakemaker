@@ -292,6 +292,7 @@ describe('receiving a file', () => {
           total: 450,
           currency: 'USD',
           scan_status: 'done',
+          unclear: [],
         },
         change_id: expect.any(Number),
         undone: false,

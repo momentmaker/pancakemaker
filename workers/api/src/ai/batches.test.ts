@@ -12,6 +12,7 @@ import {
   listBatches,
   listChanges,
   LogMovedError,
+  receiptsRemovedInOtherBatches,
   restorableDeletions,
   saveChanges,
   savedToday,
@@ -24,7 +25,7 @@ import {
 } from './batches.js'
 import { addConnection } from './connections.js'
 import { EditingEndedError, InvalidFilterError } from './errors.js'
-import type { Change, ExpenseSnapshot } from './snapshots.js'
+import type { Change, ExpenseSnapshot, ReceiptSnapshot } from './snapshots.js'
 
 const USER_ID = 'user-1'
 const OTHER_USER_ID = 'user-2'
@@ -93,6 +94,27 @@ const deleted = (id: string): Change => ({
   before: snapshot(),
   after: null,
 })
+
+const RECEIPT: ReceiptSnapshot = {
+  expense_key: 'expense-1',
+  expense_id: 'expense-1',
+  expense: 'Coffee at Corner Cafe',
+  vendor: 'Corner Cafe',
+  date: null,
+  total: null,
+  currency: null,
+  scan_status: 'done',
+  unclear: [],
+}
+
+const linked = (id: string): Change => ({
+  table: 'receipts',
+  id,
+  before: { ...RECEIPT, expense_key: null, expense_id: null, expense: null },
+  after: RECEIPT,
+})
+
+const removed = (id: string): Change => ({ table: 'receipts', id, before: RECEIPT, after: null })
 
 function logEntry(id: string): LogEntry {
   return {
@@ -1008,6 +1030,67 @@ describe('lastChangesInOtherBatches', () => {
   })
 })
 
+describe('lastChangesInOtherBatches of a receipt', () => {
+  it('gives the newest change in place, apart from an expense with the same ID', async () => {
+    // #given
+    await save({ changes: [linked('a'), linked('b')] })
+    await save({ id: 'batch-2', changes: [linked('a'), edited('b')] })
+
+    // #then
+    const [ofA] = await idsOf('batch-2')
+    expect(await lastChangesInOtherBatches(db, USER_ID, 'batch-1')).toEqual(new Map([['a', ofA]]))
+  })
+})
+
+describe('receiptsRemovedInOtherBatches', () => {
+  const removals = (batch = 'batch-1', userId = USER_ID): Promise<Map<string, number>> =>
+    receiptsRemovedInOtherBatches(db, userId, batch)
+  const deletedWith = (...receipts: string[]): Change => ({
+    table: 'expenses',
+    id: 'expense-1',
+    before: snapshot({ receipts }),
+    after: null,
+  })
+
+  it('gives the newest removal in place of each receipt that went with an expense', async () => {
+    // #given
+    await save({ changes: [deletedWith('a', 'b', 'c')] })
+    await save({ id: 'batch-2', changes: [removed('a'), linked('b'), removed('other')] })
+    await save({ id: 'batch-3', changes: [removed('a')] })
+    await save({ id: 'batch-4', changes: [removed('c')] })
+    await undo({ batch: 'batch-4', already_gone: await idsOf('batch-4') })
+
+    // #then
+    const [newest] = await idsOf('batch-3')
+    expect(await removals()).toEqual(new Map([['a', newest]]))
+  })
+
+  it('gives the newest deletion that took a receipt this batch removed itself', async () => {
+    // #given
+    await save({ changes: [removed('a'), removed('b')] })
+    await save({ id: 'batch-2', changes: [deletedWith('a')] })
+
+    // #then
+    const [ofExpense] = await idsOf('batch-2')
+    expect(await removals()).toEqual(new Map([['a', ofExpense]]))
+  })
+
+  it('ignores another person’s changes', async () => {
+    // #given
+    await save({ changes: [deletedWith('a')] })
+    await save({
+      id: 'batch-2',
+      userId: OTHER_USER_ID,
+      connectionId: 'connection-2',
+      changes: [removed('a')],
+    })
+
+    // #then
+    expect(await removals()).toEqual(new Map())
+    expect(await removals('batch-1', OTHER_USER_ID)).toEqual(new Map())
+  })
+})
+
 describe('restorableDeletions', () => {
   const restorable = (exceptBatch = 'another', now = NOW, userId = USER_ID): Promise<Set<string>> =>
     restorableDeletions(db, userId, ['a', 'b', 'unknown'], { exceptBatch, now })
@@ -1046,6 +1129,10 @@ describe('looking up earlier changes of some expenses', () => {
   it.each<[string, (on: D1Database) => Promise<unknown>]>([
     ['earlierAdditions', (on) => earlierAdditions(on, USER_ID, ['a'])],
     ['lastChangesInOtherBatches', (on) => lastChangesInOtherBatches(on, USER_ID, 'batch-1')],
+    [
+      'receiptsRemovedInOtherBatches',
+      (on) => receiptsRemovedInOtherBatches(on, USER_ID, 'batch-1'),
+    ],
     [
       'restorableDeletions',
       (on) => restorableDeletions(on, USER_ID, ['a'], { exceptBatch: 'batch-1', now: NOW }),

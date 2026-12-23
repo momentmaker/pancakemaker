@@ -119,14 +119,16 @@ export interface EditPlan extends Pick<EditResult, 'skipped' | 'possible_duplica
   changes: { item: number; change: Change; version: string | null }[]
 }
 
-type Outcome =
+export type Outcome =
   | { change: Change; version: string | null }
   | { skipped: EditResult['skipped'][number]['reason']; id: string }
   | { existing: SimilarExpense[] }
   | null // it has problems
 
-export const UNKNOWN_EXPENSE = 'No expense has this ID. It may have been deleted'
-const CHANGED_EXPENSE = 'This expense changed since you read it'
+export const UNKNOWN_EXPENSE =
+  'No expense has this ID. It may have been deleted. Use search_expenses to find it'
+const CHANGED_EXPENSE =
+  'This expense changed since you read it. Look at current, and use its version if the change is still right'
 const REPEATED_EXPENSE = 'This expense is in the call more than once'
 const REPEATED_EXTERNAL_ID = 'external_id is used more than once in this call'
 const FIRST_CHARGE =
@@ -154,7 +156,7 @@ export function editResult(
 }
 
 // Every item is checked, also after one has a problem, so that one answer lists them all.
-async function planItems<T>(
+export async function planItems<T>(
   items: T[],
   work: (item: T, problems: Problem[]) => Promise<Outcome>,
 ): Promise<EditPlan> {
@@ -311,8 +313,8 @@ export async function planAdditions(
   })
 }
 
-// Finds the expense an item is about, when it's still the one the AI read.
-function currentExpenses(
+/** Finds the expense an item is about, when it's still the one the AI read. */
+export function currentExpenses(
   tx: Database,
   userId: string,
 ): (ref: ExpenseRef, problems: Problem[]) => Promise<EditableExpense | null> {

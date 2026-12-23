@@ -231,3 +231,121 @@ describe('expect_receipts', () => {
     await expect(expectReceipts()).rejects.toThrow('Tool expect_receipts not found')
   })
 })
+
+describe.each([
+  {
+    name: 'link_receipt',
+    method: 'linkReceipt' as const,
+    item: {
+      receipt_id: 'receipt-1',
+      expense_id: 'expense-1',
+      version: 'version-1',
+      from_expense_id: 'expense-2',
+      vendor: 'Corner Cafe',
+      date: '2026-10-05',
+      total: '4.50',
+      currency: 'USD',
+      extra: true,
+    },
+    words: [
+      'list_receipts',
+      'from_expense_id',
+      'extra',
+      'no_change',
+      'stops waiting',
+      'search_expenses',
+      'preview',
+    ],
+  },
+  {
+    name: 'remove_receipt',
+    method: 'removeReceipt' as const,
+    item: { receipt_id: 'receipt-1', expense_id: 'expense-1', version: 'version-1' },
+    words: ['30 days', 'link_receipt', 'current'],
+  },
+])('$name', ({ name, method, item, words }) => {
+  const call = async (args: Record<string, unknown> = {}): Promise<CallToolResult> =>
+    (await client.callTool({
+      name,
+      arguments: { ...item, ...OPTIONS, ...args },
+    })) as CallToolResult
+  const found = async () => (await client.listTools()).tools.find((each) => each.name === name)
+
+  it('passes its input on for the person and connection of the token', async () => {
+    // #given
+    const result = { status: 'saved', batch: 'batch-1' }
+    copy[method].mockResolvedValue(result)
+
+    // #then
+    expect(json(await call())).toEqual(result)
+    expect(copy[method].mock.calls).toEqual([
+      [expect.objectContaining({ id: 'user-1' }), 'connection-1', item, OPTIONS],
+    ])
+  })
+
+  it('refuses an unknown field', async () => {
+    // #when
+    const result = await call({ user_id: 'user-2' })
+
+    // #then
+    expect([result.isError, textOf(result)]).toEqual([true, expect.stringContaining('user_id')])
+    expect(copy[method]).not.toHaveBeenCalled()
+  })
+
+  it('says so when the server doesn’t keep receipts, and saves nothing', async () => {
+    // #given
+    ai.env.RECEIPTS = undefined
+
+    // #when
+    const result = await call()
+
+    // #then
+    expect([result.isError, textOf(result)]).toEqual([true, 'This server doesn’t keep receipts.'])
+    expect(copy[method]).not.toHaveBeenCalled()
+  })
+
+  it('says that it does more than add, and describes itself and every input', async () => {
+    // #given
+    const { annotations, description, inputSchema } = (await found())!
+    const fields = inputSchema.properties as Record<string, { description?: string }>
+
+    // #then
+    expect(annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
+    expect(Object.keys(fields).sort()).toEqual(
+      [...Object.keys(item), ...Object.keys(OPTIONS)].sort(),
+    )
+    expect(Object.entries(fields).filter(([, field]) => !field.description)).toEqual([])
+    for (const word of words) expect(description).toContain(word)
+  })
+
+  it('logs only the name of an unexpected error', async () => {
+    // #given
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    copy[method].mockRejectedValue(new RangeError('4.50 at Corner Cafe'))
+
+    // #when
+    const result = await call()
+
+    // #then
+    expect(textOf(result)).toContain('Check list_activity before trying again')
+    expect(log.mock.calls).toEqual([['An AI tool failed', { tool: name, error: 'RangeError' }]])
+  })
+
+  it('says when the calls of today are used up', async () => {
+    // #given
+    await ai.db.prepare('UPDATE ai_usage SET calls = ?').bind(MAX_CALLS_PER_DAY).run()
+
+    // #then
+    expect(textOf(await call())).toContain('Today’s limit of 5,000 calls is used up.')
+    expect(copy[method]).not.toHaveBeenCalled()
+  })
+
+  it('isn’t there for a connection that can only read', async () => {
+    // #given
+    await ai.db.prepare("UPDATE ai_connections SET access = 'read'").bind().run()
+
+    // #then
+    expect(await found()).toBeUndefined()
+    await expect(call()).rejects.toThrow(`Tool ${name} not found`)
+  })
+})

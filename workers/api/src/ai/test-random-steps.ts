@@ -24,6 +24,7 @@ import type { AiLedger } from './ai-ledger.js'
 import type { EditOptions, EditResult } from './edits.js'
 import type { Person } from './ledger-copy.js'
 import type { TestDevice } from './test-device.js'
+import type { ExpenseView } from './reads.js'
 import { hasSeries, isRefusedUndo, needsCategory } from './test-known-differences.js'
 import type { Random } from './test-random.js'
 
@@ -163,15 +164,52 @@ const attach = onExpense(async (expense, { db, userId }) => {
   return { text: `attaches ${short(id)} to ${short(expense.id)}` }
 })
 
+const receiptsOf = (db: Database, where: string): Promise<{ id: string }[]> =>
+  db.query(
+    `SELECT id FROM receipts WHERE deleted_at IS NULL AND ${where} ORDER BY updated_at DESC, id`,
+  )
+
 const detach: Action = async (device, random, devices) => {
   const { db, userId } = device
-  const receipts = await db.query<{ id: string }>(
-    'SELECT id FROM receipts WHERE deleted_at IS NULL ORDER BY id',
-  )
+  const receipts = await receiptsOf(db, 'true')
   if (receipts.length === 0) return attach(device, random, devices)
-  const { id } = random.pick(receipts)
+  const { id } = random.pick(newestOrAll(random, receipts))
   await changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() })
-  return { text: `removes the receipt ${short(id)}` }
+  return {
+    text: `removes the receipt ${short(id)}`,
+    undo: () => changeReceipt(db, userId, id, { deleted_at: null }),
+  }
+}
+
+const photograph: Action = async ({ db, userId }) => {
+  const id = crypto.randomUUID()
+  await createReceipt(db, userId, {
+    id,
+    expenseKey: null,
+    contentType: 'image/jpeg',
+    byteSize: 100,
+  })
+  return { text: `adds ${short(id)} to the tray` }
+}
+
+const attachFromTray = onExpense(async (expense, { db, userId }, random) => {
+  const tray = await receiptsOf(db, 'expense_key IS NULL')
+  if (tray.length === 0) return null
+  const { id } = random.pick(tray)
+  await changeReceipt(db, userId, id, { expense_key: expenseOccurrenceKey(expense) })
+  return {
+    text: `attaches ${short(id)} from the tray to ${short(expense.id)}`,
+    undo: () => changeReceipt(db, userId, id, { expense_key: null }),
+  }
+})
+
+const scan: Action = async ({ db, userId }, random) => {
+  const receipts = await receiptsOf(db, 'true')
+  if (receipts.length === 0) return null
+  const { id } = random.pick(newestOrAll(random, receipts))
+  const details = { vendor: random.pick(DESCRIPTIONS), total: randomCents(random), currency: 'USD' }
+  await changeReceipt(db, userId, id, { ...details, unclear: '["total"]', scan_status: 'done' })
+  return { text: `scans the receipt ${short(id)}: ${JSON.stringify(details)}` }
 }
 
 const review = onExpense(async (expense, { db, userId }, random) => {
@@ -255,6 +293,9 @@ const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [3, remove],
   [1, attach],
   [4, detach],
+  [2, photograph],
+  [2, attachFromTray],
+  [1, scan],
   [2, review],
   [2, addGroup],
   [2, rename],
@@ -279,14 +320,63 @@ export async function personActs(
   return done.text
 }
 
+interface AiTurn {
+  ledger: AiLedger
+  person: Person
+  connectionId: string
+  options: EditOptions
+  random: Random
+}
+
+/** Lets the AI link, move, correct or remove a receipt. Null when there is none. */
+async function aiChangesReceipt(
+  { ledger, person, connectionId, options, random }: AiTurn,
+  expenses: ExpenseView[],
+): Promise<EditResult | null> {
+  const attached = expenses.flatMap(({ id, version, receipts }) =>
+    receipts.map((receipt_id) => ({ receipt_id, expense_id: id, version })),
+  )
+  if (attached.length > 0 && random.isOneIn(3)) {
+    return ledger.removeReceipt(person, connectionId, random.pick(attached), options)
+  }
+  const tray = (await ledger.trayReceipts(person)).receipts.map(({ id }) => ({
+    receipt_id: id,
+    expense_id: undefined,
+  }))
+  const choices = tray.length > 0 && random.isOneIn(2) ? tray : [...attached, ...tray]
+  if (choices.length === 0) return null
+  const { receipt_id, expense_id: from_expense_id } = random.pick(choices)
+  const { id, version } = random.pick(newestOrAll(random, expenses))
+  const details = random.isOneIn(2)
+    ? { vendor: random.pick(DESCRIPTIONS), total: `${1 + random.below(5)}`, currency: 'USD' }
+    : {}
+  const item = { receipt_id, expense_id: id, version, from_expense_id, ...details }
+  return ledger.linkReceipt(person, connectionId, { ...item, extra: !random.isOneIn(4) }, options)
+}
+
+/** Lets the AI say that a file for an expense will follow. Null when it can't. */
+export async function aiExpectsFile({
+  ledger,
+  person,
+  connectionId,
+  options,
+  random,
+}: AiTurn): Promise<{ id: string; batch: string } | null> {
+  const { expenses } = await ledger.search(person, { limit: 100 })
+  if (expenses.length === 0) return null
+  const item = {
+    expense_id: random.pick(newestOrAll(random, expenses)).id,
+    file_name: `${random.below(3)}.jpg`,
+    vendor: random.isOneIn(2) ? random.pick(DESCRIPTIONS) : undefined,
+    extra: random.isOneIn(2),
+  }
+  const { batch, receipts } = await ledger.expectReceipts(person, connectionId, [item], options)
+  return batch === null ? null : { id: receipts[0].id!, batch }
+}
+
 /** Lets the AI save something at random. Nothing is saved when one of its items is refused. */
-export async function aiActs(
-  ledger: AiLedger,
-  person: Person,
-  connectionId: string,
-  options: EditOptions,
-  random: Random,
-): Promise<EditResult> {
+export async function aiActs(turn: AiTurn): Promise<EditResult> {
+  const { ledger, person, connectionId, options, random } = turn
   const { expenses } = await ledger.search(person, { limit: 100 })
   const { routes } = await ledger.overview(person)
   const categories = routes.flatMap((route) => route.categories.slice(-4))
@@ -299,6 +389,10 @@ export async function aiActs(
       version,
     }))
 
+  if (expenses.length > 0 && random.isOneIn(3)) {
+    const result = await aiChangesReceipt(turn, expenses)
+    if (result) return result
+  }
   const kind = random.below(9)
   if (kind === 0) {
     const category = { route: 'personal' as const, name: `Ai ${random.below(1000)}` }
