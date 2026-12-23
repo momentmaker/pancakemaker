@@ -73,6 +73,7 @@ const TEA = expected('tea')
 const BREAD = expected('bread')
 const BOOKS = expected('books')
 const ALL = [TEA, BREAD, BOOKS]
+const TWINS = [expected('one', 'image.pdf'), expected('two', 'image.pdf')]
 
 beforeEach(() => {
   sent = []
@@ -397,6 +398,20 @@ describe('holding the queue', () => {
     expect(sentNames()).toEqual(['tea.pdf', 'tea.pdf'])
   })
 
+  it('stays held when the added files have nowhere to go yet', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf')], ALL))
+    await sent[0].answer(HELD)
+
+    // #when
+    act(() => queue.current.add([file('photo.pdf')], ALL))
+
+    // #then
+    expect(sentNames()).toEqual(['tea.pdf'])
+    expect(queue.current.heldBy).toBe('The connection was lost.')
+  })
+
   it('still leaves a file in Receipts to review, which works offline', async () => {
     // #given
     const queue = startQueue()
@@ -443,16 +458,15 @@ describe('choosing for a file', () => {
     expect(sent[0]).toMatchObject({ name: 'image.jpg', to: 'bread' })
   })
 
-  it('lets files of a second round pair with what still waits then', async () => {
+  it('lets a file of a second round pair with what still waits once the first was added', async () => {
     // #given
     const queue = startQueue()
-    const twins = [expected('one', 'image.pdf'), expected('two', 'image.pdf')]
-    act(() => queue.current.add([file('image.pdf')], twins))
-    act(() => queue.current.choose(keyOf(queue, 'image.pdf'), twins[0]))
+    act(() => queue.current.add([file('image.pdf')], TWINS))
+    act(() => queue.current.choose(keyOf(queue, 'image.pdf'), TWINS[0]))
+    await sent[0].answer(ADDED)
 
     // #when
-    act(() => queue.current.add([file('IMAGE.pdf')], twins))
-    await sent[0].answer(ADDED)
+    act(() => queue.current.add([file('IMAGE.pdf')], TWINS))
 
     // #then
     expect(sent.map(({ to }) => to)).toEqual(['one', 'two'])
@@ -531,6 +545,72 @@ describe('choosing for a file', () => {
     // #then
     expect(states(queue)).toEqual({ 'IMG_1.HEIC': 'failed', 'IMG_1.jpg': 'unpaired' })
     expect(sentNames()).toEqual(['IMG_1.HEIC'])
+  })
+
+  it('leaves the choice to the person while a file with the same name is sent', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('image.pdf')], TWINS))
+    act(() => queue.current.choose(keyOf(queue, 'image.pdf'), TWINS[0]))
+
+    // #when
+    act(() => queue.current.add([file('IMAGE.pdf')], TWINS))
+    await sent[0].answer(ADDED)
+
+    // #then
+    expect(states(queue)).toEqual({ 'IMAGE.pdf': 'unpaired' })
+    expect(sent.map(({ to }) => to)).toEqual(['one'])
+  })
+
+  it('leaves the choice to the person while a file with the same name is in line', async () => {
+    // #given
+    const queue = startQueue()
+    const waiting = [TEA, ...TWINS]
+    act(() => queue.current.add([file('tea.pdf'), file('image.pdf')], waiting))
+    act(() => queue.current.choose(keyOf(queue, 'image.pdf'), TWINS[0]))
+
+    // #when
+    act(() => queue.current.add([file('IMAGE.pdf')], waiting))
+    await sent[0].answer(ADDED)
+    await sent[1].answer(ADDED)
+
+    // #then
+    expect(states(queue)).toEqual({ 'IMAGE.pdf': 'unpaired' })
+    expect(sent.map(({ to }) => to)).toEqual(['tea', 'one'])
+  })
+
+  it('leaves the choice to the person while a file with the same name is held', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('image.pdf')], TWINS))
+    act(() => queue.current.choose(keyOf(queue, 'image.pdf'), TWINS[0]))
+    await sent[0].answer(HELD)
+
+    // #when
+    act(() => queue.current.add([file('IMAGE.pdf')], TWINS))
+
+    // #then
+    expect(states(queue)).toEqual({ 'image.pdf': 'waiting', 'IMAGE.pdf': 'unpaired' })
+    expect(sent.map(({ to }) => to)).toEqual(['one'])
+    expect(queue.current.heldBy).toBe('The connection was lost.')
+  })
+
+  it('leaves the choice to the person while one with the same name goes to Receipts to review', async () => {
+    // #given
+    const queue = startQueue()
+    const photo = expected('photo', 'image.pdf')
+    act(() => queue.current.add([file('image.pdf'), file('image.pdf')], [photo]))
+    const [first, second] = queue.current.files.map(({ key }) => key)
+    act(() => queue.current.leave([first, second]))
+
+    // #when
+    act(() => queue.current.add([file('IMAGE.pdf')], [photo]))
+    await sent[0].answer(LEFT)
+    await sent[1].answer(LEFT)
+
+    // #then
+    expect(states(queue)).toEqual({ 'IMAGE.pdf': 'unpaired' })
+    expect(sent.map(({ to }) => to)).toEqual(['tray', 'tray'])
   })
 
   it('asks about a file whose expense waits no more', async () => {

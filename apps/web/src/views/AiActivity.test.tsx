@@ -593,6 +593,32 @@ describe('AiActivity list', () => {
     expect(next.closest('li')).toHaveFocus()
   })
 
+  it('leaves focus alone when the list got shorter while the next page was loading', async () => {
+    // #given
+    let answerMore = (): void => {}
+    const more = new Promise<void>((resolve) => (answerMore = resolve))
+    const others = [batch(), batch({ id: 'batch-0', summary: 'Add November' })]
+    server.list = async (cursor) => {
+      if (!cursor) return json({ batches: others, next_cursor: 'next' })(cursor)
+      await more
+      return listing(batch({ id: 'batch-7', summary: 'Add October' }))(cursor)
+    }
+    renderScreen()
+    await screen.findByText('Add December')
+    press('Show more')
+    const newest = batch({ id: 'batch-9', summary: 'Fix a price' })
+    server.list = json({ batches: [newest], next_cursor: 'next' })
+    comeBackToThePage()
+    await waitFor(() => expect(screen.queryByText('Add December')).toBeNull())
+
+    // #when
+    answerMore()
+    await screen.findByText('Add October')
+
+    // #then
+    expect(screen.getByText('Fix a price').closest('li')).not.toHaveFocus()
+  })
+
   it('keeps the list when the next page fails', async () => {
     // #given
     server.list = (cursor) =>

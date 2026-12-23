@@ -60,7 +60,12 @@ interface ReceiptDropAreaProps {
 
 export function ReceiptDropArea({ onFiles, isHidden }: ReceiptDropAreaProps): ReactNode {
   const { isOver, hadFolder, forgetFolder } = useFileDrop(onFiles)
-  if (isHidden) return null
+  const folderProblem = hadFolder && (
+    <p role="alert" className="mt-2 text-sm text-neon-amber">
+      A folder can’t be added. Open the folder and drop the files in it.
+    </p>
+  )
+  if (isHidden) return folderProblem
 
   function choose(files: File[]): void {
     forgetFolder()
@@ -77,11 +82,7 @@ export function ReceiptDropArea({ onFiles, isHidden }: ReceiptDropAreaProps): Re
       <p className="mt-2 hidden text-sm text-text-secondary pointer-fine:block">
         or drop them anywhere on this page
       </p>
-      {hadFolder && (
-        <p role="alert" className="mt-2 text-sm text-neon-amber">
-          A folder can’t be added. Open the folder and drop the files in it.
-        </p>
-      )}
+      {folderProblem}
     </div>
   )
 }

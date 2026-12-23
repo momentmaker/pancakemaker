@@ -495,6 +495,20 @@ describe('dropping files', () => {
     expect(screen.queryByText(/Open the folder/)).not.toBeInTheDocument()
   })
 
+  it('speaks of a folder also when nothing is waiting any more', async () => {
+    // #given
+    await openPage(expected('tea', 'tea.pdf'))
+    await chooseFiles(pdf('tea.pdf'), pdf('scan.pdf'))
+    await screen.findByText('Nothing is waiting any more.')
+
+    // #when
+    await drop([file('receipts')], [folder])
+
+    // #then
+    expect(screen.getByRole('alert')).toHaveTextContent('A folder can’t be added.')
+    expect(screen.queryByLabelText('Choose files')).not.toBeInTheDocument()
+  })
+
   it('explains that a folder can’t be dropped', async () => {
     // #given
     await openPage(...waitFor3)
@@ -588,6 +602,19 @@ describe('a file without a pair', () => {
     pick('scan 2.pdf', 'two')
     await press('Add')
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
+  it('moves focus to the first one after the last in the list', async () => {
+    // #given
+    await openPage(...twins)
+    await chooseFiles(pdf('scan 1.pdf'), pdf('scan 2.pdf'), pdf('scan 3.pdf'))
+
+    // #when
+    pick('scan 3.pdf', 'one')
+    await press('Add', within(unpairedList()).getAllByRole('listitem')[2])
+
+    // #then
+    expect(within(unpairedList()).getAllByRole('listitem')[0]).toHaveFocus()
   })
 
   it('can stay in Receipts to review, without a scan', async () => {

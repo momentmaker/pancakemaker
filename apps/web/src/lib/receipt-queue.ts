@@ -92,8 +92,7 @@ export function addFiles(
 ): QueueState {
   const taken = takenBy(state.files)
   const free = waiting.filter(({ id }) => !taken.has(id) && !state.finished.has(id))
-  const undecided = state.files.filter(isUndecided).map(({ file }) => file)
-  const here = new Set(undecided.map(identify))
+  const here = new Set(state.files.filter(isUndecided).map(toIdentity))
   const sent = new Set([...state.sent, ...state.files.filter(isOnItsWay).map(toIdentity)])
 
   // One receipt can belong to two expenses, so a file can be needed again after it was sent.
@@ -101,10 +100,11 @@ export function addFiles(
     !here.has(identify(file)) &&
     (!sent.has(identify(file)) || free.some((one) => isSameFileName(file.name, one.file_name)))
   const files = chosen.filter(isNeeded)
-  const { paired } = pairFiles([...undecided, ...files], free)
+  // A name on the page already isn’t unique, wherever that file is going.
+  const { paired } = pairFiles([...state.files.map(({ file }) => file), ...files], free)
 
   const added = files.map((file, index): ChosenFile => {
-    const pairedId = sent.has(identify(file)) ? undefined : paired.get(undecided.length + index)
+    const pairedId = sent.has(identify(file)) ? undefined : paired.get(state.files.length + index)
     const destination = free.find(({ id }) => id === pairedId) ?? null
     return {
       key: state.nextKey + index,

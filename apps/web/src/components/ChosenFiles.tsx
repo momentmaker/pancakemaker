@@ -41,7 +41,7 @@ export function UnpairedFiles({
   onChoose,
   onLeave,
 }: UnpairedFilesProps): ReactNode {
-  const { list, focusItem } = useFocusItem(files.length)
+  const { list, focusItem } = useFocusItem(files.length, 'first')
   if (files.length === 0) return null
   const title = choices.length > 0 ? 'Choose the expense for each file' : 'Files without an expense'
   return (
@@ -129,7 +129,7 @@ interface FailedFilesProps {
 }
 
 export function FailedFiles({ files, onRetry }: FailedFilesProps): ReactNode {
-  const { list, focusItem } = useFocusItem(files.length)
+  const { list, focusItem } = useFocusItem(files.length, 'first')
   if (files.length === 0) return null
   return (
     <Section
