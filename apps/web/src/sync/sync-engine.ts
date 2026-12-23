@@ -82,6 +82,9 @@ export function createSyncEngine(db: Database): SyncEngine {
       ? 'pending'
       : statusWithoutToken()
   let syncing = false
+  let stopped = false
+  let nextSync: Promise<void> | null = null
+  let startNextSync: (() => void) | null = null
   let consecutiveFailures = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   const listeners = new Set<(status: SyncStatus) => void>()
@@ -239,14 +242,28 @@ export function createSyncEngine(db: Database): SyncEngine {
 
   function scheduleRetry(delayMs: number): void {
     clearRetryTimer()
+    if (stopped) return
     retryTimer = setTimeout(() => {
       retryTimer = null
       sync()
     }, delayMs)
   }
 
+  // The sync under way may already have pulled, and so miss what a forced one is for. One more
+  // is enough for everyone who asks before it starts.
+  function syncAfterThisOne(): Promise<void> {
+    nextSync ??= new Promise<void>((resolve) => {
+      startNextSync = resolve
+    }).then(() => {
+      nextSync = null
+      return sync(true)
+    })
+    return nextSync
+  }
+
   async function sync(force?: boolean): Promise<void> {
-    if (syncing) return
+    if (stopped) return
+    if (syncing || nextSync) return force ? syncAfterThisOne() : undefined
     if (!navigator.onLine) {
       setStatus('offline')
       return
@@ -318,6 +335,8 @@ export function createSyncEngine(db: Database): SyncEngine {
       }
     } finally {
       syncing = false
+      startNextSync?.()
+      startNextSync = null
       for (const fn of attemptedListeners) fn()
     }
     if (completed) for (const fn of syncedListeners) fn()
@@ -363,6 +382,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   }
 
   function start(): void {
+    stopped = false
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     window.addEventListener('storage', handleStorageChange)
@@ -370,6 +390,7 @@ export function createSyncEngine(db: Database): SyncEngine {
   }
 
   function stop(): void {
+    stopped = true
     clearRetryTimer()
     window.removeEventListener('online', handleOnline)
     window.removeEventListener('offline', handleOffline)

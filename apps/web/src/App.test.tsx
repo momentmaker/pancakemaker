@@ -28,6 +28,11 @@ describe('App routing', () => {
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
   })
 
+  it('renders the AI activity at /settings/ai-activity', () => {
+    renderWithProviders(<App />, '/settings/ai-activity')
+    expect(screen.getByRole('heading', { name: 'AI activity' })).toBeInTheDocument()
+  })
+
   it('renders login at /auth/login', () => {
     renderWithProviders(<App />, '/auth/login')
     expect(screen.getByText('Send Magic Link')).toBeInTheDocument()

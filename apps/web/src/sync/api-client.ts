@@ -44,6 +44,10 @@ export function clearUserEmail(): void {
   localStorage.removeItem(USER_EMAIL_KEY)
 }
 
+export function isSignedInAs(email: string): boolean {
+  return getStoredToken() !== null && getStoredUserEmail() === email
+}
+
 export interface SignInSnapshot {
   token: string | null
   tokenStoredAt: string | null

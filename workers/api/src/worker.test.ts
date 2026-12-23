@@ -1,6 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_URL, addPerson, createTestAi, type TestAi } from './ai/test-mcp.js'
+import {
+  addPerson,
+  addTestBatch,
+  addTestConnection,
+  API_URL,
+  COFFEE,
+  createTestAi,
+  type TestAi,
+} from './ai/test-mcp.js'
 import { createAuthToken } from './lib/auth-code.js'
 import type { Bindings } from './types.js'
 import worker from './worker.js'
@@ -345,14 +353,56 @@ describe('the daily schedule', () => {
       )
       .bind('2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
       .run()
+    const props = await addTestConnection(ai.db, 'user-1', 'connection-1', { access: 'edit' })
+    const change = { table: 'expenses', id: 'expense-1', before: null, after: COFFEE } as const
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+    await addTestBatch(ai.db, props, 'old', [change], daysAgo(91))
+    await addTestBatch(ai.db, props, 'recent', [change], daysAgo(89))
   })
+
+  const batchesLeft = async () =>
+    (
+      await ai.db.prepare('SELECT id FROM ai_batches ORDER BY id').bind().all<{ id: string }>()
+    ).results.map((batch) => batch.id)
 
   const filesLeft = async () =>
     (await ai.db.prepare('SELECT id FROM receipt_files').bind().all()).results.length
 
-  it('erases old receipts and expired AI access', async () => {
+  it('erases old receipts, expired AI access and old batches', async () => {
     await run()
+    expect([await filesLeft(), kv.size, await batchesLeft()]).toEqual([0, 0, ['recent']])
+  })
+
+  it('erases old batches when both other clean-ups fail', async () => {
+    // #when
+    const result = run({
+      OAUTH_KV: failing('KV is unavailable') as KVNamespace,
+      RECEIPTS: failing('R2 is unavailable') as R2Bucket,
+    })
+
+    // #then
+    await expect(result).rejects.toThrow()
+    expect(await batchesLeft()).toEqual(['recent'])
+  })
+
+  it('does the other clean-ups when erasing old batches fails', async () => {
+    // #given
+    const prepare = (sql: string) => {
+      if (sql.includes('ai_batches')) throw new Error('D1 is unavailable')
+      return ai.db.prepare(sql)
+    }
+
+    // #when
+    const result = run({ DB: { ...ai.db, prepare } as D1Database })
+
+    // #then
+    await expect(result).rejects.toThrow('D1 is unavailable')
     expect([await filesLeft(), kv.size]).toEqual([0, 0])
+  })
+
+  it('erases old batches after the AI connection was turned off', async () => {
+    await run({ OAUTH_KV: undefined })
+    expect(await batchesLeft()).toEqual(['recent'])
   })
 
   it('goes on where the last clean-up stopped', async () => {

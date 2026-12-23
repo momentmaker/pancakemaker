@@ -1,7 +1,7 @@
 import type { Bindings } from '../types.js'
 import { receiptKey } from './receipt-files.js'
 
-const KEEP_DELETED_MS = 30 * 24 * 60 * 60 * 1000
+export const KEEP_DELETED_MS = 30 * 24 * 60 * 60 * 1000
 const BATCH = 500
 
 export async function eraseDeletedReceipts(env: Bindings, now: Date): Promise<number> {

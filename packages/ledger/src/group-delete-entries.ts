@@ -34,8 +34,18 @@ export async function rememberUnknownGroups(
 ): Promise<void> {
   for (const entry of entries) {
     if (!isGroupDelete(entry) || known.has(entry.record_id)) continue
-    const { group } = JSON.parse(entry.payload) as { group?: Payload }
+    const group = readPayload(entry)?.group as Payload | undefined
     if (group) await rememberDeletedGroup(db, entry.table_name, group)
+  }
+}
+
+// An unreadable payload is left for applying its entry, which skips and reports it.
+function readPayload(entry: SyncPullEntry): Payload | null {
+  try {
+    return JSON.parse(entry.payload) as Payload | null
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
   }
 }
 

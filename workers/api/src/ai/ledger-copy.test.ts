@@ -716,17 +716,158 @@ describe('a log longer than one page', () => {
 describe('a copy with entries that failed to apply', () => {
   const TAG_FAILURE = ['expense_tags create']
 
-  // Read in one go, the expense is gone before its tag is added.
-  async function deviceWithHarmlessFailure(): Promise<TestDevice> {
-    const device = await firstDevice(d1, PERSON)
+  const hasFailedEntries = async (): Promise<boolean> =>
+    (await copy.query("SELECT 1 FROM copy_state WHERE key = 'has_failed_entries'")).length > 0
+
+  async function taggedExpense(device: TestDevice): Promise<{ id: string; categoryId: string }> {
     const start = await place(device)
     const categoryId = await addCategory(device, start.routeId, 'Cafes')
-    await addExpense(device, { ...start, categoryId }, 'Corner Cafe +trip')
+    const id = await addExpense(device, { ...start, categoryId }, 'Corner Cafe +trip')
     await syncDevice(d1, device)
+    return { id, categoryId }
+  }
+
+  // Read in one go, the expense is gone before its tag is added.
+  async function deviceWithDeletedTag(): Promise<TestDevice> {
+    const device = await firstDevice(d1, PERSON)
+    const { categoryId } = await taggedExpense(device)
     await deleteGroup(device.db, device.userId, 'categories', categoryId)
     await syncDevice(d1, device)
     return device
   }
+
+  // A device that was offline adds a tag after the expense went for good.
+  async function deviceWithHarmlessFailure(): Promise<TestDevice> {
+    const device = await firstDevice(d1, PERSON)
+    const { id, categoryId } = await taggedExpense(device)
+    const offline = await anotherDevice(d1, PERSON)
+    await tagExpense(offline.db, offline.userId, id, ['late'])
+    await deleteGroup(device.db, device.userId, 'categories', categoryId)
+    await syncDevice(d1, device)
+    await syncDevice(d1, offline, TAG_FAILURE)
+    await syncDevice(d1, device, TAG_FAILURE)
+    return device
+  }
+
+  it('isn’t rebuilt for the tag of an expense that went for good later', async () => {
+    // #given
+    const device = await deviceWithDeletedTag()
+    await refresh(copy, PERSON, TAG_FAILURE)
+    const isFlagged = await hasFailedEntries()
+    await addExpense(device, await place(device), 'Train')
+    await syncDevice(d1, device)
+
+    // #when
+    const outcome = await refreshOrRebuild([])
+
+    // #then
+    expect([isFlagged, outcome]).toEqual([false, 'refreshed'])
+    await expectSameRowsEverywhere([device], TAG_FAILURE)
+  })
+
+  it('isn’t rebuilt when the expense was added again later', async () => {
+    // #given
+    const device = await firstDevice(d1, PERSON)
+    const start = await place(device)
+    const { id, categoryId } = await taggedExpense(device)
+    await deleteGroup(device.db, device.userId, 'categories', categoryId)
+    await saveNewExpense(device.db, device.userId, {
+      ...start,
+      id,
+      amount: 450,
+      currency: 'USD',
+      date: '2026-10-05',
+      description: 'Corner Cafe +again',
+    })
+    await syncDevice(d1, device)
+
+    // #when
+    await refresh(copy, PERSON, TAG_FAILURE)
+
+    // #then
+    expect(await hasFailedEntries()).toBe(false)
+    await expectSameRowsEverywhere([device], TAG_FAILURE)
+  })
+
+  it('is flagged for a late tag from a device that was offline', async () => {
+    // #given
+    await deviceWithHarmlessFailure()
+
+    // #when
+    await refresh(copy, PERSON, TAG_FAILURE)
+
+    // #then
+    expect(await hasFailedEntries()).toBe(true)
+  })
+
+  it('is flagged for a tag that fails for another reason', async () => {
+    // #given
+    const device = await deviceWithDeletedTag()
+    const id = await addExpense(device, await place(device), 'Train')
+    await logSyncEntry(device.db, device.userId, 'expense_tags', `${id}:unknown`, 'create', {
+      expense_id: id,
+      tag_id: 'unknown',
+    })
+    await syncDevice(d1, device, TAG_FAILURE)
+
+    // #when
+    await refresh(copy, PERSON, TAG_FAILURE)
+
+    // #then
+    expect(await hasFailedEntries()).toBe(true)
+  })
+
+  it('is flagged for a tag that fails before its expense is deleted but not for good', async () => {
+    // #given
+    const device = await firstDevice(d1, PERSON)
+    const id = await addExpense(device, await place(device), 'Train')
+    await logSyncEntry(device.db, device.userId, 'expense_tags', `${id}:unknown`, 'create', {
+      expense_id: id,
+      tag_id: 'unknown',
+    })
+    await removeExpense(device.db, device.userId, await editable(device, id))
+    await syncDevice(d1, device, TAG_FAILURE)
+
+    // #when
+    await refresh(copy, PERSON, TAG_FAILURE)
+
+    // #then
+    expect(await hasFailedEntries()).toBe(true)
+  })
+
+  it('is flagged for an expense that fails before it goes for good', async () => {
+    // #given
+    const device = await firstDevice(d1, PERSON)
+    const { id, categoryId } = await taggedExpense(device)
+    await deleteGroup(device.db, device.userId, 'categories', categoryId)
+    await syncDevice(d1, device)
+    await d1
+      .prepare(
+        `UPDATE sync_log SET payload = json_set(payload, '$.category_id', 'unknown')
+         WHERE table_name = 'expenses' AND action = 'create' AND record_id = ?`,
+      )
+      .bind(id)
+      .run()
+
+    // #when
+    await refresh(copy, PERSON, ['expenses create', ...TAG_FAILURE])
+
+    // #then
+    expect(await hasFailedEntries()).toBe(true)
+  })
+
+  it('is flagged when another entry fails next to the tag of a deleted expense', async () => {
+    // #given
+    const device = await deviceWithDeletedTag()
+    await logSyncEntry(device.db, device.userId, 'panels', 'unknown', 'create', { id: 'unknown' })
+    await syncDevice(d1, device, ['panels create'])
+
+    // #when
+    await refresh(copy, PERSON, [...TAG_FAILURE, 'panels create'])
+
+    // #then
+    expect(await hasFailedEntries()).toBe(true)
+  })
 
   it('has every expense after a refresh between the batches of a first push', async () => {
     // #given
@@ -807,6 +948,39 @@ describe('refreshCopy', () => {
 
     // #then
     expect(tables).toEqual(['expenses'])
+  })
+
+  it.each<[string, () => Promise<void>]>([
+    ['a new copy', () => refresh(copy)],
+    [
+      'a copy from before there was one',
+      async () => {
+        await refresh(copy)
+        await copy.execute('DROP INDEX idx_copy_tags_name')
+        await refresh(copy)
+      },
+    ],
+  ])('has an index that finds a tag by its name in %s', async (_name, makeCopy) => {
+    // #given
+    const device = await firstDevice(d1, PERSON)
+    const id = await addExpense(device, await place(device), 'Corner Cafe')
+    await syncDevice(d1, device)
+    await makeCopy()
+    const steps: string[] = []
+    const explaining: Database = {
+      ...copy,
+      query: async <T>(sql: string, values?: unknown[]) => {
+        const plan = await copy.query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, values)
+        if (sql.includes('FROM tags WHERE user_id')) steps.push(...plan.map((step) => step.detail))
+        return copy.query<T>(sql, values)
+      },
+    }
+
+    // #when
+    await tagExpense(explaining, PERSON.id, id, ['Work'])
+
+    // #then
+    expect(steps).toEqual(['SEARCH tags USING INDEX idx_copy_tags_name (user_id=? AND <expr>=?)'])
   })
 
   it('refuses a copy made by another version of the rules', async () => {

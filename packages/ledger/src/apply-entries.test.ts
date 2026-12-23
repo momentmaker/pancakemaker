@@ -94,6 +94,25 @@ describe('applyEntries', () => {
     expect(applied).toBe(1)
   })
 
+  it('lists the entries that failed when asked', async () => {
+    // #given
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const orphan = expenseEntry('exp-1', 'cat-missing')
+    const failed: SyncPullEntry[] = []
+
+    // #when
+    const applied = await applyEntries(
+      db,
+      [orphan, entry('entry-cat-1', 'categories', { ...category, route_id: routeId })],
+      new Set(),
+      failed,
+    )
+    log.mockRestore()
+
+    // #then
+    expect([applied, failed]).toEqual([1, [orphan]])
+  })
+
   it('never logs the payload of an entry it cannot parse', async () => {
     // #given
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -107,6 +126,49 @@ describe('applyEntries', () => {
     // #then
     expect(logged).toContain('id=exp-1 SyntaxError')
     expect(logged).not.toContain('Corner')
+  })
+
+  it('applies the other entries around a category delete it cannot parse', async () => {
+    // #given
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const broken: SyncPullEntry = {
+      ...entry('entry-delete', 'categories', { id: 'cat-gone' }),
+      action: 'delete',
+      payload: 'Corner Cafe',
+    }
+    const entries = [
+      broken,
+      entry('entry-cat-1', 'categories', { ...category, route_id: routeId }),
+      expenseEntry('exp-1', 'cat-1'),
+    ]
+
+    // #when
+    const applied = await applyEntries(db, entries, new Set())
+    const logged = log.mock.calls.map((call) => format(...call)).join('\n')
+    log.mockRestore()
+
+    // #then
+    expect(applied).toBe(2)
+    expect(logged).toContain('id=cat-gone SyntaxError')
+    expect(logged).not.toContain('Corner')
+  })
+
+  it('counts a category delete with a null payload as not applied', async () => {
+    // #given
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const empty: SyncPullEntry = {
+      ...entry('entry-delete', 'categories', { id: 'cat-gone' }),
+      action: 'delete',
+      payload: 'null',
+    }
+    const entries = [empty, entry('entry-cat-1', 'categories', { ...category, route_id: routeId })]
+
+    // #when
+    const applied = await applyEntries(db, entries, new Set())
+    log.mockRestore()
+
+    // #then
+    expect(applied).toBe(1)
   })
 })
 

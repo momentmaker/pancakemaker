@@ -1,10 +1,12 @@
 import type { ReceiptContentType } from '@pancakemaker/shared'
-import { parseAmount } from '@pancakemaker/ledger/amount'
+import { derivedId } from '@pancakemaker/ledger/derived-id'
 import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import { isImportDate } from '@pancakemaker/ledger/import-values'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
 import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { InvalidFilterError, NothingSyncedError } from './errors.js'
+import { AMOUNT_FORMAT, parsePlainAmount } from './plain-amount.js'
 
 export const DEFAULT_LIMIT = 50
 // The tags and receipts of a page of expenses are looked up with one bound value per expense.
@@ -19,14 +21,14 @@ export interface ExpenseFilter {
   from?: string
   to?: string
   text?: string
-  minAmount?: string
-  maxAmount?: string
+  min_amount?: string
+  max_amount?: string
   currency?: string
-  categoryId?: string
-  panelId?: string
+  category_id?: string
+  panel_id?: string
   route?: RouteType
   tag?: string
-  hasReceipt?: boolean
+  has_receipt?: boolean
   cursor?: string
   limit?: number
 }
@@ -48,6 +50,10 @@ export interface ExpenseView {
   version: string
 }
 
+export interface SimilarExpense extends ExpenseView {
+  deleted?: true
+}
+
 export interface ExpensePage {
   expenses: ExpenseView[]
   next_cursor: string | null
@@ -59,7 +65,7 @@ export interface TotalsQuery {
   from?: string
   to?: string
   route?: RouteType
-  groupBy: TotalsGroup
+  group_by: TotalsGroup
 }
 
 export interface TotalsRow {
@@ -129,29 +135,8 @@ export interface ReceiptDetails extends ReceiptView {
   expense_id: string | null
 }
 
-export class NothingSyncedError extends Error {
-  constructor() {
-    super('Open Pancakemaker on a device, sign in and sync first')
-    this.name = 'NothingSyncedError'
-  }
-}
-
-export class InvalidFilterError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'InvalidFilterError'
-  }
-}
-
-const ERRORS_FOR_THE_AI = new Set(['NothingSyncedError', 'InvalidFilterError'])
-
-// By name, because an error from the Durable Object isn't an instance of its class in the Worker.
-export function isForTheAi(error: unknown): error is Error {
-  return error instanceof Error && ERRORS_FOR_THE_AI.has(error.name)
-}
-
 // The rows the app's export counts.
-const LIVE_EXPENSES = `FROM expenses e
+export const LIVE_EXPENSES = `FROM expenses e
   JOIN panels p ON p.id = e.panel_id
   JOIN categories c ON c.id = e.category_id
   JOIN routes r ON r.id = p.route_id`
@@ -193,8 +178,8 @@ function dateRange(
 function amountValue(field: string, value: string | undefined): number | undefined {
   const text = given(value)
   if (text === undefined) return undefined
-  const cents = parseAmount(text)
-  if (cents === null) throw new InvalidFilterError(`${field} must be an amount like 1234.56`)
+  const cents = parsePlainAmount(text)
+  if (cents === null) throw new InvalidFilterError(`${field} must be an amount ${AMOUNT_FORMAT}`)
   return cents
 }
 
@@ -202,10 +187,10 @@ function amountRange(
   min: string | undefined,
   max: string | undefined,
 ): [number | undefined, number | undefined] {
-  const low = amountValue('minAmount', min)
-  const high = amountValue('maxAmount', max)
+  const low = amountValue('min_amount', min)
+  const high = amountValue('max_amount', max)
   if (low !== undefined && high !== undefined && low > high) {
-    throw new InvalidFilterError('minAmount must not be more than maxAmount')
+    throw new InvalidFilterError('min_amount must not be more than max_amount')
   }
   return [low, high]
 }
@@ -218,7 +203,7 @@ function routeValue(value: RouteType | undefined): RouteType | undefined {
   return route
 }
 
-function limitValue(limit: number = DEFAULT_LIMIT): number {
+export function limitValue(limit: number = DEFAULT_LIMIT): number {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
     throw new InvalidFilterError(`limit must be a whole number from 1 to ${MAX_LIMIT}`)
   }
@@ -226,9 +211,9 @@ function limitValue(limit: number = DEFAULT_LIMIT): number {
 }
 
 const EXPENSE_CURSOR = /^(\d{4}-\d{2}-\d{2})\|(.+)$/
-const RECEIPT_CURSOR = /^(\d{4}-\d{2}-\d{2}[^|]*)\|(.+)$/
+export const TIME_CURSOR = /^(\d{4}-\d{2}-\d{2}[^|]*)\|(.+)$/
 
-function cursorValue(value: string | undefined, shape: RegExp): string[] | undefined {
+export function cursorValue(value: string | undefined, shape: RegExp): string[] | undefined {
   const cursor = given(value)
   if (cursor === undefined) return undefined
   const match = shape.exec(cursor)
@@ -236,7 +221,7 @@ function cursorValue(value: string | undefined, shape: RegExp): string[] | undef
   return match.slice(1)
 }
 
-function toDecimal(hundredths: number): string {
+export function toDecimal(hundredths: number): string {
   const digits = String(Math.abs(hundredths)).padStart(3, '0')
   return `${hundredths < 0 ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`
 }
@@ -245,7 +230,7 @@ function placeholders(values: unknown[]): string {
   return values.map(() => '?').join(', ')
 }
 
-async function requireSynced(db: Database): Promise<void> {
+export async function requireSynced(db: Database): Promise<void> {
   const routes = await db.query('SELECT 1 FROM routes LIMIT 1')
   if (routes.length === 0) throw new NothingSyncedError()
 }
@@ -338,17 +323,19 @@ function textConditions(text: string | undefined): Condition[] {
   return words.map(wordCondition)
 }
 
-type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipts'> & {
+type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipts' | 'version'> & {
   amount: number
+  updated_at: string
+  deleted_at: string | null
   recurring: number
   expense_key: string
 }
 
 function searchConditions(filter: ExpenseFilter): Condition[] {
-  const { hasReceipt } = filter
+  const hasReceipt = filter.has_receipt
   const cursor = cursorValue(filter.cursor, EXPENSE_CURSOR)
   const [from, to] = dateRange(filter.from, filter.to)
-  const [minAmount, maxAmount] = amountRange(filter.minAmount, filter.maxAmount)
+  const [minAmount, maxAmount] = amountRange(filter.min_amount, filter.max_amount)
   return [
     [from, 'e.date >= ?'],
     [to, 'e.date <= ?'],
@@ -356,8 +343,8 @@ function searchConditions(filter: ExpenseFilter): Condition[] {
     [minAmount, 'e.amount >= ?'],
     [maxAmount, 'e.amount <= ?'],
     [given(filter.currency)?.toUpperCase(), 'e.currency = ?'],
-    [given(filter.categoryId), 'e.category_id = ?'],
-    [given(filter.panelId), 'e.panel_id = ?'],
+    [given(filter.category_id), 'e.category_id = ?'],
+    [given(filter.panel_id), 'e.panel_id = ?'],
     [routeValue(filter.route), 'r.type = ?'],
     [
       // SQLite's LOWER leaves accented capitals alone, and tags are saved in lower case.
@@ -388,43 +375,139 @@ async function receiptsByKey(db: Database, keys: string[]): Promise<Map<string, 
   return map
 }
 
+async function findExpenses(
+  db: Database,
+  rest: string,
+  values: unknown[],
+): Promise<FoundExpense[]> {
+  return db.query<FoundExpense>(
+    `SELECT e.id, e.date, e.amount, e.currency, e.description,
+            c.name AS category, c.id AS category_id, p.name AS panel, p.id AS panel_id,
+            r.type AS route, e.updated_at, e.deleted_at, ${EXPENSE_KEY_SQL} AS expense_key,
+            (e.source_expense_id IS NOT NULL OR e.is_recurring = 1
+             OR e.recurrence_type IS NOT NULL OR p.recurrence_type IS NOT NULL) AS recurring
+     ${LIVE_EXPENSES}
+     ${rest}`,
+    values,
+  )
+}
+
+// updated_at stays the same when tags, receipts, or a deleted category or panel change an expense.
+async function expenseVersion(
+  updatedAt: string,
+  view: Pick<ExpenseView, 'category_id' | 'panel_id' | 'tags' | 'receipts'>,
+): Promise<string> {
+  const { category_id, panel_id, tags, receipts } = view
+  const covered = [updatedAt, category_id, panel_id, [...tags].sort(), [...receipts].sort()]
+  return (await derivedId(JSON.stringify(covered))).slice(0, 16)
+}
+
+async function expenseViews(db: Database, rows: FoundExpense[]): Promise<ExpenseView[]> {
+  const tags = await getTagsForExpenses(
+    db,
+    rows.map((row) => row.id),
+  )
+  const receipts = await receiptsByKey(
+    db,
+    rows.map((row) => row.expense_key),
+  )
+  return Promise.all(
+    rows.map(async ({ expense_key, amount, recurring, updated_at, deleted_at: _, ...row }) => {
+      const view = {
+        ...row,
+        amount: toDecimal(amount),
+        tags: tags.get(row.id) ?? [],
+        recurring: recurring === 1,
+        receipts: receipts.get(expense_key) ?? [],
+      }
+      return { ...view, version: await expenseVersion(updated_at, view) }
+    }),
+  )
+}
+
 export async function searchExpenses(db: Database, filter: ExpenseFilter): Promise<ExpensePage> {
   await requireSynced(db)
   const limit = limitValue(filter.limit)
   const where = liveWhere(searchConditions(filter))
-  const rows = await db.query<FoundExpense>(
-    `SELECT e.id, e.date, e.amount, e.currency, e.description,
-            c.name AS category, c.id AS category_id, p.name AS panel, p.id AS panel_id,
-            r.type AS route, e.updated_at AS version, ${EXPENSE_KEY_SQL} AS expense_key,
-            (e.source_expense_id IS NOT NULL OR e.is_recurring = 1
-             OR e.recurrence_type IS NOT NULL OR p.recurrence_type IS NOT NULL) AS recurring
-     ${LIVE_EXPENSES}
-     WHERE ${where.sql}
-     ORDER BY e.date DESC, e.id DESC
-     LIMIT ?`,
+  const rows = await findExpenses(
+    db,
+    `WHERE ${where.sql} ORDER BY e.date DESC, e.id DESC LIMIT ?`,
     [...where.values, limit + 1],
   )
   const page = rows.slice(0, limit)
-  const tags = await getTagsForExpenses(
-    db,
-    page.map((row) => row.id),
-  )
-  const receipts = await receiptsByKey(
-    db,
-    page.map((row) => row.expense_key),
-  )
   const last = page.at(-1)
-
   return {
-    expenses: page.map(({ expense_key, amount, recurring, ...row }) => ({
-      ...row,
-      amount: toDecimal(amount),
-      tags: tags.get(row.id) ?? [],
-      recurring: recurring === 1,
-      receipts: receipts.get(expense_key) ?? [],
-    })),
+    expenses: await expenseViews(db, page),
     next_cursor: rows.length > limit && last ? `${last.date}|${last.id}` : null,
   }
+}
+
+export async function getExpense(db: Database, id: string): Promise<ExpenseView | null> {
+  const rows = await findExpenses(db, 'WHERE e.id = ? AND e.deleted_at IS NULL', [id])
+  const [expense] = await expenseViews(db, rows)
+  return expense ?? null
+}
+
+const NEAR_DAYS = 5
+const MAX_SIMILAR = 5
+
+const isNear = (date: string): string =>
+  `e.date BETWEEN DATE(${date}, '-${NEAR_DAYS} days') AND DATE(${date}, '+${NEAR_DAYS} days')`
+
+interface ExpenseValues {
+  date: string
+  amount: number
+  currency?: string
+}
+
+/**
+ * Expenses with this currency and amount on a nearby date. Those that aren't deleted come first,
+ * and then the closest.
+ */
+export async function findSimilarExpenses(
+  db: Database,
+  { date, amount, currency }: ExpenseValues,
+  leftOut: { added: ReadonlySet<string>; undone: ReadonlySet<string> },
+): Promise<SimilarExpense[]> {
+  const rows = await findExpenses(
+    db,
+    `WHERE e.currency = ? AND e.amount = ? AND ${isNear('?')}
+       AND e.id NOT IN (SELECT value FROM json_each(?))
+       AND (e.deleted_at IS NULL OR e.id NOT IN (SELECT value FROM json_each(?)))
+     ORDER BY e.deleted_at IS NOT NULL, ABS(JULIANDAY(e.date) - JULIANDAY(?)), e.date DESC, e.id
+     LIMIT ?`,
+    [
+      currency,
+      amount,
+      date,
+      date,
+      JSON.stringify([...leftOut.added]),
+      JSON.stringify([...leftOut.undone]),
+      date,
+      MAX_SIMILAR,
+    ],
+  )
+  const views = await expenseViews(db, rows)
+  return views.map((view, index) =>
+    rows[index].deleted_at === null ? view : { ...view, deleted: true },
+  )
+}
+
+/** The IDs of all deleted expenses that findSimilarExpenses could give for one of these. */
+export async function findSimilarDeleted(
+  db: Database,
+  expenses: ExpenseValues[],
+): Promise<string[]> {
+  const rows = await db.query<{ id: string }>(
+    `SELECT DISTINCT e.id
+     FROM json_each(?) wanted
+     CROSS JOIN expenses e ON ${isNear("json_extract(wanted.value, '$.date')")}
+     WHERE e.deleted_at IS NOT NULL
+       AND e.amount = json_extract(wanted.value, '$.amount')
+       AND e.currency = json_extract(wanted.value, '$.currency')`,
+    [JSON.stringify(expenses)],
+  )
+  return rows.map((row) => row.id)
 }
 
 const GROUPS: Record<TotalsGroup, { key: string; id?: string; route?: string; join?: string }> = {
@@ -441,10 +524,10 @@ const GROUPS: Record<TotalsGroup, { key: string; id?: string; route?: string; jo
 
 export async function getTotals(db: Database, query: TotalsQuery): Promise<Totals> {
   await requireSynced(db)
-  if (!Object.hasOwn(GROUPS, query.groupBy)) {
-    throw new InvalidFilterError(`groupBy must be one of ${Object.keys(GROUPS).join(', ')}`)
+  if (!Object.hasOwn(GROUPS, query.group_by)) {
+    throw new InvalidFilterError(`group_by must be one of ${Object.keys(GROUPS).join(', ')}`)
   }
-  const group = GROUPS[query.groupBy]
+  const group = GROUPS[query.group_by]
   const [from, to] = dateRange(query.from, query.to)
   const where = liveWhere([
     [from, 'e.date >= ?'],
@@ -463,7 +546,7 @@ export async function getTotals(db: Database, query: TotalsQuery): Promise<Total
   )
   return {
     groups: rows.map((row) => ({ ...row, total: toDecimal(row.total) })),
-    overlapping: query.groupBy === 'tag',
+    overlapping: query.group_by === 'tag',
   }
 }
 
@@ -497,7 +580,7 @@ function receiptView(receipt: ReceiptRow): ReceiptView {
 export async function listTrayReceipts(db: Database, query: TrayQuery = {}): Promise<TrayPage> {
   await requireSynced(db)
   const limit = limitValue(query.limit)
-  const cursor = cursorValue(query.cursor, RECEIPT_CURSOR)
+  const cursor = cursorValue(query.cursor, TIME_CURSOR)
   const rows = await db.query<ReceiptRow>(
     `SELECT * FROM receipts
      WHERE expense_key IS NULL AND deleted_at IS NULL

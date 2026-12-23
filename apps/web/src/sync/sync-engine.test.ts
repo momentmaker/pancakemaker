@@ -240,6 +240,28 @@ describe('createSyncEngine', () => {
     engine.stop()
   })
 
+  it('pulls again when a forced sync finds one that has already pulled', async () => {
+    // #given
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    storeToken('test-token')
+    const server = installFakeSyncServer()
+    const engine = createSyncEngine(db)
+    let forced: Promise<void> | undefined
+    engine.onStatusChange((status) => {
+      if (status !== 'synced' || forced) return
+      server.entries.push(remoteCategoryEntry('cat-late', '2026-01-01T00:00:00.000Z'))
+      forced = engine.sync(true)
+    })
+
+    // #when
+    await engine.sync()
+    await forced
+    engine.stop()
+
+    // #then
+    expect(await countRows('categories')).toBe(1)
+  })
+
   it("pushes a backlog larger than the server's per-request limit", async () => {
     // #given
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
@@ -755,6 +777,128 @@ describe('sync cursor', () => {
 
     // #then
     expect(await categoryIds()).toContain('cat-remote')
+  })
+})
+
+describe('forced syncs while another is under way', () => {
+  function engineWithToken(): ReturnType<typeof createSyncEngine> {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    storeToken('test-token')
+    storeUserEmail('test@example.com')
+    return createSyncEngine(db)
+  }
+
+  it('share the one sync that follows', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    const engine = engineWithToken()
+
+    // #when
+    await Promise.all([engine.sync(true), ...Array.from({ length: 5 }, () => engine.sync(true))])
+    engine.stop()
+
+    // #then
+    expect(server.pullCursors).toHaveLength(2)
+  })
+
+  it('share it with one asked for just as the first ends', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    const engine = engineWithToken()
+    let late: Promise<void> | undefined
+    engine.onAttempted(() => {
+      late ??= engine.sync(true)
+    })
+
+    // #when
+    await Promise.all([engine.sync(), engine.sync(true)])
+    await late
+    engine.stop()
+
+    // #then
+    expect(server.pullCursors).toHaveLength(2)
+  })
+
+  it('get another sync once the shared one has started', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    const engine = engineWithToken()
+    let late: Promise<void> | undefined
+    server.onRequest = (path) => {
+      if (path === '/sync/pull' && server.pullCursors.length === 1) late ??= engine.sync(true)
+    }
+
+    // #when
+    await Promise.all([engine.sync(), engine.sync(true)])
+    await late
+    engine.stop()
+
+    // #then
+    expect(server.pullCursors).toHaveLength(3)
+  })
+
+  it('send nothing more when signed out meanwhile', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    const engine = engineWithToken()
+    server.onRequest = () => clearToken()
+
+    // #when
+    await Promise.all([engine.sync(), engine.sync(true)])
+    engine.stop()
+
+    // #then
+    expect(engine.getStatus()).toBe('signed-out')
+    expect(server.pullCursors).toHaveLength(1)
+  })
+
+  it('send nothing more when offline meanwhile', async () => {
+    // #given
+    const server = installFakeSyncServer()
+    const engine = engineWithToken()
+    server.onRequest = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+
+    // #when
+    await Promise.all([engine.sync(), engine.sync(true)])
+    engine.stop()
+
+    // #then
+    expect(engine.getStatus()).toBe('offline')
+    expect(server.pullCursors).toHaveLength(1)
+  })
+
+  it('end with the engine, and leave no retry behind', async () => {
+    // #given
+    vi.useFakeTimers()
+    const server = installFakeSyncServer()
+    const engine = engineWithToken()
+    const syncs = Promise.all([engine.sync(), engine.sync(true)])
+
+    // #when
+    engine.stop()
+    await syncs
+    const timers = vi.getTimerCount()
+    vi.useRealTimers()
+
+    // #then
+    expect(timers).toBe(0)
+    expect(server.pullCursors).toHaveLength(1)
+  })
+
+  it('show when the shared one fails', async () => {
+    // #given
+    const server = installFakeSyncServer({ failPullNumber: 2 })
+    const engine = engineWithToken()
+    const statuses: SyncStatus[] = []
+    engine.onStatusChange((status) => statuses.push(status))
+
+    // #when
+    await Promise.all([engine.sync(), engine.sync(true), engine.sync(true)])
+    engine.stop()
+
+    // #then
+    expect(statuses).toEqual(['synced', 'pending'])
+    expect(server.pullCursors).toHaveLength(2)
   })
 })
 

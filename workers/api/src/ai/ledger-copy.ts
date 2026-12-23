@@ -8,6 +8,10 @@ import { readLog, type LogPage } from '../lib/sync-log.js'
 // Raise this when a change to the shared rules would give an existing copy different rows.
 const COPY_VERSION = '1'
 
+// Only here, because an AI can add thousands of tags at once and each is first looked up by name.
+const TAG_NAME_INDEX = `CREATE INDEX IF NOT EXISTS idx_copy_tags_name
+  ON tags(user_id, LOWER(name), created_at)`
+
 export interface Person {
   id: string
   email: string
@@ -43,6 +47,11 @@ async function readState(db: Database, key: string): Promise<string | null> {
   return row?.value ?? null
 }
 
+/** How far the copy has read the log. */
+export async function readCursor(db: Database): Promise<string> {
+  return (await readState(db, 'cursor')) ?? ''
+}
+
 async function writeState(db: Database, key: string, value: string): Promise<void> {
   await db.execute('INSERT OR REPLACE INTO copy_state (key, value) VALUES (?, ?)', [key, value])
 }
@@ -75,6 +84,24 @@ async function readNewEntries(
   }
 }
 
+// Read together, an expense that goes for good with its category or panel is gone before its
+// tags are added. Those fail every time, and rebuilding the copy can't change that.
+function mayApplyLater(failed: SyncPullEntry[], entries: SyncPullEntry[]): boolean {
+  if (failed.some((entry) => entry.table_name !== 'expense_tags')) return true
+  if (failed.length === 0) return false
+  const positions = new Map(entries.map((entry, position) => [entry.id, position]))
+  const goneAt = new Map<string, number>()
+  for (const [position, entry] of entries.entries()) {
+    if (entry.table_name !== 'expenses' || entry.action !== 'delete') continue
+    const { deletedWith } = JSON.parse(entry.payload) as { deletedWith?: string }
+    if (deletedWith) goneAt.set(entry.record_id, position)
+  }
+  return failed.some((entry) => {
+    const [expenseId] = entry.record_id.split(':')
+    return (goneAt.get(expenseId) ?? -1) < positions.get(entry.id)!
+  })
+}
+
 export async function refreshCopy(
   db: Database,
   person: Person,
@@ -82,6 +109,7 @@ export async function refreshCopy(
 ): Promise<void> {
   await claimCopy(db, person)
   await runMigrations(db)
+  await db.execute(TAG_NAME_INDEX)
   await db.execute(
     `INSERT INTO users (id, email, base_currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(id) DO NOTHING`,
@@ -99,8 +127,9 @@ export async function refreshCopy(
   // Applied together, like a device's first sign-in, because an expense can be logged
   // pages before the category it needs.
   await db.transaction(async (tx) => {
-    const applied = await applyEntries(tx, entries, new Set())
-    if (applied < entries.length) await writeState(tx, 'has_failed_entries', 'yes')
+    const failed: SyncPullEntry[] = []
+    await applyEntries(tx, entries, new Set(), failed)
+    if (mayApplyLater(failed, entries)) await writeState(tx, 'has_failed_entries', 'yes')
     await removeChargesOfStoppedSeries(tx)
     await writeState(tx, 'cursor', cursor)
   })

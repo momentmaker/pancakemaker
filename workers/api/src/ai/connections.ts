@@ -1,9 +1,11 @@
 export const MAX_CALLS_PER_DAY = 5000
 export const MAX_CHANGES_PER_DAY = 2000
+export const MAX_ENTRIES_PER_DAY = 10_000
 
 const MAX_IDLE_DAYS = 90
 
-const IS_LIVE = 'disconnected_at IS NULL AND COALESCE(last_used_at, created_at) >= ?'
+/** Needs the time from idleCutoff as its value. */
+export const IS_LIVE = 'disconnected_at IS NULL AND COALESCE(last_used_at, created_at) >= ?'
 
 export type AiAccess = 'read' | 'edit'
 
@@ -29,9 +31,16 @@ export interface NewConnection {
 // Apps verified by their domain use one web address as their ID on every computer.
 const isSharedClientId = (clientId: string): boolean => /^https:\/\//i.test(clientId)
 
-const day = (now: Date): string => now.toISOString().slice(0, 10)
+export const day = (now: Date): string => now.toISOString().slice(0, 10)
 
-const idleCutoff = (now: Date): string =>
+/** When the limits of a day start again, as an AI is told. */
+export function limitsReset(now: Date): string {
+  const reset = new Date(now)
+  reset.setUTCHours(24, 0, 0, 0)
+  return reset.toISOString().replace('.000', '')
+}
+
+export const idleCutoff = (now: Date): string =>
   new Date(now.getTime() - MAX_IDLE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
 export async function addConnection(db: D1Database, input: NewConnection): Promise<void> {
@@ -127,15 +136,25 @@ export async function isConnected(
   return (await liveAccess(db, userId, id, now)) !== null
 }
 
+/** Only looks, like isConnected. */
+export async function canEdit(
+  db: D1Database,
+  userId: string,
+  id: string,
+  now: Date,
+): Promise<boolean> {
+  return (await liveAccess(db, userId, id, now)) === 'edit'
+}
+
 export async function startCall(
   db: D1Database,
   userId: string,
   connectionId: string,
   now: Date,
-): Promise<{ status: 'ok'; access: AiAccess } | { status: 'disconnected' | 'limit' }> {
+): Promise<{ status: 'ok' | 'limit'; access: AiAccess } | { status: 'disconnected' }> {
   const access = await liveAccess(db, userId, connectionId, now)
   if (!access) return { status: 'disconnected' }
-  if (!(await countCall(db, userId, now))) return { status: 'limit' }
+  if (!(await countCall(db, userId, now))) return { status: 'limit', access }
 
   await db
     .prepare('UPDATE ai_connections SET last_used_at = ? WHERE id = ?')

@@ -12,7 +12,7 @@
 
 ## How This Plan Is Split
 
-Each part is one pull request that works by itself. Parts 1 and 2 are written out step by step. Parts 3 to 5 fix their scope, tables, interfaces and tests here. Their steps are written into this file just before each one starts, because they build on the exact code merged in part 2. The spec stays the authority for all five.
+Each part is one pull request that works by itself. Parts 1 to 3 are written out step by step. Parts 4 and 5 fix their scope, tables, interfaces and tests here. Their steps are written into this file just before each one starts, because they build on the exact code of the part before. The spec stays the authority for all five.
 
 ## Global Constraints
 
@@ -24,7 +24,7 @@ Each part is one pull request that works by itself. Parts 1 and 2 are written ou
 - A person's ID comes only from the verified token. No tool accepts one.
 - Server logs hold tool names, counts and errors. Never descriptions, amounts, emails, codes, tokens or receipts.
 - A Durable Object query takes at most 100 bound values.
-- Limits: 100 items per call, 2,000 changes and 5,000 calls per person a day. Connections end after 90 days without use. Links last 15 minutes.
+- Limits: 100 items per call, 1,000 changes and 5,000 log entries per batch, 2,000 changes, 10,000 log entries and 5,000 calls per person a day. Connections end after 90 days without use. Links last 15 minutes.
 - Amounts are integer cents inside and decimal strings in tools.
 - No `any`. Exported functions have explicit return types. Named exports. Kebab-case file names, except React components and hooks.
 - Tests use `// #given`, `// #when`, `// #then`. No comments that restate code. UI copy uses `’`, plain words and American English.
@@ -816,35 +816,600 @@ export default {
 
 ## Part 3: Edit and Undo
 
-Branch: `feat/ai-edit`. Steps are written when part 2 is merged.
+Branch: `feat/ai-edit`, based on `feat/ai-read`.
 
-**D1 `0007_ai_batches.sql`:** `ai_batches` (`id`, `user_id`, `connection_id`, `client_name`, `summary`, `created_at`, `undone_at`) and `ai_batch_changes` (`id`, `batch_id`, `position`, `table_name`, `record_id`, `before`, `after`), where a null `before` means it was added.
+### How a change is saved
+
+1. The copy catches up with the log.
+2. The change is worked out with the app's own functions inside a transaction on the copy. The log entries it wrote and a snapshot of each expense before and after are collected, and the copy is rolled back.
+3. A preview, or a call with a problem, stops there.
+4. The entries, the batch and its changes go to D1 in one `batch()`. Its first statement fails if the log has grown since step 1, so a change is never based on something a device has just replaced. The whole job then starts again from step 1, up to 3 times.
+5. The copy reads its own change back from the log on the next call.
+
+The copy never holds a change the log doesn't. This replaces the spec's "the copy is emptied" for a failed write, with the same result and less work.
+
+### Decisions
+
+- A change is stored per expense or category, not per database row. A snapshot holds the values, the category and panel names, the tags and the receipts, so undo and the activity screen use the same record.
+- Every edit answers with one shape, `EditResult`. It has a `status`, because a list called `saved` would mislead an AI that asked for a preview.
+- An expense removed by Undo can be added again with the same `external_id`. One that was deleted can't, whoever deleted it.
+- Possible duplicates aren't looked for among the items of one call or one batch. Two equal coffees in one bank export are both real.
+- A deleted expense counts as a possible duplicate too, because an AI can make up another `external_id` the next time. An AI's own addition that was undone doesn't, so an import can be undone and repeated.
+- A batch holds at most 1,000 changes and 5,000 log entries, so Undo fits in one write. Without the second limit, many new tags made a batch of 1,000 changes write over 60,000 entries.
+- An AI's saves can add at most 10,000 log entries a day per person, because every device keeps and reads them all. Both limits are checked for a preview too, and counted in the same D1 batch as the save.
+- Undo doesn't count toward the limits of the day.
+- An AI can undo only a batch that its own connection started in the last 24 hours, the rule of `findOpenBatch`, because an undo can't be undone. A batch that was partly undone can still be finished. The person can undo any of their batches for 90 days on the screen, also when no app is connected.
+- A save checks again that the connection may edit, when its turn comes and in the D1 batch itself.
+- An undo doesn't change later charges of a series that copied an undone value. It counts them in `later_charges`.
+- The server's copy has its own index for finding a tag by name. It isn't a migration, so devices don't get it.
+
+### File structure
+
+| File                                         | Holds                                                                |
+| -------------------------------------------- | -------------------------------------------------------------------- |
+| `packages/ledger/src/derived-id.ts`          | An ID made from a text                                               |
+| `workers/api/migrations/0007_ai_batches.sql` | `ai_batches`, `ai_batch_changes`                                     |
+| `workers/api/src/ai/errors.ts`               | The errors whose text an AI may see                                  |
+| `workers/api/src/ai/snapshots.ts`            | Reading, comparing and showing an expense or category                |
+| `workers/api/src/ai/plan-changes.ts`         | Working out a change without keeping it                              |
+| `workers/api/src/ai/batches.ts`              | Saving, listing, finding and erasing batches in D1                   |
+| `workers/api/src/ai/edits.ts`                | Adding, changing and deleting expenses, and adding a category        |
+| `workers/api/src/ai/undo.ts`                 | Undoing a batch                                                      |
+| `workers/api/src/ai/later-charges.ts`        | Counting later charges that an undo leaves with changed values       |
+| `workers/api/src/ai/overwrite-expense.ts`    | Writing all values of an expense, for undo and for adding it again   |
+| `workers/api/src/ai/people.ts`               | Finding a person and their copy, for `mcp-handler.ts` and the routes |
+| `workers/api/src/ai/edit-tools.ts`           | The edit tools                                                       |
+| `apps/web/src/views/AiActivity.tsx`          | The AI activity screen                                               |
+
+### Task 11: Prepare the shared code
+
+**Files:**
+
+- Create: `packages/ledger/src/derived-id.ts`, `packages/ledger/src/derived-id.test.ts`
+- Modify: `packages/ledger/src/recurring-generator.ts`, `queries.ts`, `expense-actions.ts`, `lenses.ts`, `group-delete-entries.ts`, with their tests
 
 **Interfaces:**
 
+- Produces:
+
 ```ts
-export interface EditRequest<Item> {
-  items: Item[]
+// derived-id.ts: the body of recurringCopyId, which becomes derivedId(`${originalId}:${date}`)
+export function derivedId(text: string): Promise<string>
+// queries.ts
+export interface CreateExpenseInput {
+  id?: string // a random one when left out
+  // the rest is unchanged
+}
+// expense-actions.ts
+export class ExpenseEditError extends Error {}
+export function editExpense(
+  db: Database,
+  userId: string,
+  original: EditableExpense,
+  input: ExpenseEdit,
+  options?: { parseTags: boolean }, // { parseTags: true } when left out, as in saveNewExpense
+): Promise<UndoEntry>
+// lenses.ts: links and unlinks until the expense has exactly these tags
+export function setExpenseTags(
+  db: Database,
+  userId: string,
+  expenseId: string,
+  names: readonly string[],
+): Promise<void>
+```
+
+Every `throw new Error(...)` in `expense-actions.ts` that tells a person what to do becomes `ExpenseEditError` with the same text.
+
+- [ ] **Step 1: Write the failing tests:**
+  1. `recurringCopyId` returns the same ID as before for a fixed series and date. Take the expected value from the current code first.
+  2. `createExpense` uses a given ID.
+  3. `editExpense` with `parseTags: false` keeps `Coffee +1 extra` as the description and adds no tag. Without the option it behaves as today.
+  4. Editing an expense that changed since throws an `ExpenseEditError`.
+  5. `setExpenseTags` from `a, b` to `b, c` logs one unlink and one link, and logs nothing when the tags are already right. A tag that exists twice under one name is unlinked in both.
+  6. `applyEntries` with a category delete whose payload isn't JSON applies the other entries, counts the bad one as not applied, and logs only the error's name. Today it throws, which would stop a device or the copy for good.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.** In `rememberUnknownGroups`, skip an entry whose payload can't be parsed. The apply step reports it.
+- [ ] **Step 4: Run all ledger and web tests.** Expected: pass, with no existing assertion changed.
+- [ ] **Step 5: Commit** as `refactor: let the shared code edit without reading tags from text`, with the broken delete as its own `fix:` commit.
+
+### Task 12: Work out and save a change
+
+**Files:**
+
+- Create: `workers/api/migrations/0007_ai_batches.sql`, and `errors.ts`, `snapshots.ts`, `plan-changes.ts`, `batches.ts` in `workers/api/src/ai/`, with tests
+- Modify: `workers/api/src/ai/reads.ts` and its importers (the errors move out)
+
+**Interfaces:**
+
+- Consumes: `appendToLog`, `LogEntry`, `copy_state.cursor`, `ai_usage`.
+- Produces:
+
+```sql
+ALTER TABLE ai_usage ADD COLUMN entries INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS ai_batches (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  undone_at TEXT,
+  entries INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ai_batches_user ON ai_batches(user_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_ai_batches_created ON ai_batches(created_at);
+
+-- A null "before" was added. A null "after" was deleted. Changes are undone from the last id.
+CREATE TABLE IF NOT EXISTS ai_batch_changes (
+  id INTEGER PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  table_name TEXT NOT NULL CHECK(table_name IN ('expenses', 'categories')),
+  record_id TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  undone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ai_batch_changes_batch ON ai_batch_changes(batch_id, id);
+CREATE INDEX IF NOT EXISTS idx_ai_batch_changes_record ON ai_batch_changes(record_id);
+```
+
+```ts
+// errors.ts: NothingSyncedError and InvalidFilterError move here unchanged
+export class InvalidEditError extends Error {}
+export class EditingEndedError extends Error {}
+export function isForTheAi(error: unknown): error is Error
+
+// snapshots.ts
+export interface ExpenseSnapshot {
+  date: string
+  amount: number // cents
+  currency: string
+  description: string | null
+  category_id: string
+  category: string
+  panel_id: string
+  panel: string
+  route: 'personal' | 'business'
+  tags: string[]
+  receipts: string[]
+}
+export interface CategorySnapshot {
+  name: string
+  color: string
+  route: 'personal' | 'business'
+}
+export type Change =
+  | { table: 'expenses'; id: string; before: ExpenseSnapshot | null; after: ExpenseSnapshot | null }
+  | { table: 'categories'; id: string; before: null; after: CategorySnapshot }
+export function readExpense(db: Database, id: string): Promise<ExpenseSnapshot | null> // null when deleted
+export function readCategory(db: Database, id: string): Promise<CategorySnapshot | null>
+export function isSameExpense(a: ExpenseSnapshot, b: ExpenseSnapshot): boolean // ignores the two names
+
+// plan-changes.ts
+export function planChanges<T>(
+  db: Database,
+  work: (tx: Database) => Promise<T>,
+): Promise<{ result: T; entries: LogEntry[] }>
+
+// batches.ts
+export const MAX_BATCH_CHANGES = 1000
+export const MAX_BATCH_ENTRIES = 5000
+export const OWN_BATCH_HOURS = 24
+export const UNDO_DAYS = 90
+export interface Amounts {
+  changes: number
+  entries: number
+}
+export type StoredChange = Change & { change_id: number; undone: boolean }
+export interface BatchView {
+  id: string
+  app: string
+  summary: string
+  created_at: string
+  undone_at: string | null
+  changes: number
+  not_undone: number
+  can_undo: boolean
+}
+export class LogMovedError extends Error {}
+export interface Saving {
+  userId: string
+  cursor: string // the copy's position when the change was worked out
+  entries: LogEntry[]
+  now: Date
+}
+export function findOpenBatch(
+  db: D1Database,
+  where: { userId: string; connectionId: string; batch: string; now: Date },
+): Promise<Amounts | null>
+export function savedToday(db: D1Database, userId: string, now: Date): Promise<Amounts>
+export function saveChanges(
+  db: D1Database,
+  saving: Saving & {
+    batch: { id: string; connectionId: string; summary: string | null } // null continues it
+    changes: Change[]
+  },
+): Promise<void>
+export function saveUndo(
+  db: D1Database,
+  saving: Saving & {
+    batch: string
+    connectionId: string | null // null for the person
+    undone: number[]
+    already_gone: number[]
+  },
+): Promise<void>
+export function listBatches(
+  db: D1Database,
+  userId: string,
+  page: { cursor?: string; limit?: number; now: Date },
+): Promise<{ batches: BatchView[]; next_cursor: string | null }>
+export function getBatch(
+  db: D1Database,
+  userId: string,
+  id: string,
+  now: Date,
+): Promise<BatchView | null>
+export function listChanges(
+  db: D1Database,
+  userId: string,
+  batch: string,
+  page: { cursor?: string; limit?: number },
+): Promise<{ changes: StoredChange[]; next_cursor: string | null }>
+export function changesToUndo(
+  db: D1Database,
+  userId: string,
+  batch: string,
+): Promise<StoredChange[]>
+export function removedByUndo(db: D1Database, userId: string, ids: string[]): Promise<Set<string>>
+export function eraseOldBatches(db: D1Database, now: Date): Promise<void>
+```
+
+- [ ] **Step 1: Write the failing tests:**
+  - `planChanges` returns what the app's functions logged, in order, and leaves every table of the copy as it was, `sync_log` included. An error inside the work is passed on and leaves nothing either.
+  - `readExpense` finds the receipts of a generated charge, lists tags once in order, and returns null for a deleted or unknown expense.
+  - `saveChanges` writes the entries, the batch, its changes and the day's count together. A failing statement leaves none of them.
+  - When a device pushed after `cursor`, it throws `LogMovedError` and writes nothing. When only another person pushed, it saves.
+  - It works for a person with no `ai_usage` row for that day.
+  - `findOpenBatch` is null for another connection, another person, after 24 hours, and after an undo.
+  - `listBatches` pages without repeating or skipping when several share a time, and counts what's left to undo. `can_undo` is false after 90 days and when nothing is left.
+  - `listChanges`, `getBatch` and `changesToUndo` give nothing for another person's batch.
+  - `removedByUndo` looks at each expense's newest change: added then undone is in the set; added, undone and added again isn't.
+  - `eraseOldBatches` removes batches older than 90 days with their changes, and nothing newer.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement**
+
+`planChanges` throws after collecting, because a transaction only rolls back on an error:
+
+```ts
+export async function planChanges<T>(
+  db: Database,
+  work: (tx: Database) => Promise<T>,
+): Promise<{ result: T; entries: LogEntry[] }> {
+  let planned: { result: T; entries: LogEntry[] } | undefined
+  try {
+    await db.transaction(async (tx) => {
+      await tx.execute('DELETE FROM sync_log')
+      const result = await work(tx)
+      const entries = await tx.query<LogEntry>(
+        `SELECT id, table_name, record_id, action, payload, local_timestamp
+         FROM sync_log ORDER BY id`,
+      )
+      planned = { result, entries }
+      throw new Error('Rolled back on purpose')
+    })
+  } catch (error) {
+    if (!planned) throw error
+  }
+  return planned!
+}
+```
+
+The first statement of every save counts the changes and stops the whole batch if the log has grown:
+
+```ts
+function countUnlessLogMoved(
+  db: D1Database,
+  saving: Saving,
+  { changes, entries }: Amounts,
+): D1PreparedStatement {
+  const { timestamp, id } = decodeCursor(saving.cursor) // exported from lib/sync-log.ts
+  return db
+    .prepare(
+      `INSERT INTO ai_usage (user_id, day, calls, entries, changes)
+       SELECT ?1, ?2, 0, ?6, CASE WHEN EXISTS (
+         SELECT 1 FROM sync_log
+         WHERE user_id = ?1 AND server_timestamp >= ?3 AND (server_timestamp > ?3 OR id > ?4)
+       ) THEN NULL ELSE ?5 END WHERE true
+       ON CONFLICT(user_id, day) DO UPDATE SET
+         changes = changes + excluded.changes, entries = entries + excluded.entries`,
+    )
+    .bind(saving.userId, saving.now.toISOString().slice(0, 10), timestamp, id, changes, entries)
+}
+```
+
+`changes` can't be null, so the statement fails with `NOT NULL constraint failed: ai_usage.changes`. Only an error with `ai_usage.changes` in its text becomes `LogMovedError`. Any other error is passed on, because the write may have gone through and trying again could add everything twice.
+
+The batch row takes `client_name` from `ai_connections`, matching both the connection and the person. Changes are inserted with one statement over `json_each`, in order.
+
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: save an AI's changes with a record of each one`.
+
+### Task 13: Add, change and delete
+
+**Files:**
+
+- Create: `workers/api/src/ai/edits.ts`, `workers/api/src/ai/edits.test.ts`
+- Modify: `workers/api/src/ai/ai-ledger.ts`, `ai-ledger.test.ts`, `snapshots.ts`
+
+**Interfaces:**
+
+- Consumes: Tasks 11 and 12, `pickDefaultPanel`, `saveNewExpense`, `removeExpense`, `startsSeries`, `createCategory`.
+- Produces:
+
+```ts
+export const MAX_ITEMS = 100
+export interface EditOptions {
   summary?: string
   batch?: string
   preview?: boolean
 }
-export interface EditResult {
-  batch: string | null
-  saved: ChangeView[]
-  already_added: string[]
-  possible_duplicates: { item: number; existing: ExpenseView[] }[]
-  problems: { item: number; message: string }[]
+export interface NewExpense {
+  date: string
+  amount: string
+  currency: string
+  category_id: string
+  panel_id?: string
+  description?: string
+  tags?: string[]
+  external_id?: string
+  allow_duplicate?: boolean
 }
-export function planChanges(db: Database, work: (tx: Database) => Promise<void>): Promise<Planned>
-export function undoBatch(db: Database, changes: BatchChange[]): Promise<UndoResult>
+export interface ExpenseChange {
+  id: string
+  version: string
+  date?: string
+  amount?: string
+  category_id?: string
+  panel_id?: string
+  description?: string
+  tags?: string[] // replaces all of them
+}
+export interface ExpenseRef {
+  id: string
+  version: string
+}
+export interface NewCategory {
+  route: 'personal' | 'business'
+  name: string
+}
+export interface ChangeView {
+  type: 'expense' | 'category'
+  kind: 'added' | 'changed' | 'deleted'
+  id: string | null // null for an addition in a preview, whose ID isn't final
+  version: string | null // null in a preview, after a deletion, and for a category
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+}
+export interface EditResult {
+  status: 'saved' | 'preview' | 'nothing_saved'
+  batch: string | null
+  changes: (ChangeView & { item: number })[]
+  skipped: { item: number; id: string; reason: 'already_added' | 'deleted' | 'no_change' }[]
+  possible_duplicates: { item: number; existing: ExpenseView[] }[]
+  problems: { item: number; message: string; current?: ExpenseView }[]
+}
+
+// On AiLedger. connectionId is whose batch it becomes.
+addExpenses(person: Person, connectionId: string, items: NewExpense[], options: EditOptions): Promise<EditResult>
+updateExpenses(person: Person, connectionId: string, items: ExpenseChange[], options: EditOptions): Promise<EditResult>
+deleteExpenses(person: Person, connectionId: string, items: ExpenseRef[], options: EditOptions): Promise<EditResult>
+createCategory(person: Person, connectionId: string, item: NewCategory, options: EditOptions): Promise<EditResult>
 ```
 
-**How a write is saved:** `planChanges` runs the app's own functions inside a transaction on the copy, collects the log entries and the before and after of each record, then rolls the copy back. A preview stops there. Otherwise the entries, the batch and its changes go to D1 in one `batch()`, and the copy catches up by reading the log like any device. The copy therefore never holds a change the log doesn't. This replaces the spec's "the copy is emptied" for a failed write, with the same result and less work.
+`item` is the position in the call, from 0. In a `changed` view, `before` and `after` hold only the fields that differ. Amounts are decimal strings, and receipts are left out unless they changed.
 
-**Tasks:** batches and planning; `add_expenses` with `external_id` and possible duplicates; `update_expenses`, `delete_expenses` and `create_category`; `undo_batch`, `list_activity` and `GET /ai/activity` with `POST /ai/activity/:id/undo`; the AI activity screen; the copy as a third device in the random two-device test; a review.
+**Rules, for each item:**
 
-**Tests that must exist:** every line under "Tools" and "Copy and devices" in the spec's testing section, plus: a preview changes no table in the copy or D1; a failed D1 write leaves both unchanged; an ID made from `external_id` differs between people; batch continuation is refused for another connection and after 24 hours.
+| Rule                                                                                              | Answer when broken                                                                                                         |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `date` is a real date                                                                             | date must be a date like 2026-01-31                                                                                        |
+| `amount` is more than 0, with at most 2 decimals                                                  | amount must be more than 0, like 12.50                                                                                     |
+| `currency` is three letters                                                                       | currency must be a code like USD                                                                                           |
+| `description` is at most 500 characters                                                           | description can have at most 500 characters                                                                                |
+| At most 20 tags of at most 50 characters, no spaces. A leading + is dropped                       | A tag is one word of up to 50 characters, and an expense can have up to 20                                                 |
+| The category exists                                                                               | No category has this ID. Use get_overview to find it                                                                       |
+| A given panel exists, is in the category's route, is active, doesn't repeat, and has the currency | Say which of these failed                                                                                                  |
+| Without a panel, one fits                                                                         | This route has no active one-time panel in EUR. The person can add one in the app                                          |
+| The expense exists                                                                                | No expense has this ID. It may have been deleted                                                                           |
+| `version` is the current one                                                                      | This expense changed since you read it, with `current`                                                                     |
+| An expense is in a call once, and so is an `external_id`                                          | This expense is in the call more than once, or: external_id is used more than once in this call                            |
+| The first charge of a running series isn't deleted                                                | This is the first charge of a repeating series. Deleting it would stop the series, so the person has to do that in the app |
+| Anything the app refuses (`ExpenseEditError`)                                                     | The app's own text                                                                                                         |
+| A new category's name isn't empty, has at most 50 characters, and isn't used in the route         | Name the problem, with the existing category's ID                                                                          |
+
+All problems in a call are collected, and any problem or possible duplicate means nothing is saved.
+
+**For the whole call** (thrown as `InvalidEditError`): 1 to 100 items; a new batch needs a `summary` of 1 to 200 characters, except in a preview; `batch` must be open; the batch would hold at most 1,000 changes; the day at most 2,000.
+
+- [ ] **Step 1: Write the failing tests** with a real device, copy and test D1. For each edit: the result, what a second device holds after a sync, and that a preview gives the same changes and leaves D1 and the copy as they were. Then each rule above, and:
+  1. The panel is chosen as the receipt form does it, in the expense's currency.
+  2. A category in the other route without a panel moves a one-time expense to that route's panel.
+  3. `external_id`: the same one again is `already_added`; after the person deleted it, `deleted`; after an undo, it's added again with the new values and only its new tags; another person's ID for it is different.
+  4. Possible duplicates: same currency and amount 5 days apart is one, 6 days apart isn't; another currency isn't; a deleted expense is one, unless its addition was undone; two equal items in one call aren't; one added earlier in the same batch isn't; `allow_duplicate` adds it.
+  5. Tags: `tags: []` removes all, leaving them out keeps them, and `+` in a description stays there.
+  6. One charge of a series: its amount can change, its date can't, and it can be deleted.
+  7. Deleting an expense removes its receipts on the devices, and D1 marks the files deleted.
+  8. An update that changes nothing is `no_change` and logs nothing.
+  9. A push between working out and saving: the job starts again and keeps the device's change. After 3 times, the AI is told that devices are syncing and nothing was saved.
+  10. A D1 failure isn't tried again.
+  11. One item wrong out of three: nothing is saved, and all problems are listed.
+  12. 100 items with 20 tags each work within 100 values per query.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.** One private method on `AiLedger` does the turn for all four:
+
+```ts
+private async edit(
+  person: Person,
+  connectionId: string,
+  options: EditOptions,
+  work: (tx: Database, context: EditContext) => Promise<EditPlan>,
+): Promise<EditResult>
+```
+
+It runs in the queue like `withCopy`. `EditContext` holds what the work needs from D1: the IDs removed by an undo and the IDs added in this batch. An expense removed by an undo is brought back by restoring it, writing the new values, and calling `setExpenseTags`, then logging the whole row as an `update`.
+
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: let a connected AI's changes reach every device`.
+
+### Task 14: Undo a batch
+
+**Files:**
+
+- Create: `workers/api/src/ai/undo.ts`, `workers/api/src/ai/undo.test.ts`
+- Modify: `workers/api/src/ai/ai-ledger.ts`
+
+**Interfaces:**
+
+- Produces:
+
+```ts
+export interface KeptChange {
+  type: 'expense' | 'category'
+  id: string
+  name: string // the description or the category's name
+  reason: string
+}
+export interface UndoResult {
+  undone: number
+  kept: KeptChange[]
+  receipts_erased: number // removed over 30 days ago, so their files are gone
+  later_charges: number // of a series, which still have values from before the undo
+}
+export function planUndo(
+  db: Database,
+  person: Person,
+  changes: StoredChange[],
+  now: Date,
+): Promise<{ result: UndoResult; undone: number[]; entries: LogEntry[] }>
+
+// On AiLedger
+undo(person: Person, batch: string): Promise<UndoResult> // for the screen
+undoOwn(person: Person, connectionId: string, batch: string): Promise<UndoResult> // for undo_batch
+```
+
+**What happens to each change, from the last to the first:**
+
+| Change   | Now                             | Undo                                                                                                          |
+| -------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Added    | As the AI left it               | Delete it                                                                                                     |
+| Added    | Already deleted                 | Nothing to do, counts as undone                                                                               |
+| Added    | Changed                         | Keep: It was changed later                                                                                    |
+| Added    | Reviewed                        | Keep: It has a review                                                                                         |
+| Added    | As it came back, with a receipt | Keep: It has a receipt that was there before                                                                  |
+| Changed  | As the AI left it               | Put back the values and tags, unless the old category or panel is gone: Its old category or panel was deleted |
+| Changed  | Changed or deleted              | Keep: It was changed later / It was deleted later                                                             |
+| Deleted  | Still deleted                   | Restore it with the receipts removed with it, except those removed over 30 days ago                           |
+| Deleted  | Already back                    | Nothing to do, counts as undone                                                                               |
+| Deleted  | Gone, or past its series' end   | Keep: It can't be restored, because its category or panel was deleted / its series was stopped                |
+| Category | Same name, no live expenses     | Delete it with `deleteGroup`                                                                                  |
+| Category | Renamed, or in use              | Keep: It was changed later / It has expenses                                                                  |
+| Category | Already deleted                 | Nothing to do, counts as undone                                                                               |
+
+A batch that's unknown, another person's, older than 90 days, or with nothing left to undo is refused with `InvalidEditError`. So is one that `undoOwn` gets from another connection or after 24 hours. That refusal sends the person to AI activity.
+
+- [ ] **Step 1: Write the failing tests:** each row of the table, checked on a second device after a sync; an expense changed twice in one batch goes back to the start; a category created and used in one batch is removed; a later batch's change to the same expense is kept; undoing the rest after the later batch was undone works; a receipt the person added to an AI's expense keeps the expense; undo from the last step that hits `LogMovedError` starts again; the batch, its changes and the log are written together or not at all.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: undo everything an AI did in one batch`.
+
+### Task 15: Serve the edit tools and the activity
+
+**Files:**
+
+- Create: `workers/api/src/ai/people.ts`, `workers/api/src/ai/edit-tools.ts`, `workers/api/src/ai/edit-tools.test.ts`
+- Modify: `workers/api/src/ai/mcp-handler.ts`, `read-tools.ts`, `connections.ts`, `test-mcp.ts`, `workers/api/src/routes/ai.ts`, `workers/api/src/worker.ts`, with their tests
+
+**Interfaces:**
+
+- `startCall` also returns `access` when the day's calls are used up, so an app still sees its tools.
+- `list_activity` joins the read tools: without `batch`, the batches; with it, that batch's changes. In a `changed` view only the fields that differ.
+- The edit tools: `add_expenses`, `update_expenses`, `delete_expenses`, `create_category`, `undo_batch`. Each takes strict input in snake case. `delete_expenses` and `undo_batch` have `destructiveHint: true`, the others `false`. All have `openWorldHint: false`. `add_expenses` has `idempotentHint: false`.
+- Routes, all behind `requireAuth` and the `ai_off` check:
+
+```
+GET  /ai/activity?cursor=          { batches: BatchView[], next_cursor }
+GET  /ai/activity/:id?cursor=      { batch: BatchView, changes: ActivityChange[], next_cursor }
+POST /ai/activity/:id/undo         UndoResult, or 404, or 409 { error, code: 'cannot_undo' }
+```
+
+`ActivityChange` is a `ChangeView` with every field in `before` and `after`, and `undone`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - A read-only connection isn't shown the edit tools, and calling one by name is refused without reaching the copy. Access is read from D1 on each call, so lowering it takes effect on the next one.
+  - Each tool passes its input on unchanged, with the connection from the token.
+  - An unknown field is refused.
+  - A failure answers "Something went wrong. Check list_activity before trying again, because it may have been saved." and logs only the tool and the error's name.
+  - One person can't list, open or undo another's batch, over MCP or HTTP.
+  - `/ai/activity/:id/undo` works when no app is connected any more.
+  - The daily job erases old batches, and one failing job doesn't stop the others.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.** A connection that can edit gets these lines added to its instructions:
+
+```
+Changes are saved right away and reach the person's devices when they sync. Before a large or unclear change, use preview and show the person.
+Use one batch for one job: give summary on the first call, then pass the batch it returns.
+The person can undo a batch for 90 days in Pancakemaker under Settings, AI activity. You can undo only one that you started in the last 24 hours.
+```
+
+Tool descriptions say: what's returned; that nothing is saved if one item has a problem; that `external_id` makes a repeat safe; to ask the person about possible duplicates before using `allow_duplicate`; that currencies aren't converted; that changing the newest charge of a series also changes the ones after it; and that `batch` lasts 24 hours.
+
+- [ ] **Step 4: Run the API tests.** Expected: pass.
+- [ ] **Step 5: Commit** as `feat: give a connected AI edit tools and an activity list`.
+
+### Task 16: The AI activity screen
+
+**Files:**
+
+- Create: `apps/web/src/views/AiActivity.tsx`, `apps/web/src/views/AiActivity.test.tsx`
+- Modify: `apps/web/src/App.tsx`, `apps/web/src/sync/ai-api.ts`, `apps/web/src/components/AiConnectionCard.tsx` and its test
+
+**Interfaces:**
+
+- Consumes: the routes of Task 15, `apiRequest`, `useSync().forceSync`, `Card`, `Button`, `Modal`, `formatCurrency`.
+- Route: `/settings/ai-activity`. The card links to it as "AI activity", also when no app is connected.
+
+**What it shows:** newest first, each batch with the app's name, the time, the summary, the number of changes and Undo. Opening one lists its changes, 50 at a time: what was added or deleted, and for a change each field before and after. An undone batch says so, with how many changes were kept. Undo asks first, naming the app and the number of changes. It then syncs and lists what was kept, with the reason, and says how many later charges of a series still have values from before the undo.
+
+- [ ] **Step 1: Write the failing tests:** the list, an empty list, more than one page; opening a batch; a changed field before and after, for a screen reader too; Undo asks, then syncs, then shows what was kept; the button can't be sent twice; offline, a 401, a 404 and `cannot_undo` each say what to do; not signed in, or `ai_off`, says the screen isn't available; an answer for an earlier account is dropped; text from an app or an expense is shown as text, in `bdi`.
+- [ ] **Step 2: Run them.** Expected: fail.
+- [ ] **Step 3: Implement.** The card's first line becomes "Connect your own AI app, such as Claude, to ask about your expenses, or to change them if you allow it."
+- [ ] **Step 4: Run the web tests, and check the screen in headless Chrome** at phone and desktop widths.
+- [ ] **Step 5: Commit** as `feat: show what an AI changed and let people undo it`.
+
+### Task 17: Two devices and an AI at random
+
+**Files:**
+
+- Create: `workers/api/src/ai/random-changes.test.ts`
+- Modify: `workers/api/src/ai/test-device.ts`
+
+- [ ] **Step 1: Write the test.** From a fixed seed, two devices and an AI take turns at random: add, edit, move, tag, delete, restore, add a category, delete a category with and without moving its expenses, sync, and for the AI also undo one of its batches. After a final sync of both devices, the copy, a copy rebuilt from nothing, both devices and a new device hold the same rows by `ledgerRows`. Run 40 seeds of 40 steps in the suite. A failure prints its seed and steps.
+- [ ] **Step 2: Run 2,000 seeds once** outside the suite, and report the number.
+- [ ] **Step 3: Fix what it finds**, each with its own small test. The known case is left out: stopping a series while another device generates its next charge.
+- [ ] **Step 4: Commit** as `test: compare two devices and an AI after random changes`.
+
+### Task 18: Try it for real
+
+- [ ] **Step 1: Run the whole flow locally** with `wrangler dev` and invented data. Connect Claude Code with read and edit. Preview and add 30 expenses from an invented bank export, add them again, recategorize, delete two, and create a category. Check each on a device after a sync.
+- [ ] **Step 2: Push from the device while the AI saves**, many times, to see the real D1 error become a fresh start and not a failure.
+- [ ] **Step 3: Undo** one batch from the app and one from the AI. Compare the export with the one from before.
+- [ ] **Step 4: Get a review** of the part from a fresh reviewer, with data loss, separation between people, and read-only access as its focus. Fix what it finds.
+- [ ] **Step 5: Ask the user** before pushing and opening the pull request.
+
+---
 
 ## Part 4: Receipts
 

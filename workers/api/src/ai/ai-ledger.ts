@@ -1,14 +1,63 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { Database } from '@pancakemaker/ledger/interface'
 import type { Bindings } from '../types.js'
+import {
+  addedInBatch,
+  changesToUndo,
+  earlierAdditions,
+  findOpenBatch,
+  getBatch,
+  isOwnRecentBatch,
+  lastChangesInOtherBatches,
+  LogMovedError,
+  MAX_BATCH_CHANGES,
+  MAX_BATCH_ENTRIES,
+  OWN_BATCH_HOURS,
+  restorableDeletions,
+  saveChanges,
+  savedToday,
+  saveUndo,
+  UNDO_DAYS,
+  type Amounts,
+  type BatchView,
+  type OwnBatch,
+} from './batches.js'
+import { canEdit, limitsReset, MAX_CHANGES_PER_DAY, MAX_ENTRIES_PER_DAY } from './connections.js'
 import { durableDatabase } from './durable-database.js'
-import { CopyOutOfDateError, logReader, refreshCopy, type Person } from './ledger-copy.js'
+import { readSummary } from './edit-input.js'
+import {
+  canSave,
+  deletedLikeAdditions,
+  editResult,
+  externalExpenseIds,
+  planAdditions,
+  planCategory,
+  planDeletions,
+  planUpdates,
+  type EditContext,
+  type EditOptions,
+  type EditPlan,
+  type EditResult,
+  type ExpenseChange,
+  type ExpenseRef,
+  type NewCategory,
+  type NewExpense,
+} from './edits.js'
+import { EditingEndedError, InvalidEditError, isForTheAi, UnknownBatchError } from './errors.js'
+import {
+  CopyOutOfDateError,
+  logReader,
+  readCursor,
+  refreshCopy,
+  type Person,
+} from './ledger-copy.js'
+import { planChanges } from './plan-changes.js'
 import {
   getOverview,
   getReceiptDetails,
   getTotals,
-  isForTheAi,
   listTrayReceipts,
+  requireSynced,
   searchExpenses,
   type ExpenseFilter,
   type ExpensePage,
@@ -19,6 +68,7 @@ import {
   type TrayPage,
   type TrayQuery,
 } from './reads.js'
+import { deletedInAddedCategories, planUndo, type UndoContext, type UndoResult } from './undo.js'
 
 // Cloudflare logs every error that leaves a Durable Object, and its text could hold expense data.
 function withoutDetails(error: unknown): Error {
@@ -27,6 +77,109 @@ function withoutDetails(error: unknown): Error {
   if (error instanceof Error) bare.name = error.name
   return bare
 }
+
+const MAX_TRIES = 3
+
+const count = (value: number): string => value.toLocaleString('en-US')
+
+// Its access may have ended while the call waited for its turn.
+async function checkCanEdit(
+  db: D1Database,
+  where: { userId: string; connectionId: string; now: Date },
+): Promise<void> {
+  if (await canEdit(db, where.userId, where.connectionId, where.now)) return
+  throw new EditingEndedError()
+}
+
+interface BatchToSave {
+  id: string
+  connectionId: string
+  summary: string | null
+  holds: Amounts
+}
+
+const NOTHING: Amounts = { changes: 0, entries: 0 }
+
+async function batchFor(
+  db: D1Database,
+  where: { userId: string; connectionId: string; now: Date },
+  { batch, preview, summary }: EditOptions,
+): Promise<BatchToSave> {
+  const { connectionId } = where
+  if (batch === undefined) {
+    const id = crypto.randomUUID()
+    return { id, connectionId, summary: preview ? null : readSummary(summary), holds: NOTHING }
+  }
+  const open = await findOpenBatch(db, { ...where, batch })
+  if (!open) {
+    throw new InvalidEditError(
+      'This batch can’t be continued. Leave out batch and give a summary to start a new one.',
+    )
+  }
+  return { id: batch, connectionId, summary: null, holds: open }
+}
+
+const WHAT_COUNTS =
+  'An expense counts as one, each tag put on it or taken off as one, and a new tag as one more.'
+
+async function checkLimits(
+  db: D1Database,
+  userId: string,
+  inBatch: Amounts,
+  added: Amounts,
+  now: Date,
+): Promise<void> {
+  if (inBatch.changes + added.changes > MAX_BATCH_CHANGES) {
+    throw new InvalidEditError(
+      `This batch would hold more than ${count(MAX_BATCH_CHANGES)} changes. Nothing was saved. Start a new one with a summary.`,
+    )
+  }
+  if (inBatch.entries + added.entries > MAX_BATCH_ENTRIES) {
+    throw new InvalidEditError(
+      `This batch would hold more than ${count(MAX_BATCH_ENTRIES)} log entries. Nothing was saved. ` +
+        `${WHAT_COUNTS} Use fewer tags or items, or start a new batch with a summary.`,
+    )
+  }
+  const today = await savedToday(db, userId, now)
+  if (today.changes + added.changes > MAX_CHANGES_PER_DAY) {
+    throw new InvalidEditError(
+      `Today’s limit of ${count(MAX_CHANGES_PER_DAY)} changes would be passed. Nothing was saved. It resets at ${limitsReset(now)}.`,
+    )
+  }
+  if (today.entries + added.entries > MAX_ENTRIES_PER_DAY) {
+    throw new InvalidEditError(
+      `Today’s limit of ${count(MAX_ENTRIES_PER_DAY)} log entries would be passed. Nothing was saved. ` +
+        `${WHAT_COUNTS} Use fewer tags or items, or go on after it resets at ${limitsReset(now)}.`,
+    )
+  }
+}
+
+async function checkCanUndo(
+  db: D1Database,
+  userId: string,
+  batch: string,
+  now: Date,
+): Promise<BatchView> {
+  const found = await getBatch(db, userId, batch, now)
+  if (!found) throw new UnknownBatchError()
+  if (found.not_undone === 0) {
+    throw new InvalidEditError('Everything in this batch was already undone')
+  }
+  if (!found.can_undo) {
+    throw new InvalidEditError(`This batch is older than ${UNDO_DAYS} days, so it can’t be undone`)
+  }
+  return found
+}
+
+async function checkIsOwn(db: D1Database, where: OwnBatch): Promise<void> {
+  if (await isOwnRecentBatch(db, where)) return
+  throw new InvalidEditError(
+    `This connection didn’t start this batch in the last ${OWN_BATCH_HOURS} hours, so it can’t undo it. ` +
+      'The person can, in Pancakemaker under Settings, AI activity.',
+  )
+}
+
+type PlanWork = (tx: Database, context: EditContext) => Promise<EditPlan>
 
 export class AiLedger extends DurableObject<Bindings> {
   private queue: Promise<unknown> = Promise.resolve()
@@ -51,18 +204,72 @@ export class AiLedger extends DurableObject<Bindings> {
     return this.withCopy(person, (db) => getReceiptDetails(db, id))
   }
 
+  addExpenses(
+    person: Person,
+    connectionId: string,
+    items: NewExpense[],
+    options: EditOptions,
+  ): Promise<EditResult> {
+    return this.edit(
+      person,
+      connectionId,
+      options,
+      (tx, context) => planAdditions(tx, person.id, items, context),
+      items,
+    )
+  }
+
+  updateExpenses(
+    person: Person,
+    connectionId: string,
+    items: ExpenseChange[],
+    options: EditOptions,
+  ): Promise<EditResult> {
+    return this.edit(person, connectionId, options, (tx) => planUpdates(tx, person.id, items))
+  }
+
+  deleteExpenses(
+    person: Person,
+    connectionId: string,
+    items: ExpenseRef[],
+    options: EditOptions,
+  ): Promise<EditResult> {
+    return this.edit(person, connectionId, options, (tx) => planDeletions(tx, person.id, items))
+  }
+
+  createCategory(
+    person: Person,
+    connectionId: string,
+    item: NewCategory,
+    options: EditOptions,
+  ): Promise<EditResult> {
+    return this.edit(person, connectionId, options, (tx) => planCategory(tx, person.id, item))
+  }
+
+  /** For the person: any of their batches that isn't too old. */
+  undo(person: Person, batch: string): Promise<UndoResult> {
+    return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch, null))
+  }
+
+  /** For an AI: only a batch that its connection started recently. */
+  undoOwn(person: Person, connectionId: string, batch: string): Promise<UndoResult> {
+    return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch, connectionId))
+  }
+
   // One call at a time, because reading the log lets another call in halfway through.
-  private withCopy<T>(person: Person, work: (db: Database) => Promise<T>): Promise<T> {
-    const job = this.queue
-      .then(() => this.refreshThen(person, work))
-      .catch((error: unknown) => {
-        throw withoutDetails(error)
-      })
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const job = this.queue.then(work).catch((error: unknown) => {
+      throw withoutDetails(error)
+    })
     this.queue = job.catch(() => undefined)
     return job
   }
 
-  private async refreshThen<T>(person: Person, work: (db: Database) => Promise<T>): Promise<T> {
+  private withCopy<T>(person: Person, work: (db: Database) => Promise<T>): Promise<T> {
+    return this.inTurn(async () => work(await this.refreshedCopy(person)))
+  }
+
+  private async refreshedCopy(person: Person): Promise<Database> {
     const db = durableDatabase(this.ctx.storage)
     const readPage = logReader(this.env.DB, person.id)
     try {
@@ -72,6 +279,98 @@ export class AiLedger extends DurableObject<Bindings> {
       await this.ctx.storage.deleteAll()
       await refreshCopy(db, person, readPage)
     }
-    return work(db)
+    return db
+  }
+
+  private saveInTurn<T>(person: Person, work: (db: Database) => Promise<T>): Promise<T> {
+    return this.inTurn(async () => {
+      for (let tries = 1; tries <= MAX_TRIES; tries += 1) {
+        try {
+          const db = await this.refreshedCopy(person)
+          return await work(db)
+        } catch (error) {
+          if (!(error instanceof LogMovedError)) throw error
+        }
+      }
+      throw new InvalidEditError(
+        'Devices are syncing right now, so nothing was saved. Try again in a minute.',
+      )
+    })
+  }
+
+  private edit(
+    person: Person,
+    connectionId: string,
+    options: EditOptions,
+    work: PlanWork,
+    additions: NewExpense[] = [],
+  ): Promise<EditResult> {
+    return this.saveInTurn(person, (db) =>
+      this.editOnce(db, person, connectionId, options, work, additions),
+    )
+  }
+
+  private async editOnce(
+    db: Database,
+    person: Person,
+    connectionId: string,
+    options: EditOptions,
+    work: PlanWork,
+    additions: NewExpense[],
+  ): Promise<EditResult> {
+    await requireSynced(db)
+    const d1 = this.env.DB
+    const userId = person.id
+    const now = new Date()
+    await checkCanEdit(d1, { userId, connectionId, now })
+    const batch = await batchFor(d1, { userId, connectionId, now }, options)
+    const context: EditContext = {
+      earlierAdditions: await earlierAdditions(d1, userId, [
+        ...(await externalExpenseIds(userId, additions)),
+        ...(await deletedLikeAdditions(db, additions)),
+      ]),
+      addedInBatch: batch.holds.changes > 0 ? await addedInBatch(d1, userId, batch.id) : new Set(),
+    }
+    const { result: plan, entries } = await planChanges(db, (tx) => work(tx, context))
+    if (!canSave(plan)) return editResult(plan, 'nothing_saved', null)
+
+    const changes = plan.changes.map(({ change }) => change)
+    const added = { changes: changes.length, entries: entries.length }
+    await checkLimits(d1, userId, batch.holds, added, now)
+    if (options.preview) return editResult(plan, 'preview', null)
+
+    const cursor = await readCursor(db)
+    await saveChanges(d1, { userId, cursor, entries, now, batch, changes })
+    return editResult(plan, 'saved', batch.id)
+  }
+
+  private async undoOnce(
+    db: Database,
+    person: Person,
+    batch: string,
+    connectionId: string | null, // null for the person
+  ): Promise<UndoResult> {
+    const d1 = this.env.DB
+    const userId = person.id
+    const now = new Date()
+    if (connectionId !== null) await checkCanEdit(d1, { userId, connectionId, now })
+    const { created_at: startedAt } = await checkCanUndo(d1, userId, batch, now)
+    if (connectionId !== null) await checkIsOwn(d1, { userId, connectionId, batch, now })
+    const changes = await changesToUndo(d1, userId, batch)
+    const deleted = await deletedInAddedCategories(db, changes)
+    const context: UndoContext = {
+      startedAt,
+      addedInBatch: await addedInBatch(d1, userId, batch),
+      changesInOtherBatches: await lastChangesInOtherBatches(d1, userId, batch),
+      restorable: await restorableDeletions(d1, userId, deleted, { exceptBatch: batch, now }),
+    }
+
+    const plan = await planUndo(db, person, changes, now, context)
+    const { result, undone, already_gone, entries } = plan
+    if (result.undone === 0) return result
+
+    const cursor = await readCursor(db)
+    await saveUndo(d1, { userId, cursor, entries, now, batch, connectionId, undone, already_gone })
+    return result
   }
 }

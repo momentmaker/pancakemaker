@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Link } from 'react-router-dom'
-import { SUPPORTED_CURRENCIES } from '@pancakemaker/shared'
+import { CATEGORY_COLORS, SUPPORTED_CURRENCIES } from '@pancakemaker/shared'
 import { useAppState } from '../hooks/useAppState'
 import { useCategories } from '../hooks/useCategories'
 import { useDatabase } from '../db/DatabaseContext'
@@ -14,25 +14,6 @@ import { ExportCard } from '../components/ExportCard'
 import { CloudSyncCard } from '../components/CloudSyncCard'
 import { ReceiptSettingsCard } from '../components/ReceiptSettingsCard'
 import { AiConnectionCard } from '../components/AiConnectionCard'
-
-const PALETTE = [
-  '#00ffcc',
-  '#38bdf8',
-  '#c084fc',
-  '#e879f9',
-  '#ff6b9d',
-  '#f97316',
-  '#fbbf24',
-  '#a3e635',
-  '#60a5fa',
-  '#818cf8',
-  '#f472b6',
-  '#fb923c',
-  '#34d399',
-  '#2dd4bf',
-  '#a78bfa',
-  '#fca5a5',
-]
 
 export function Settings() {
   const { userId, personalRouteId, businessRouteId, baseCurrency, setBaseCurrency } = useAppState()
@@ -63,8 +44,8 @@ export function Settings() {
 
   const handleOpenAddCategory = useCallback((routeId: string, existingColors: string[]) => {
     const used = new Set(existingColors.map((c) => c.toLowerCase()))
-    const available = PALETTE.filter((c) => !used.has(c.toLowerCase()))
-    const pool = available.length > 0 ? available : PALETTE
+    const available = CATEGORY_COLORS.filter((c) => !used.has(c.toLowerCase()))
+    const pool = available.length > 0 ? available : CATEGORY_COLORS
     const color = pool[Math.floor(Math.random() * pool.length)]
     setEditingCategory({
       id: '',
@@ -301,7 +282,7 @@ export function Settings() {
             <div className="flex flex-col gap-2">
               <label className="text-xs font-medium text-text-secondary">Color</label>
               <div className="grid grid-cols-8 gap-2">
-                {PALETTE.map((c) => {
+                {CATEGORY_COLORS.map((c) => {
                   const selected = editingCategory.color.toLowerCase() === c.toLowerCase()
                   return (
                     <button

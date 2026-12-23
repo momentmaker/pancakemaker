@@ -279,6 +279,18 @@ describe('startCall', () => {
     expect(await callsOn(USER_ID, '2026-03-01')).toBe(5000)
   })
 
+  it('still says what a connection may do when the calls are used up', async () => {
+    // #given
+    await addConnection(d1.db, connection({ access: 'edit' }))
+    await setCalls(USER_ID, '2026-03-01', MAX_CALLS_PER_DAY)
+
+    // #then
+    expect(await startCall(d1.db, USER_ID, 'connection-1', NOW)).toEqual({
+      status: 'limit',
+      access: 'edit',
+    })
+  })
+
   it('does not count a refused call as a use of the connection', async () => {
     // #given
     await addConnection(d1.db, connection())

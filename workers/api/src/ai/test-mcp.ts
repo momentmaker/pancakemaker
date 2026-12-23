@@ -2,15 +2,29 @@ import { vi, type Mock } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createTestD1 } from '../test-d1.js'
 import { createTestR2, type TestR2 } from '../test-r2.js'
-import type { AiLedger } from './ai-ledger.js'
-import { addConnection } from './connections.js'
+import { AiLedger } from './ai-ledger.js'
+import { saveChanges } from './batches.js'
+import { addConnection, type AiAccess } from './connections.js'
 import { serveMcp, type AiProps } from './mcp-handler.js'
 import type { AiBindings } from './setup.js'
+import type { Change, ExpenseSnapshot } from './snapshots.js'
+import { createStorage } from './test-ledger.js'
 
 export const JWT_SECRET = 'test-secret-key-for-testing'
 export const API_URL = 'https://api.example.com'
 
-type CopyMethod = 'overview' | 'search' | 'totals' | 'trayReceipts' | 'receipt'
+type CopyMethod =
+  | 'overview'
+  | 'search'
+  | 'totals'
+  | 'trayReceipts'
+  | 'receipt'
+  | 'addExpenses'
+  | 'updateExpenses'
+  | 'deleteExpenses'
+  | 'createCategory'
+  | 'undo'
+  | 'undoOwn'
 export type FakeCopy = Record<CopyMethod, Mock>
 
 export interface TestAi {
@@ -28,6 +42,12 @@ function fakeCopy(): FakeCopy {
     totals: vi.fn(),
     trayReceipts: vi.fn(),
     receipt: vi.fn(async () => null),
+    addExpenses: vi.fn(),
+    updateExpenses: vi.fn(),
+    deleteExpenses: vi.fn(),
+    createCategory: vi.fn(),
+    undo: vi.fn(),
+    undoOwn: vi.fn(),
   }
 }
 
@@ -56,6 +76,21 @@ export function createTestAi(): TestAi {
   return { env, db, r2, copyOf }
 }
 
+/** Gives each person a real server copy instead of a fake one. */
+export function useRealCopies(env: AiBindings): void {
+  const copies = new Map<string, AiLedger>()
+  const copyOf = (name: string): AiLedger => {
+    const state = { storage: createStorage() } as unknown as DurableObjectState
+    const copy = copies.get(name) ?? new AiLedger(state, env)
+    copies.set(name, copy)
+    return copy
+  }
+  env.AI_LEDGER = {
+    idFromName: (name: string) => name,
+    get: copyOf,
+  } as unknown as DurableObjectNamespace<AiLedger>
+}
+
 export async function addPerson(db: D1Database, id: string): Promise<void> {
   const at = '2026-01-01T00:00:00.000Z'
   await db
@@ -68,7 +103,7 @@ export async function addTestConnection(
   db: D1Database,
   userId: string,
   id: string,
-  clientId = `client-of-${id}`,
+  { clientId = `client-of-${id}`, access = 'read' }: { clientId?: string; access?: AiAccess } = {},
 ): Promise<AiProps> {
   await addConnection(db, {
     id,
@@ -76,10 +111,42 @@ export async function addTestConnection(
     clientId,
     clientName: 'Example AI',
     redirectHost: 'ai.example.com',
-    access: 'read',
+    access,
     now: new Date(),
   })
   return { userId, connectionId: id }
+}
+
+export const COFFEE: ExpenseSnapshot = {
+  date: '2026-10-05',
+  amount: 450,
+  currency: 'USD',
+  description: 'Coffee at Corner Cafe',
+  category_id: 'category-1',
+  category: 'Food',
+  panel_id: 'panel-1',
+  panel: 'Daily',
+  route: 'personal',
+  tags: ['work'],
+  receipts: [],
+}
+
+/** Stores a batch as an earlier save by this connection would have. */
+export async function addTestBatch(
+  db: D1Database,
+  { userId, connectionId }: AiProps,
+  id: string,
+  changes: Change[],
+  now = new Date(),
+): Promise<void> {
+  await saveChanges(db, {
+    userId,
+    cursor: '',
+    entries: [],
+    now,
+    batch: { id, connectionId, summary: 'Tidy October' },
+    changes,
+  })
 }
 
 export async function addFile(

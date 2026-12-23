@@ -17,6 +17,7 @@ import {
   getTagsForExpenses,
   getLenses,
   getLensExpenses,
+  setExpenseTags,
 } from './lenses.js'
 import type { Database } from './interface.js'
 
@@ -146,6 +147,54 @@ describe('untagExpense', () => {
       recordId: `${a.id}:${tag.id}`,
       payload: { expense_id: a.id, tag_id: tag.id },
     })
+  })
+})
+
+describe('setExpenseTags', () => {
+  async function linkChanges(after: number): Promise<string[]> {
+    const entries = await db.query<{ action: string }>(
+      "SELECT action FROM sync_log WHERE table_name = 'expense_tags' ORDER BY id",
+    )
+    return entries.slice(after).map((e) => e.action)
+  }
+
+  it('unlinks and links only what differs', async () => {
+    // #given
+    const a = await spend(1000, '2026-03-01')
+    await tagExpense(db, userId, a.id, ['a', 'b'])
+
+    // #when
+    await setExpenseTags(db, userId, a.id, ['b', 'c'])
+
+    // #then
+    expect((await getTagsForExpenses(db, [a.id])).get(a.id)).toEqual(['b', 'c'])
+    expect(await linkChanges(2)).toEqual(['delete', 'create'])
+  })
+
+  it('logs nothing when the tags are already right', async () => {
+    // #given
+    const a = await spend(1000, '2026-03-01')
+    await tagExpense(db, userId, a.id, ['japan-trip'])
+    const logged = await db.query('SELECT id FROM sync_log')
+
+    // #when
+    await setExpenseTags(db, userId, a.id, [' Japan-Trip '])
+
+    // #then
+    expect(await db.query('SELECT id FROM sync_log')).toEqual(logged)
+  })
+
+  it('unlinks both tags that share a name', async () => {
+    // #given
+    const a = await spend(1000, '2026-03-01')
+    await addTagToExpense(db, a.id, (await createTag(db, userId, 'trip')).id)
+    await addTagToExpense(db, a.id, (await createTag(db, userId, 'Trip')).id)
+
+    // #when
+    await setExpenseTags(db, userId, a.id, [])
+
+    // #then
+    expect(await db.query('SELECT * FROM expense_tags')).toEqual([])
   })
 })
 
