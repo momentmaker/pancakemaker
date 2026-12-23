@@ -24,7 +24,7 @@ Each part is one pull request that works by itself. Parts 1 to 3 are written out
 - A person's ID comes only from the verified token. No tool accepts one.
 - Server logs hold tool names, counts and errors. Never descriptions, amounts, emails, codes, tokens or receipts.
 - A Durable Object query takes at most 100 bound values.
-- Limits: 100 items per call, 2,000 changes and 5,000 calls per person a day. Connections end after 90 days without use. Links last 15 minutes.
+- Limits: 100 items per call, 1,000 changes and 5,000 log entries per batch, 2,000 changes, 10,000 log entries and 5,000 calls per person a day. Connections end after 90 days without use. Links last 15 minutes.
 - Amounts are integer cents inside and decimal strings in tools.
 - No `any`. Exported functions have explicit return types. Named exports. Kebab-case file names, except React components and hooks.
 - Tests use `// #given`, `// #when`, `// #then`. No comments that restate code. UI copy uses `’`, plain words and American English.
@@ -835,9 +835,13 @@ The copy never holds a change the log doesn't. This replaces the spec's "the cop
 - An expense removed by Undo can be added again with the same `external_id`. One that was deleted can't, whoever deleted it.
 - Possible duplicates aren't looked for among the items of one call or one batch. Two equal coffees in one bank export are both real.
 - A deleted expense counts as a possible duplicate too, because an AI can make up another `external_id` the next time. An AI's own addition that was undone doesn't, so an import can be undone and repeated.
-- A batch holds at most 1,000 changes, so Undo fits in one write.
-- Undo doesn't count toward the 2,000 changes a day.
-- Any connection that may edit can undo any batch of the same person, because reconnecting gives an AI a new connection.
+- A batch holds at most 1,000 changes and 5,000 log entries, so Undo fits in one write. Without the second limit, many new tags made a batch of 1,000 changes write over 60,000 entries.
+- An AI's saves can add at most 10,000 log entries a day per person, because every device keeps and reads them all. Both limits are checked for a preview too, and counted in the same D1 batch as the save.
+- Undo doesn't count toward the limits of the day.
+- An AI can undo only a batch that its own connection started in the last 24 hours, the rule of `findOpenBatch`, because an undo can't be undone. A batch that was partly undone can still be finished. The person can undo any of their batches for 90 days on the screen, also when no app is connected.
+- A save checks again that the connection may edit, when its turn comes and in the D1 batch itself.
+- An undo doesn't change later charges of a series that copied an undone value. It counts them in `later_charges`.
+- The server's copy has its own index for finding a tag by name. It isn't a migration, so devices don't get it.
 
 ### File structure
 
@@ -851,6 +855,8 @@ The copy never holds a change the log doesn't. This replaces the spec's "the cop
 | `workers/api/src/ai/batches.ts`              | Saving, listing, finding and erasing batches in D1                   |
 | `workers/api/src/ai/edits.ts`                | Adding, changing and deleting expenses, and adding a category        |
 | `workers/api/src/ai/undo.ts`                 | Undoing a batch                                                      |
+| `workers/api/src/ai/later-charges.ts`        | Counting later charges that an undo leaves with changed values       |
+| `workers/api/src/ai/overwrite-expense.ts`    | Writing all values of an expense, for undo and for adding it again   |
 | `workers/api/src/ai/people.ts`               | Finding a person and their copy, for `mcp-handler.ts` and the routes |
 | `workers/api/src/ai/edit-tools.ts`           | The edit tools                                                       |
 | `apps/web/src/views/AiActivity.tsx`          | The AI activity screen                                               |
@@ -919,6 +925,8 @@ Every `throw new Error(...)` in `expense-actions.ts` that tells a person what to
 - Produces:
 
 ```sql
+ALTER TABLE ai_usage ADD COLUMN entries INTEGER NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS ai_batches (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -926,7 +934,8 @@ CREATE TABLE IF NOT EXISTS ai_batches (
   client_name TEXT NOT NULL,
   summary TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  undone_at TEXT
+  undone_at TEXT,
+  entries INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_ai_batches_user ON ai_batches(user_id, created_at, id);
 CREATE INDEX IF NOT EXISTS idx_ai_batches_created ON ai_batches(created_at);
@@ -948,6 +957,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_batch_changes_record ON ai_batch_changes(recor
 ```ts
 // errors.ts: NothingSyncedError and InvalidFilterError move here unchanged
 export class InvalidEditError extends Error {}
+export class EditingEndedError extends Error {}
 export function isForTheAi(error: unknown): error is Error
 
 // snapshots.ts
@@ -984,7 +994,13 @@ export function planChanges<T>(
 
 // batches.ts
 export const MAX_BATCH_CHANGES = 1000
+export const MAX_BATCH_ENTRIES = 5000
+export const OWN_BATCH_HOURS = 24
 export const UNDO_DAYS = 90
+export interface Amounts {
+  changes: number
+  entries: number
+}
 export type StoredChange = Change & { change_id: number; undone: boolean }
 export interface BatchView {
   id: string
@@ -1006,8 +1022,8 @@ export interface Saving {
 export function findOpenBatch(
   db: D1Database,
   where: { userId: string; connectionId: string; batch: string; now: Date },
-): Promise<{ changes: number } | null>
-export function changesToday(db: D1Database, userId: string, now: Date): Promise<number>
+): Promise<Amounts | null>
+export function savedToday(db: D1Database, userId: string, now: Date): Promise<Amounts>
 export function saveChanges(
   db: D1Database,
   saving: Saving & {
@@ -1017,7 +1033,12 @@ export function saveChanges(
 ): Promise<void>
 export function saveUndo(
   db: D1Database,
-  saving: Saving & { batch: string; undone: number[] },
+  saving: Saving & {
+    batch: string
+    connectionId: string | null // null for the person
+    undone: number[]
+    already_gone: number[]
+  },
 ): Promise<void>
 export function listBatches(
   db: D1Database,
@@ -1088,18 +1109,23 @@ export async function planChanges<T>(
 The first statement of every save counts the changes and stops the whole batch if the log has grown:
 
 ```ts
-function countUnlessLogMoved(db: D1Database, saving: Saving, changes: number): D1PreparedStatement {
+function countUnlessLogMoved(
+  db: D1Database,
+  saving: Saving,
+  { changes, entries }: Amounts,
+): D1PreparedStatement {
   const { timestamp, id } = decodeCursor(saving.cursor) // exported from lib/sync-log.ts
   return db
     .prepare(
-      `INSERT INTO ai_usage (user_id, day, calls, changes)
-       SELECT ?1, ?2, 0, CASE WHEN EXISTS (
+      `INSERT INTO ai_usage (user_id, day, calls, entries, changes)
+       SELECT ?1, ?2, 0, ?6, CASE WHEN EXISTS (
          SELECT 1 FROM sync_log
          WHERE user_id = ?1 AND server_timestamp >= ?3 AND (server_timestamp > ?3 OR id > ?4)
        ) THEN NULL ELSE ?5 END WHERE true
-       ON CONFLICT(user_id, day) DO UPDATE SET changes = changes + excluded.changes`,
+       ON CONFLICT(user_id, day) DO UPDATE SET
+         changes = changes + excluded.changes, entries = entries + excluded.entries`,
     )
-    .bind(saving.userId, saving.now.toISOString().slice(0, 10), timestamp, id, changes)
+    .bind(saving.userId, saving.now.toISOString().slice(0, 10), timestamp, id, changes, entries)
 }
 ```
 
@@ -1259,6 +1285,7 @@ export interface UndoResult {
   undone: number
   kept: KeptChange[]
   receipts_erased: number // removed over 30 days ago, so their files are gone
+  later_charges: number // of a series, which still have values from before the undo
 }
 export function planUndo(
   db: Database,
@@ -1268,7 +1295,8 @@ export function planUndo(
 ): Promise<{ result: UndoResult; undone: number[]; entries: LogEntry[] }>
 
 // On AiLedger
-undo(person: Person, batch: string): Promise<UndoResult>
+undo(person: Person, batch: string): Promise<UndoResult> // for the screen
+undoOwn(person: Person, connectionId: string, batch: string): Promise<UndoResult> // for undo_batch
 ```
 
 **What happens to each change, from the last to the first:**
@@ -1289,7 +1317,7 @@ undo(person: Person, batch: string): Promise<UndoResult>
 | Category | Renamed, or in use              | Keep: It was changed later / It has expenses                                                                  |
 | Category | Already deleted                 | Nothing to do, counts as undone                                                                               |
 
-A batch that's unknown, another person's, older than 90 days, or with nothing left to undo is refused with `InvalidEditError`.
+A batch that's unknown, another person's, older than 90 days, or with nothing left to undo is refused with `InvalidEditError`. So is one that `undoOwn` gets from another connection or after 24 hours. That refusal sends the person to AI activity.
 
 - [ ] **Step 1: Write the failing tests:** each row of the table, checked on a second device after a sync; an expense changed twice in one batch goes back to the start; a category created and used in one batch is removed; a later batch's change to the same expense is kept; undoing the rest after the later batch was undone works; a receipt the person added to an AI's expense keeps the expense; undo from the last step that hits `LogMovedError` starts again; the batch, its changes and the log are written together or not at all.
 - [ ] **Step 2: Run them.** Expected: fail.
@@ -1333,7 +1361,7 @@ POST /ai/activity/:id/undo         UndoResult, or 404, or 409 { error, code: 'ca
 ```
 Changes are saved right away and reach the person's devices when they sync. Before a large or unclear change, use preview and show the person.
 Use one batch for one job: give summary on the first call, then pass the batch it returns.
-The person can undo a batch in Pancakemaker under Settings, AI activity.
+The person can undo a batch for 90 days in Pancakemaker under Settings, AI activity. You can undo only one that you started in the last 24 hours.
 ```
 
 Tool descriptions say: what's returned; that nothing is saved if one item has a problem; that `external_id` makes a repeat safe; to ask the person about possible duplicates before using `allow_duplicate`; that currencies aren't converted; that changing the newest charge of a series also changes the ones after it; and that `batch` lasts 24 hours.
@@ -1353,7 +1381,7 @@ Tool descriptions say: what's returned; that nothing is saved if one item has a 
 - Consumes: the routes of Task 15, `apiRequest`, `useSync().forceSync`, `Card`, `Button`, `Modal`, `formatCurrency`.
 - Route: `/settings/ai-activity`. The card links to it as "AI activity", also when no app is connected.
 
-**What it shows:** newest first, each batch with the app's name, the time, the summary, the number of changes and Undo. Opening one lists its changes, 50 at a time: what was added or deleted, and for a change each field before and after. An undone batch says so, with how many changes were kept. Undo asks first, naming the app and the number of changes. It then syncs and lists what was kept, with the reason.
+**What it shows:** newest first, each batch with the app's name, the time, the summary, the number of changes and Undo. Opening one lists its changes, 50 at a time: what was added or deleted, and for a change each field before and after. An undone batch says so, with how many changes were kept. Undo asks first, naming the app and the number of changes. It then syncs and lists what was kept, with the reason, and says how many later charges of a series still have values from before the undo.
 
 - [ ] **Step 1: Write the failing tests:** the list, an empty list, more than one page; opening a batch; a changed field before and after, for a screen reader too; Undo asks, then syncs, then shows what was kept; the button can't be sent twice; offline, a 401, a 404 and `cannot_undo` each say what to do; not signed in, or `ai_off`, says the screen isn't available; an answer for an earlier account is dropped; text from an app or an expense is shown as text, in `bdi`.
 - [ ] **Step 2: Run them.** Expected: fail.

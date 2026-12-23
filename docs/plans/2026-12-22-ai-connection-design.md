@@ -79,7 +79,7 @@ Amounts are decimal strings with a currency. Lists are paged. Each tool acts onl
 | `expect_receipts` | Records which file belongs to which expense, up to 50 at a time, and returns the ways to send them |
 | `link_receipt`    | Puts a receipt from the tray on an expense, or moves it to another one                             |
 | `remove_receipt`  | Removes a receipt from its expense                                                                 |
-| `undo_batch`      | Undoes a batch the AI made                                                                         |
+| `undo_batch`      | Undoes a batch that this connection started in the last 24 hours                                   |
 
 Every edit tool takes:
 
@@ -97,7 +97,7 @@ A call saves everything or nothing. If one item is wrong, the answer says which 
 
 - The panel is chosen as the receipt form does it when the AI doesn't name one: the category's route's default panel if the currency matches, or else an active, non-recurring panel in that currency.
 - One occurrence of a recurring charge can be edited or deleted. The first charge of a running series can't be deleted here, because that stops the series.
-- Text is limited to 500 characters. `+` in a description isn't read as a tag.
+- Text is limited to 500 characters. `+` in a description isn't read as a tag. A tag from an AI can't contain `( ) " = | !`, because exported tags start with `+` and a spreadsheet could read them as a formula.
 - An edit includes the version the AI last read. If the expense changed since, that item is refused and the current one is returned.
 
 ## Receipts
@@ -139,6 +139,10 @@ Undoing a batch:
 
 Anything changed by someone else since then is kept and listed. So is an added expense that the person reviewed, or that came back with a receipt it had before. Undo is itself a normal change, so it syncs to every device. It works for 90 days, except that receipt files are erased 30 days after removal, as they are today.
 
+An undo can't be undone. So the person can undo any of their batches for 90 days in AI activity, but an AI only a batch that its own connection started in the last 24 hours, the same rule as for adding to one. For any other batch it's told to send the person to AI activity.
+
+The app adds a charge of a recurring series by copying the newest one. Charges added after an AI's edit or deletion therefore keep what they copied when that change is undone. The undo leaves them as they are and says how many there are, on the screen and to the AI, and that new charges copy the newest one.
+
 Undo needs a connection, because it runs on the server. The app syncs straight after it.
 
 ## Signing in and safety
@@ -149,7 +153,8 @@ Undo needs a connection, because it runs on the server. The app syncs straight a
 - Connections end after 90 days without use.
 - The person's ID comes only from the verified token, never from a tool's input.
 - Text in expenses and receipts could contain instructions meant for the AI. The tools label it as data. The real protection is that the tools can't reach other people's data, can't erase anything for good, and leave a record that can be undone.
-- Limits per person: 100 items per call, 2,000 changes and 5,000 calls a day.
+- Access is checked when a call arrives, when its turn comes, and in the write that saves it. After a disconnect nothing is saved, also from a call that was waiting. The person's own Undo needs no connection.
+- Limits: 100 items per call; 1,000 changes and 5,000 log entries per batch; 2,000 changes, 10,000 log entries and 5,000 calls per person a day. An expense is one log entry, each tag put on it or taken off is one, and a new tag is one more. Undo isn't counted.
 - Logs hold tool names, counts and errors. They never hold descriptions, amounts or receipts.
 
 ## When something fails
