@@ -52,7 +52,7 @@ export default defineConfig({
         navigateFallbackDenylist: [
           /\.wasm$/,
           /^\/auth\/verify/,
-          /^\/(?:llms\.txt|ai-guide\.md)(?:\?|$)/,
+          /^\/(?:llms\.txt|ai-guide\.md|leaving-wave\.md)(?:\?|$)/,
         ],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
