@@ -4,6 +4,7 @@ import { applyExpenseReview, type ExpenseReviewRecord } from './expense-reviews.
 import { removeExpenseWithGroup } from './group-deletes.js'
 import { clearOtherDefaultPanels } from './panel-changes.js'
 import type { ExpenseRow } from './queries.js'
+import { applySeriesEnds, PAST_END } from './series-end.js'
 import type { SyncPullEntry } from './sync-entry.js'
 import { applyGeneratedExpense } from './generated-expense.js'
 import {
@@ -91,8 +92,9 @@ export async function applyRemoteEntry(
     } else if (table === 'expenses') {
       // Undo matches on these timestamps, and a device gets its own delete back.
       await db.execute(
-        'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
-        [new Date().toISOString(), new Date().toISOString(), entry.record_id],
+        `UPDATE expenses SET deleted_at = ?, updated_at = ?
+         WHERE id = ? AND (deleted_at IS NULL OR deleted_at = ?)`,
+        [new Date().toISOString(), new Date().toISOString(), entry.record_id, PAST_END],
       )
     } else if (table === 'expense_tags') {
       // Tag links have a composite key and no id column.
@@ -168,5 +170,6 @@ export async function applyEntries(
     }
     if (i + APPLY_BATCH_SIZE < sorted.length) await yieldToMain()
   }
+  if (sorted.some((entry) => entry.table_name === 'expenses')) await applySeriesEnds(db)
   return applied
 }

@@ -1,7 +1,6 @@
 import { applyEntries } from '@pancakemaker/ledger/apply-entries'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
-import { removeChargesOfStoppedSeries } from '@pancakemaker/ledger/recurring-generator'
 import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { readLog, type LogPage } from '../lib/sync-log.js'
 import { HistoryTooLongError } from './errors.js'
@@ -9,7 +8,7 @@ import { HistoryTooLongError } from './errors.js'
 // Raise this when a change to the shared rules would give an existing copy different rows. That
 // also ends the AI connection for accounts whose whole log is over the limits below, because their
 // copy can't be made again.
-const COPY_VERSION = '1'
+const COPY_VERSION = '2'
 
 // Only here, because an AI can add thousands of tags at once and each is first looked up by name.
 const TAG_NAME_INDEX = `CREATE INDEX IF NOT EXISTS idx_copy_tags_name
@@ -141,7 +140,6 @@ export async function refreshCopy(
     const failed: SyncPullEntry[] = []
     await applyEntries(tx, entries, new Set(), failed)
     if (mayApplyLater(failed, entries)) await writeState(tx, 'has_failed_entries', 'yes')
-    await removeChargesOfStoppedSeries(tx)
     await writeState(tx, 'cursor', cursor)
   })
 }

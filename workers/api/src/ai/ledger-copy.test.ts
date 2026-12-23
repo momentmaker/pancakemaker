@@ -515,8 +515,8 @@ describe('a copy and a device', () => {
       await generateRecurringExpenses(device.db, '2027-01-22')
     }
 
-    // #then: the laptop never took on the January charge, so it has no deleted row for it.
-    await expectSameRowsEverywhere([phone])
+    // #then
+    await expectSameRowsEverywhere([laptop, phone])
     expect(await liveExpenses(copy)).toEqual(await liveExpenses(laptop.db))
     expect(await count(copy, "expenses WHERE date > '2026-12-01' AND deleted_at IS NULL")).toBe(0)
   })
@@ -539,7 +539,8 @@ describe('a copy and a device', () => {
       await generateRecurringExpenses(device.db, '2027-02-22')
     }
 
-    // #then: only the phone has a deleted row for February, which reached the log after the stop.
+    // #then
+    await expectSameRowsEverywhere([laptop, phone])
     const rebuilt = emptyCopy()
     await refresh(rebuilt)
     const expected = await liveExpenses(laptop.db)

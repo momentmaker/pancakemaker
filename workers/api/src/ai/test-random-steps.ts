@@ -309,8 +309,7 @@ const removeGroup: Action = async ({ db, userId }, random, devices) => {
   return { text: `deletes ${short(id)} from the ${table} and ${expenses}` }
 }
 
-const stopSeries: Action = async ({ db, userId }, random, { syncAll }) => {
-  await syncAll()
+const stopSeries: Action = async ({ db, userId }, random) => {
   const charges = await db.query<{ id: string }>(
     `SELECT charge.id FROM expenses charge
      JOIN expenses original ON original.id = charge.source_expense_id
@@ -319,15 +318,7 @@ const stopSeries: Action = async ({ db, userId }, random, { syncAll }) => {
   if (charges.length === 0) return null
   const charge = (await getEditableExpense(db, userId, random.pick(charges).id))!
   const { undo } = await removeRecurringSeries(db, userId, charge)
-  await syncAll()
-  return {
-    text: `stops the series of ${short(charge.id)} from ${charge.date}`,
-    undo: async () => {
-      await syncAll()
-      await undo()
-      await syncAll()
-    },
-  }
+  return { text: `stops the series of ${short(charge.id)} from ${charge.date}`, undo }
 }
 
 const PERSON_ACTIONS: [weight: number, action: Action][] = [

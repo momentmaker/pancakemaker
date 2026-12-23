@@ -1,9 +1,12 @@
 import type { Database } from './interface.js'
 import { columnNames } from './column-names.js'
 import type { ExpenseRow } from './queries.js'
+import { PAST_END } from './series-end.js'
 
 function isUntouched(row: ExpenseRow): boolean {
-  return row.updated_at === row.created_at && row.deleted_at === null
+  return (
+    row.updated_at === row.created_at && (row.deleted_at === null || row.deleted_at === PAST_END)
+  )
 }
 
 async function placeFor(
@@ -42,8 +45,6 @@ export async function applyGeneratedExpense(
     row.source_expense_id,
   ])
   if (!original) return
-  const { recurrence_end_date: endDate } = original
-  if (endDate !== null && row.date > endDate) return
 
   // Occurrences from before ids were derived from the date have another id for it.
   const [existing] = await db.query<ExpenseRow>(

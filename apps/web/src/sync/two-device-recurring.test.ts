@@ -6,9 +6,11 @@ import {
   removeRecurringSeries,
   type EditableExpense,
 } from '@pancakemaker/ledger/expense-actions'
+import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
 import { createCategory, logSyncEntry, type ExpenseRow } from '@pancakemaker/ledger/queries'
+import { createReceipt, getExpenseReceipts, getReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import type { FakeSyncServer } from './test-sync-server.js'
@@ -455,5 +457,109 @@ describe('a series stopped on one device while another one changes it', () => {
 
     // #then
     expect(await settle([phone, laptop], TODAY)).toEqual(['2026-11-05 5000'])
+  })
+
+  it.each([
+    { knows: 'after the charge arrived', phoneFirst: true },
+    { knows: 'before the charge arrived', phoneFirst: false },
+  ])('shows a charge generated elsewhere again when undone $knows', async ({ phoneFirst }) => {
+    // #given
+    const { laptop } = await deviceWithSeries()
+    const phone = await signedInDevice()
+    await generateRecurringExpenses(phone.db, '2027-01-22')
+    await changeOccurrence(phone, '2027-01-05', { amount: 7300 })
+    const undo = await stop(laptop, '2026-12-05')
+
+    // #when
+    const order = phoneFirst ? [phone, laptop, phone] : [laptop, phone]
+    for (const device of order) await syncAndGenerate(device, '2027-01-22')
+    await undo()
+
+    // #then
+    expect(await settle([laptop, phone], '2027-01-22')).toEqual([
+      '2026-10-05 5000',
+      '2026-11-05 5000',
+      '2026-12-05 5000',
+      '2027-01-05 7300',
+    ])
+  })
+
+  it('keeps a charge deleted elsewhere deleted when the stop is undone', async () => {
+    // #given
+    const { laptop } = await deviceWithSeries()
+    const phone = await signedInDevice()
+    await generateRecurringExpenses(phone.db, '2027-01-22')
+    const undo = await stop(laptop, '2026-12-05')
+    for (const device of [laptop, phone, laptop]) await syncAndGenerate(device, '2027-01-22')
+
+    // #when
+    const [january] = await phone.db.query<ExpenseRow>(
+      "SELECT * FROM expenses WHERE date = '2027-01-05'",
+    )
+    await logSyncEntry(phone.db, USER.id, 'expenses', january.id, 'delete', { id: january.id })
+    for (const device of [phone, laptop]) await sync(device)
+    await undo()
+
+    // #then
+    expect(await settle([laptop, phone], '2027-01-22')).toEqual([
+      '2026-10-05 5000',
+      '2026-11-05 5000',
+      '2026-12-05 5000',
+    ])
+  })
+
+  it.each([
+    { charge: 'both devices have', date: '2026-12-05' },
+    { charge: 'only the other device has', date: '2027-01-05' },
+  ])(
+    'puts a receipt added elsewhere to a charge $charge in Receipts to review',
+    async ({ date }) => {
+      // #given
+      const { laptop } = await deviceWithSeries()
+      const phone = await signedInDevice()
+      await generateRecurringExpenses(phone.db, '2027-01-22')
+      const key = expenseOccurrenceKey(await occurrence(phone, date))
+      const id = '11111111-1111-4111-8111-111111111111'
+      await createReceipt(phone.db, USER.id, {
+        id,
+        expenseKey: key,
+        contentType: 'image/jpeg',
+        byteSize: 100,
+      })
+
+      // #when
+      await stop(laptop, '2026-12-05')
+      await settle([laptop, phone], '2027-01-22')
+
+      // #then
+      for (const device of [laptop, phone, await signedInDevice()]) {
+        expect(await getReceipt(device.db, id)).toMatchObject({
+          expense_key: null,
+          deleted_at: null,
+        })
+      }
+    },
+  )
+
+  it('brings the receipts of its charges back with an undo', async () => {
+    // #given
+    const { laptop } = await deviceWithSeries()
+    const phone = await signedInDevice()
+    const key = expenseOccurrenceKey(await occurrence(laptop, '2026-12-05'))
+    await createReceipt(laptop.db, USER.id, {
+      id: '11111111-1111-4111-8111-111111111111',
+      expenseKey: key,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+    })
+
+    // #when
+    const undo = await stop(laptop, '2026-12-05')
+    for (const device of [laptop, phone]) await syncAndGenerate(device, TODAY)
+    await undo()
+    await settle([laptop, phone], TODAY)
+
+    // #then
+    expect(await getExpenseReceipts(phone.db, key)).toHaveLength(1)
   })
 })

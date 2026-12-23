@@ -1,9 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { Database } from '@pancakemaker/ledger/interface'
-import {
-  generateRecurringExpenses,
-  removeChargesOfStoppedSeries,
-} from '@pancakemaker/ledger/recurring-generator'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
 import { createTestR2 } from '../test-r2.js'
@@ -118,10 +115,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   }
 
   const lastWriter = await trackLastWriter(alwaysOnline.db)
-  async function syncAlwaysOnline(): Promise<void> {
-    await syncDevice(d1, alwaysOnline, isExpected)
-    await removeChargesOfStoppedSeries(alwaysOnline.db)
-  }
+  const syncAlwaysOnline = (): Promise<void> => syncDevice(d1, alwaysOnline, isExpected)
 
   let lastReceipt: Parameters<typeof aiActs>[0]['lastReceipt'] = null
   const batches: { id: string; canContinue: boolean }[] = []
