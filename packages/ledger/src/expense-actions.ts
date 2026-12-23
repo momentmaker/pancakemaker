@@ -14,6 +14,7 @@ import { getTagsForExpenses, tagExpense, untagExpense } from './lenses.js'
 import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from './receipts.js'
 import { splitTags } from './capture.js'
 import { localDateString } from './month.js'
+import { logExpenseChange, logSeriesEnd } from './expense-log.js'
 import { deletedMessage, stoppedMessage } from './undo-messages.js'
 import {
   stopRecurringFrom,
@@ -97,15 +98,6 @@ async function unchangedExpense(db: Database, userId: string, expected: ExpenseR
   return live
 }
 
-async function saveLog(
-  db: Database,
-  userId: string,
-  row: ExpenseRow,
-  operation: 'create' | 'update',
-) {
-  await logSyncEntry(db, userId, 'expenses', row.id, operation, { ...row })
-}
-
 async function verifyDestination(
   db: Database,
   userId: string,
@@ -182,7 +174,7 @@ export async function editExpense(
       addedTags = note.tags.filter((tag) => !existing.includes(tag))
       await tagExpense(tx, userId, live.id, addedTags)
     }
-    await saveLog(tx, userId, saved, 'update')
+    await logExpenseChange(tx, userId, saved)
   })
   return {
     message: moving ? 'Expense moved.' : 'Expense updated.',
@@ -197,7 +189,7 @@ export async function editExpense(
           description: original.description,
         }))!
         for (const tag of addedTags) await untagExpense(tx, userId, original.id, tag)
-        await saveLog(tx, userId, restored, 'update')
+        await logExpenseChange(tx, userId, restored)
       }),
   }
 }
@@ -221,7 +213,7 @@ export async function duplicateExpense(
       date: localDateString(),
       description: live.description ?? undefined,
     })
-    await saveLog(tx, userId, copy, 'create')
+    await logSyncEntry(tx, userId, 'expenses', copy.id, 'create', { ...copy })
     const tags = (await getTagsForExpenses(tx, [live.id])).get(live.id) ?? []
     if (tags.length > 0) await tagExpense(tx, userId, copy.id, tags)
   })
@@ -258,7 +250,7 @@ export async function removeExpense(
         await unchangedExpense(tx, userId, removed)
         const restored = (await restoreExpense(tx, original.id))!
         await restoreReceiptsWithExpenses(tx, userId, [original.id], removed.deleted_at)
-        await saveLog(tx, userId, restored, 'update')
+        await logExpenseChange(tx, userId, restored)
       }),
   }
 }
@@ -276,7 +268,7 @@ export async function removeRecurringSeries(
     if (!source || live.deleted_at || source.deleted_at)
       throw new ExpenseEditError('This recurring series is unavailable.')
     stopped = await stopRecurringFrom(tx, live)
-    await saveLog(tx, userId, stopped.original, 'update')
+    await logSeriesEnd(tx, userId, stopped.original)
     for (const id of stopped.deletedIds)
       await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
     await removeReceiptsWithExpenses(tx, userId, stopped.deletedIds)
@@ -303,7 +295,7 @@ export async function removeRecurringSeries(
           restored.restoredIds,
           stopped.original.updated_at,
         )
-        await saveLog(tx, userId, restored.original, 'update')
+        await logSeriesEnd(tx, userId, restored.original)
         for (const id of restored.restoredIds)
           await logSyncEntry(tx, userId, 'expenses', id, 'update', {
             id,

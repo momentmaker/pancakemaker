@@ -1,6 +1,7 @@
+import { logExpenseChange } from '@pancakemaker/ledger/expense-log'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { setExpenseTags } from '@pancakemaker/ledger/lenses'
-import { logSyncEntry, updateExpense } from '@pancakemaker/ledger/queries'
+import { updateExpense } from '@pancakemaker/ledger/queries'
 
 export interface ExpenseValues {
   date: string
@@ -24,5 +25,5 @@ export async function overwriteExpense(
 ): Promise<void> {
   const saved = await updateExpense(tx, id, values)
   await setExpenseTags(tx, userId, id, tags)
-  await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...saved })
+  await logExpenseChange(tx, userId, saved!)
 }

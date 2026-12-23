@@ -4,9 +4,10 @@ import {
   expenseOccurrenceKey,
   type ExpenseOccurrence,
 } from '@pancakemaker/ledger/expense-key'
+import { logExpenseChange } from '@pancakemaker/ledger/expense-log'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
-import { logSyncEntry, restoreExpense } from '@pancakemaker/ledger/queries'
+import { restoreExpense } from '@pancakemaker/ledger/queries'
 import {
   changeReceipt,
   getExpenseReceipts,
@@ -200,7 +201,7 @@ async function restore(
   const { tx, userId } = undoing
   const { id } = change
   const restored = await restoreExpense(tx, id)
-  await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...restored })
+  await logExpenseChange(tx, userId, restored!)
   await restoreReceipts(undoing, change, before.receipts)
 }
 

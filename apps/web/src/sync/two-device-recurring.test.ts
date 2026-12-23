@@ -3,12 +3,15 @@ import {
   editExpense,
   getEditableExpense,
   removeExpense,
+  removeRecurringSeries,
+  type EditableExpense,
 } from '@pancakemaker/ledger/expense-actions'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
 import { createCategory, logSyncEntry, type ExpenseRow } from '@pancakemaker/ledger/queries'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import type { FakeSyncServer } from './test-sync-server.js'
 import {
   changeOccurrence,
   deviceWithSeries,
@@ -28,8 +31,60 @@ async function charges(device: Device): Promise<string[]> {
   return liveCharges(device)
 }
 
+async function firstCharge(device: Device): Promise<EditableExpense> {
+  const [row] = await device.db.query<ExpenseRow>(
+    'SELECT * FROM expenses WHERE source_expense_id IS NULL',
+  )
+  return (await getEditableExpense(device.db, USER.id, row.id))!
+}
+
+async function changeFirstCharge(
+  device: Device,
+  change: { amount?: number; categoryId?: string },
+): Promise<void> {
+  const first = await firstCharge(device)
+  await editExpense(device.db, USER.id, first, {
+    panelId: first.panel_id,
+    categoryId: change.categoryId ?? first.category_id,
+    amount: change.amount ?? first.amount,
+    date: first.date,
+    description: first.description ?? '',
+  })
+}
+
+// Like the app, which adds the charges that are due after each sync.
+async function syncAndGenerate(device: Device, today: string): Promise<void> {
+  await sync(device)
+  await generateRecurringExpenses(device.db, today)
+  await sync(device)
+  await nextMoment()
+}
+
+// Syncs until everything has arrived, then checks that both devices and a new one agree, also on
+// what they show where, and that they don't keep answering each other.
+async function settle(devices: Device[], today: string): Promise<string[]> {
+  for (let round = 0; round < 3; round++) {
+    for (const device of devices) await syncAndGenerate(device, today)
+  }
+  const sent = server.entries.length
+  for (const device of devices) await syncAndGenerate(device, today)
+  const tablet = await signedInDevice()
+  await syncAndGenerate(tablet, today)
+  expect(server.entries).toHaveLength(sent)
+  const places = (device: Device): Promise<unknown[]> =>
+    device.db.query(
+      `SELECT id, date, amount, category_id, panel_id FROM expenses
+       WHERE deleted_at IS NULL ORDER BY id`,
+    )
+  const [first, ...others] = [...devices, tablet]
+  for (const device of others) expect(await places(device)).toEqual(await places(first))
+  return liveCharges(first)
+}
+
+let server: FakeSyncServer
+
 beforeEach(() => {
-  setUpFakeServer()
+  server = setUpFakeServer()
 })
 
 afterEach(() => {
@@ -336,4 +391,69 @@ it('does not bring back a charge generated before its series was deleted elsewhe
   // #then
   expect(await liveCharges(phone)).toEqual(['2026-11-05 5000'])
   expect(await liveCharges(laptop)).toEqual(['2026-11-05 5000'])
+})
+
+describe('a series stopped on one device while another one changes it', () => {
+  const stop = async (device: Device, date: string): Promise<() => Promise<void>> =>
+    (await removeRecurringSeries(device.db, USER.id, await occurrence(device, date))).undo
+
+  it.each(['first', 'last'])(
+    'stays stopped when its first charge is edited, synced %s',
+    async (when) => {
+      // #given
+      const { laptop } = await deviceWithSeries()
+      const phone = await signedInDevice()
+
+      // #when
+      await stop(laptop, '2026-11-05')
+      await changeFirstCharge(phone, { amount: 6000 })
+      const devices = when === 'first' ? [phone, laptop] : [laptop, phone]
+
+      // #then
+      expect(await settle(devices, '2027-01-22')).toEqual(['2026-10-05 6000'])
+    },
+  )
+
+  it.each(['first', 'last'])('stays stopped when a charge is edited, synced %s', async (when) => {
+    // #given
+    const { laptop } = await deviceWithSeries()
+    const phone = await signedInDevice()
+
+    // #when
+    await stop(laptop, '2026-12-05')
+    await changeOccurrence(phone, '2026-11-05', { amount: 6000 })
+    await changeOccurrence(phone, '2026-12-05', { amount: 7000 })
+    const devices = when === 'first' ? [phone, laptop] : [laptop, phone]
+
+    // #then
+    expect(await settle(devices, '2027-01-22')).toEqual(['2026-10-05 5000', '2026-11-05 6000'])
+  })
+
+  it('stays stopped when the first charge was deleted and restored elsewhere', async () => {
+    // #given
+    const { laptop } = await deviceWithSeries()
+    const phone = await signedInDevice()
+    const { undo } = await removeExpense(phone.db, USER.id, await firstCharge(phone))
+
+    // #when
+    await stop(laptop, '2026-11-05')
+    await sync(laptop)
+    await undo()
+
+    // #then
+    expect(await settle([phone, laptop], TODAY)).toEqual(['2026-10-05 5000'])
+  })
+
+  it('stays deleted when its first charge was deleted elsewhere', async () => {
+    // #given
+    const { laptop } = await deviceWithSeries()
+    const phone = await signedInDevice()
+
+    // #when
+    await removeExpense(phone.db, USER.id, await firstCharge(phone))
+    await stop(laptop, '2026-12-05')
+
+    // #then
+    expect(await settle([phone, laptop], TODAY)).toEqual(['2026-11-05 5000'])
+  })
 })

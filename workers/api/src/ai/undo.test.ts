@@ -6,6 +6,7 @@ import {
   removeRecurringSeries,
   type ExpenseEdit,
 } from '@pancakemaker/ledger/expense-actions'
+import { logSeriesEnd } from '@pancakemaker/ledger/expense-log'
 import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { deleteGroup, type GroupTable } from '@pancakemaker/ledger/group-deletes'
 import type { DatabaseRow } from '@pancakemaker/ledger/interface'
@@ -16,6 +17,7 @@ import {
   createPanel,
   logSyncEntry,
   updateCategory,
+  updateExpense,
 } from '@pancakemaker/ledger/queries'
 import { changeReceipt, createReceipt, type ReceiptChange } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
@@ -999,6 +1001,12 @@ describe('undoing a deletion', () => {
         ),
       )
 
+    const seriesGoesOn = (): Promise<void> =>
+      onLaptop(async () => {
+        const saved = await updateExpense(laptop.db, first, { recurrenceEndDate: null })
+        await logSeriesEnd(laptop.db, PERSON.id, saved!)
+      })
+
     it('restores it while the series goes on', async () => {
       // #given
       const { batch } = await aiDeletes(october)
@@ -1160,6 +1168,7 @@ describe('undoing a deletion', () => {
         stopped_waiting: 0,
       })
       await phoneBringsBack(first, {})
+      await seriesGoesOn()
       expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 3 })
       expect(await onPhone(october)).toMatchObject({ deleted: 0 })
       expect(await onPhone(first)).toMatchObject({ deleted: 0, category_id: place.categoryId })
