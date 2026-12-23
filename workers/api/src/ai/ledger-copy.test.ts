@@ -22,11 +22,15 @@ import {
 import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { createTestD1 } from '../test-d1.js'
 import { durableDatabase } from './durable-database.js'
+import { HistoryTooLongError } from './errors.js'
 import {
   CopyOutOfDateError,
   logReader,
+  MAX_NEW_CHARS,
+  MAX_NEW_ENTRIES,
   refreshCopy,
   WrongPersonError,
   type Person,
@@ -711,6 +715,126 @@ describe('a log longer than one page', () => {
     expect(await copy.query('SELECT * FROM copy_state ORDER BY key')).toEqual(before)
     await expectSameRowsEverywhere([device])
   })
+})
+
+describe('a log that is too long', () => {
+  const PAGE_SIZE = 1000
+  const LARGE_ENTRIES = 12
+
+  type Size = [name: string, entries: number, chars: number]
+
+  const AT_LIMIT: Size[] = [
+    ['entries', MAX_NEW_ENTRIES, 0],
+    ['characters', LARGE_ENTRIES, MAX_NEW_CHARS],
+  ]
+  const OVER_LIMIT: Size[] = [
+    ['entries', MAX_NEW_ENTRIES + 1, 0],
+    ['characters', LARGE_ENTRIES, MAX_NEW_CHARS + 1],
+  ]
+
+  function tagEntry(position: number, length: number): SyncPullEntry {
+    const id = `tag-${String(position).padStart(6, '0')}`
+    const tag = { id, user_id: PERSON.id, name: id, created_at: '2026-01-01T00:00:00.000Z' }
+    const missing = Math.max(0, length - JSON.stringify(tag).length)
+    return {
+      id,
+      table_name: 'tags',
+      record_id: id,
+      action: 'create',
+      payload: JSON.stringify({ ...tag, name: id + 'x'.repeat(missing) }),
+      local_timestamp: tag.created_at,
+      server_timestamp: tag.created_at,
+    }
+  }
+
+  // `chars` is the length of all payloads together, or 0 for short ones.
+  function tagLog(entries: number, chars: number, start = 0): SyncPullEntry[] {
+    const each = Math.floor(chars / entries)
+    return Array.from({ length: entries }, (_, index) =>
+      tagEntry(start + index, index === 0 ? chars - each * (entries - 1) : each),
+    )
+  }
+
+  function pagesOf(log: SyncPullEntry[], pageSize = PAGE_SIZE) {
+    return vi.fn<ReadLogPage>(async (cursor) => {
+      const start = log.findIndex((entry) => `${entry.server_timestamp}|${entry.id}` === cursor) + 1
+      const entries = log.slice(start, start + pageSize)
+      return { entries, hasMore: start + pageSize < log.length }
+    })
+  }
+
+  const copyState = (): Promise<unknown[]> => copy.query('SELECT * FROM copy_state ORDER BY key')
+
+  it.each(OVER_LIMIT)(
+    'is refused over the limit of %s, and the copy stays as it was',
+    async (_name, entries, chars) => {
+      // #given
+      const applied = tagLog(1, 0)
+      await refreshCopy(copy, PERSON, pagesOf(applied))
+      const before = await copyState()
+
+      // #when
+      const log = [...applied, ...tagLog(entries, chars, 1)]
+      const refreshed = refreshCopy(copy, PERSON, pagesOf(log))
+
+      // #then
+      await expect(refreshed).rejects.toBeInstanceOf(HistoryTooLongError)
+      expect(await count(copy, 'tags')).toBe(1)
+      expect(await copyState()).toEqual(before)
+    },
+  )
+
+  it.each(OVER_LIMIT)(
+    'is refused over the limit of %s when the copy is made',
+    async (_name, entries, chars) => {
+      // #when
+      const refreshed = refreshCopy(copy, PERSON, pagesOf(tagLog(entries, chars)))
+
+      // #then
+      await expect(refreshed).rejects.toBeInstanceOf(HistoryTooLongError)
+      expect(await count(copy, 'tags')).toBe(0)
+      expect(await count(copy, "copy_state WHERE key = 'cursor'")).toBe(0)
+    },
+  )
+
+  it('is read no further than the page that passes the limit of entries', async () => {
+    // #given
+    const readPage = pagesOf(tagLog(MAX_NEW_ENTRIES + 3 * PAGE_SIZE, 0))
+
+    // #when
+    await expect(refreshCopy(copy, PERSON, readPage)).rejects.toThrow(HistoryTooLongError)
+
+    // #then
+    expect(readPage).toHaveBeenCalledTimes(MAX_NEW_ENTRIES / PAGE_SIZE + 1)
+  })
+
+  it('is read no further than the page that passes the limit of characters', async () => {
+    // #given
+    const readPage = pagesOf(tagLog(2 * LARGE_ENTRIES, 2 * MAX_NEW_CHARS), 1)
+
+    // #when
+    await expect(refreshCopy(copy, PERSON, readPage)).rejects.toThrow(HistoryTooLongError)
+
+    // #then
+    expect(readPage).toHaveBeenCalledTimes(LARGE_ENTRIES + 1)
+  })
+
+  it.each(AT_LIMIT)(
+    'is read at the limit of %s, and the copy still takes what comes later',
+    { timeout: 30_000 },
+    async (_name, entries, chars) => {
+      // #given
+      const log = tagLog(entries, chars)
+      await refreshCopy(copy, PERSON, pagesOf(log))
+      const atLimit = await count(copy, 'tags')
+
+      // #when
+      await refreshCopy(copy, PERSON, pagesOf([...log, ...tagLog(2, 0, entries)]))
+
+      // #then
+      expect([atLimit, await count(copy, 'tags')]).toEqual([entries, entries + 2])
+    },
+  )
 })
 
 describe('a copy with entries that failed to apply', () => {

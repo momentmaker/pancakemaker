@@ -19,6 +19,7 @@ import {
 import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import { appendToLog, type LogEntry } from '../lib/sync-log.js'
 import { createTestD1 } from '../test-d1.js'
 import { AiLedger } from './ai-ledger.js'
 import { listBatches, listChanges } from './batches.js'
@@ -143,6 +144,37 @@ describe('AiLedger', () => {
       name: 'InvalidFilterError',
       message: 'from must be a date like 2026-01-31',
     })
+  })
+
+  it('says that a history is too long to read, and keeps the copy it has', async () => {
+    // #given
+    await addCoffee()
+    await expenseCount()
+    const entries = Array.from(
+      { length: 16 },
+      (_, index): LogEntry => ({
+        id: `long-${index}`,
+        table_name: 'tags',
+        record_id: `tag-${index}`,
+        action: 'create',
+        payload: JSON.stringify({ id: `tag-${index}`, name: 'x'.repeat(1_000_000) }),
+        local_timestamp: '2026-12-22T00:00:00.000Z',
+      }),
+    )
+    await d1.batch(appendToLog(d1, PERSON.id, entries, '2026-12-22T00:00:00.000Z'))
+
+    // #when
+    const overview = ledger.overview(PERSON)
+
+    // #then
+    await expect(overview).rejects.toMatchObject({
+      name: 'HistoryTooLongError',
+      message:
+        'This account has more history than an AI connection can read. Nothing was changed. The ' +
+        'person can still export their expenses in Pancakemaker, under Settings.',
+    })
+    expect(emptied).toBe(0)
+    expect(storage.sql.exec('SELECT COUNT(*) AS n FROM expenses').toArray()).toEqual([{ n: 1 }])
   })
 
   it('empties and rebuilds a copy made by another version of the rules', async () => {
