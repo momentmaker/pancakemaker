@@ -21,6 +21,7 @@ const PDF = new TextEncoder().encode('%PDF-1.7\n%test')
 const MEGABYTE = 1024 * 1024
 const NOT_ON_SERVER =
   'The file isn’t on the server yet. The device that added it still has to upload it.'
+const NOT_AVAILABLE = 'The file isn’t available on the server.'
 
 const DETAILS: ReceiptDetails = {
   id: ID,
@@ -309,7 +310,7 @@ describe('get_receipt', () => {
   it.each([
     ['image/jpeg', JPEG],
     ['application/pdf', PDF],
-  ])('says so when an upload of %s did not finish', async (contentType, bytes) => {
+  ])('says so when a stored %s is missing', async (contentType, bytes) => {
     // #given
     copy.receipt.mockResolvedValue(DETAILS)
     await addFile(ai, 'user-1', ID, contentType, bytes)
@@ -318,7 +319,19 @@ describe('get_receipt', () => {
     // #then
     expect(firstJson(await call('get_receipt', { id: ID }))).toMatchObject({
       file_link: null,
-      note: NOT_ON_SERVER,
+      note: NOT_AVAILABLE,
+    })
+  })
+
+  it('says so when the server keeps no receipts', async () => {
+    // #given
+    copy.receipt.mockResolvedValue(DETAILS)
+    ai.env.RECEIPTS = undefined
+
+    // #then
+    expect(firstJson(await call('get_receipt', { id: ID }))).toMatchObject({
+      file_link: null,
+      note: NOT_AVAILABLE,
     })
   })
 
@@ -338,9 +351,9 @@ describe('get_receipt', () => {
   })
 
   it.each([
-    ['another person’s file', 'user-2', null],
-    ['a removed file', 'user-1', '2026-10-06T00:00:00.000Z'],
-  ])('never returns %s', async (_kind, owner, deletedAt) => {
+    ['another person’s file', 'user-2', null, NOT_ON_SERVER],
+    ['a removed file', 'user-1', '2026-10-06T00:00:00.000Z', NOT_AVAILABLE],
+  ])('never returns %s', async (_kind, owner, deletedAt, note) => {
     // #given
     copy.receipt.mockResolvedValue(DETAILS)
     await addFile(ai, owner, ID, 'image/jpeg', JPEG)
@@ -350,7 +363,7 @@ describe('get_receipt', () => {
     const result = await call('get_receipt', { id: ID })
 
     // #then
-    expect(firstJson(result)).toMatchObject({ file_link: null })
+    expect(firstJson(result)).toMatchObject({ file_link: null, note })
     expect(images(result)).toEqual([])
   })
 })

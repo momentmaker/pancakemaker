@@ -188,6 +188,62 @@ describe('searchExpenses', () => {
     expect(underscore).toEqual(['snake_case book'])
   })
 
+  describe('by words in the text', () => {
+    beforeEach(async () => {
+      await add({ description: 'Coffee at Corner Cafe' })
+      await add({ description: 'CAFÉ NOIR' })
+      await add({ description: 'Études de Chopin' })
+      await add({ description: 'Éléphant bleu' })
+    })
+
+    it.each<[string, string, string[]]>([
+      ['two words with others between them', 'coffee cafe', ['Coffee at Corner Cafe']],
+      ['words in another order', 'cafe corner coffee', ['Coffee at Corner Cafe']],
+      ['a word inside a longer one', 'orne', ['Coffee at Corner Cafe']],
+      ['words with extra spaces', '  corner   cafe ', ['Coffee at Corner Cafe']],
+      ['a word that is missing', 'coffee tea', []],
+      ['an accent written as a capital', 'café', ['CAFÉ NOIR']],
+      ['a capital accent at the start', 'études', ['Études de Chopin']],
+      ['a word with both kinds of accent, as written', 'Éléphant', ['Éléphant bleu']],
+      ['% beside a letter', 'c%e', []],
+      ['_ beside a letter', 'c_fe', []],
+    ])('handles %s', async (_name, text, expected) => {
+      expect(await found({ text })).toEqual(expected)
+    })
+
+    it('takes only spaces as no text', async () => {
+      expect(await found({ text: '   ' })).toHaveLength(8)
+    })
+
+    it('takes 20 words together with every other filter', async () => {
+      // #when
+      const page = await searchExpenses(db, {
+        text: Array(20).fill('Éa').join(' '),
+        from: '2026-01-01',
+        to: '2026-12-31',
+        minAmount: '1',
+        maxAmount: '2',
+        currency: 'USD',
+        categoryId: 'c',
+        panelId: 'p',
+        route: 'personal',
+        tag: 'trip',
+        hasReceipt: true,
+        cursor: '2026-10-05|x',
+      })
+
+      // #then
+      expect(page.expenses).toEqual([])
+    })
+
+    it('refuses more than 20 words', async () => {
+      await expect(found({ text: Array(21).fill('a').join(' ') })).rejects.toMatchObject({
+        name: 'InvalidFilterError',
+        message: 'text can have at most 20 words',
+      })
+    })
+  })
+
   it('describes an expense', async () => {
     // #given
     const saved = await add({ description: 'Beans +Zeta +alpha', amount: 123450 }, 'business')
@@ -283,6 +339,8 @@ describe('searchExpenses', () => {
 
     // #then
     expect(await found()).toHaveLength(4)
+    const { groups } = await getTotals(db, { groupBy: 'route' })
+    expect(groups.reduce((sum, group) => sum + group.count, 0)).toBe(4)
   })
 
   it('finds a receipt on a generated charge by its series and date', async () => {

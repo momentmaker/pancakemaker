@@ -104,22 +104,42 @@ async function countCall(db: D1Database, userId: string, now: Date): Promise<boo
   return row !== null
 }
 
+async function liveAccess(
+  db: D1Database,
+  userId: string,
+  id: string,
+  now: Date,
+): Promise<AiAccess | null> {
+  const row = await db
+    .prepare(`SELECT access FROM ai_connections WHERE id = ? AND user_id = ? AND ${IS_LIVE}`)
+    .bind(id, userId, idleCutoff(now))
+    .first<{ access: AiAccess }>()
+  return row?.access ?? null
+}
+
+/** Only looks: unlike startCall, it counts nothing. */
+export async function isConnected(
+  db: D1Database,
+  userId: string,
+  id: string,
+  now: Date,
+): Promise<boolean> {
+  return (await liveAccess(db, userId, id, now)) !== null
+}
+
 export async function startCall(
   db: D1Database,
   userId: string,
   connectionId: string,
   now: Date,
 ): Promise<{ status: 'ok'; access: AiAccess } | { status: 'disconnected' | 'limit' }> {
-  const connection = await db
-    .prepare(`SELECT access FROM ai_connections WHERE id = ? AND user_id = ? AND ${IS_LIVE}`)
-    .bind(connectionId, userId, idleCutoff(now))
-    .first<{ access: AiAccess }>()
-  if (!connection) return { status: 'disconnected' }
+  const access = await liveAccess(db, userId, connectionId, now)
+  if (!access) return { status: 'disconnected' }
   if (!(await countCall(db, userId, now))) return { status: 'limit' }
 
   await db
     .prepare('UPDATE ai_connections SET last_used_at = ? WHERE id = ?')
     .bind(now.toISOString(), connectionId)
     .run()
-  return { status: 'ok', access: connection.access }
+  return { status: 'ok', access }
 }

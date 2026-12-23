@@ -1,5 +1,7 @@
+import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_URL, createTestAi, type TestAi } from './ai/test-mcp.js'
+import { API_URL, addPerson, createTestAi, type TestAi } from './ai/test-mcp.js'
+import { createAuthToken } from './lib/auth-code.js'
 import type { Bindings } from './types.js'
 import worker from './worker.js'
 
@@ -54,16 +56,19 @@ const context = (): ExecutionContext =>
 const send = (path: string, init: RequestInit = {}, env: Partial<Bindings> = {}) =>
   worker.fetch(new Request(`${API_URL}${path}`, init), { ...ai.env, ...env }, context())
 
-const register = (env: Partial<Bindings> = {}) =>
+const register = (env: Partial<Bindings> = {}, headers: Record<string, string> = {}) =>
   send(
     '/oauth/register',
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': IP },
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': IP, ...headers },
       body: REGISTRATION,
     },
     env,
   )
+
+const failing = (message: string) =>
+  new Proxy({}, { get: () => () => Promise.reject(new Error(message)) })
 
 describe('the Worker without the AI connection', () => {
   describe.each(['AI_LEDGER', 'OAUTH_KV', 'API_URL'])('when %s is missing', (missing) => {
@@ -159,14 +164,174 @@ describe('the Worker with the AI connection', () => {
     ])
     expect(kv.size).toBe(0)
   })
+
+  it('lets a website read that it registered too often and when to try again', async () => {
+    // #given
+    const origin = { Origin: 'https://ai.example.com' }
+    const shared = (res: Response) =>
+      [...res.headers].filter(([name]) => name === 'vary' || name.startsWith('access-control-'))
+    const accepted = await register({}, origin)
+
+    // #when
+    const refused = await register(
+      { SIGN_IN_LIMITER: { limit: async () => ({ success: false }) } },
+      origin,
+    )
+
+    // #then
+    expect([refused.status, refused.headers.get('Retry-After')]).toEqual([429, '60'])
+    expect(shared(accepted)).not.toEqual([])
+    expect(shared(refused)).toEqual(shared(accepted))
+  })
+})
+
+describe('tokens of a connection', () => {
+  const EMAIL = 'user-1@example.com'
+  const CALLBACK = 'https://ai.example.com/callback'
+  let clientId: string
+
+  const exchange = (fields: Record<string, string>, env: Partial<Bindings> = {}) =>
+    send(
+      '/oauth/token',
+      { method: 'POST', body: new URLSearchParams({ client_id: clientId, ...fields }) },
+      env,
+    )
+
+  const refresh = (token: string, env: Partial<Bindings> = {}) =>
+    exchange({ grant_type: 'refresh_token', refresh_token: token }, env)
+
+  async function approve(): Promise<Record<string, string>> {
+    const verifier = randomBytes(32).toString('base64url')
+    const query = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: CALLBACK,
+      scope: 'read',
+      state: 'state-1',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+    })
+    const page = await send(`/authorize?${query}`)
+    const html = await page.text()
+    const field = (name: string) =>
+      (html.match(new RegExp(`name="${name}" value="([^"]*)"`))?.[1] ?? '').replaceAll('&amp;', '&')
+    const signIn = await createAuthToken(ai.db, EMAIL, 15, 10)
+    const approved = await send('/authorize', {
+      method: 'POST',
+      headers: { Cookie: page.headers.get('Set-Cookie')?.split(';')[0] ?? '' },
+      body: new URLSearchParams({
+        handle: field('handle'),
+        query: field('query'),
+        decision: 'connect',
+        access: 'read',
+        email: EMAIL,
+        code: signIn?.code ?? '',
+      }),
+    })
+    const code = new URL(approved.headers.get('Location') ?? '').searchParams.get('code') ?? ''
+    return {
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      redirect_uri: CALLBACK,
+    }
+  }
+
+  async function connect(): Promise<string> {
+    const res = await exchange(await approve())
+    return ((await res.json()) as { refresh_token: string }).refresh_token
+  }
+
+  const brokenDb = {
+    prepare: () => ({ bind: () => failing('D1 is unavailable') }),
+  } as unknown as D1Database
+
+  const endInD1 = () =>
+    ai.db
+      .prepare('UPDATE ai_connections SET disconnected_at = ?')
+      .bind('2026-01-01T00:00:00.000Z')
+      .run()
+
+  const grants = () => [...kv.keys()].filter((key) => key.startsWith('grant:'))
+
+  beforeEach(async () => {
+    await addPerson(ai.db, 'user-1')
+    clientId = ((await (await register()).json()) as { client_id: string }).client_id
+  })
+
+  it('are renewed while it is live, without counting as a call', async () => {
+    // #given
+    const token = await connect()
+
+    // #when
+    const res = await refresh(token)
+
+    // #then
+    expect(res.status).toBe(200)
+    const calls = await ai.db.prepare('SELECT * FROM ai_usage').bind().all()
+    const used = await ai.db.prepare('SELECT last_used_at FROM ai_connections').bind().all()
+    expect([calls.results, used.results]).toEqual([[], [{ last_used_at: null }]])
+  })
+
+  it('are refused for good once it ended', async () => {
+    // #given
+    const token = await connect()
+    await endInD1()
+
+    // #when
+    const res = await refresh(token)
+
+    // #then
+    expect([res.status, await res.json()]).toMatchObject([400, { error: 'invalid_grant' }])
+    expect(grants()).toEqual([])
+  })
+
+  it('are not given out when it ended before the app collected them', async () => {
+    // #given
+    const code = await approve()
+    await endInD1()
+
+    // #when
+    const res = await exchange(code)
+
+    // #then
+    expect([res.status, await res.json()]).toMatchObject([400, { error: 'invalid_grant' }])
+  })
+
+  it('can be renewed again after the database failed', async () => {
+    // #given
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const token = await connect()
+
+    // #when
+    const failed = await refresh(token, { DB: brokenDb })
+
+    // #then
+    expect([failed.status, await failed.json()]).toMatchObject([
+      503,
+      { error: 'temporarily_unavailable' },
+    ])
+    expect(failed.headers.get('Retry-After')).toBe('60')
+    expect(log.mock.calls).toEqual([['Checking an AI connection failed', { error: 'Error' }]])
+    expect((await refresh(token)).status).toBe(200)
+  })
+
+  it('can still be collected after the database failed', async () => {
+    // #given
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const code = await approve()
+
+    // #when
+    await exchange(code, { DB: brokenDb })
+
+    // #then
+    expect((await exchange(code)).status).toBe(200)
+  })
 })
 
 describe('the daily schedule', () => {
   const run = (env: Partial<Bindings> = {}) =>
     worker.scheduled({} as ScheduledController, { ...ai.env, ...env })
-
-  const failing = (message: string) =>
-    new Proxy({}, { get: () => () => Promise.reject(new Error(message)) })
 
   beforeEach(async () => {
     kv.set(
@@ -225,6 +390,20 @@ describe('the daily schedule', () => {
     // #then
     await expect(result).rejects.toThrow('R2 is unavailable')
     expect(kv.has('grant:user-1:old')).toBe(false)
+  })
+
+  it('reports both errors when both clean-ups fail', async () => {
+    // #when
+    const result = run({
+      OAUTH_KV: failing('KV is unavailable') as KVNamespace,
+      RECEIPTS: failing('R2 is unavailable') as R2Bucket,
+    })
+
+    // #then
+    await expect(result).rejects.toMatchObject({
+      message: 'Error: R2 is unavailable; Error: KV is unavailable',
+      errors: [new Error('R2 is unavailable'), new Error('KV is unavailable')],
+    })
   })
 
   it('leaves AI access alone when the AI connection is off', async () => {

@@ -9,6 +9,8 @@ import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 export const DEFAULT_LIMIT = 50
 // The tags and receipts of a page of expenses are looked up with one bound value per expense.
 export const MAX_LIMIT = 100
+// A Durable Object query takes at most 100 values, and a word can need three.
+export const MAX_WORDS = 20
 
 type RouteType = 'personal' | 'business'
 type Recurrence = 'monthly' | 'annual'
@@ -312,6 +314,24 @@ export async function getOverview(db: Database): Promise<Overview> {
   }
 }
 
+const asciiLower = (text: string): string =>
+  text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+
+// SQLite's LOWER changes only A-Z, so accented letters are looked for in each case.
+function wordCondition(word: string): Condition {
+  const forms = [...new Set([word, word.toLowerCase(), word.toUpperCase()].map(asciiLower))]
+  const contains = forms.map(() => "INSTR(LOWER(COALESCE(e.description, '')), ?) > 0")
+  return [word, `(${contains.join(' OR ')})`, forms]
+}
+
+function textConditions(text: string | undefined): Condition[] {
+  const words = (text ?? '').split(/\s+/).filter((word) => word !== '')
+  if (words.length > MAX_WORDS) {
+    throw new InvalidFilterError(`text can have at most ${MAX_WORDS} words`)
+  }
+  return words.map(wordCondition)
+}
+
 type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipts'> & {
   amount: number
   recurring: number
@@ -326,7 +346,7 @@ function searchConditions(filter: ExpenseFilter): Condition[] {
   return [
     [from, 'e.date >= ?'],
     [to, 'e.date <= ?'],
-    [given(filter.text), "INSTR(LOWER(COALESCE(e.description, '')), LOWER(?)) > 0"],
+    ...textConditions(filter.text),
     [minAmount, 'e.amount >= ?'],
     [maxAmount, 'e.amount <= ?'],
     [given(filter.currency)?.toUpperCase(), 'e.currency = ?'],
