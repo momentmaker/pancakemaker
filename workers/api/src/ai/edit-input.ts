@@ -65,6 +65,13 @@ export function readTags(values: string[], problems: Problem[]): string[] {
       message: `A tag is one word of up to ${MAX_TAG_LENGTH} characters, and an expense can have up to ${MAX_TAGS}`,
     })
   }
+  // An exported tag starts with +, as a formula can.
+  if (tags.some((tag) => /[()"=|!]/.test(tag))) {
+    problems.push({
+      message:
+        'A tag can’t contain ( ) " = | or !, because a spreadsheet could read an exported tag as a formula',
+    })
+  }
   return tags
 }
 

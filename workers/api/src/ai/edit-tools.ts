@@ -97,7 +97,7 @@ const additionsInput = z.strictObject({
         .array(z.string())
         .optional()
         .describe(
-          `Only tags the person asked for: up to ${MAX_TAGS} of one word each, with or without the +.`,
+          `Only tags the person asked for: up to ${MAX_TAGS} of one word each, with or without the +, and without ( ) " = | or !.`,
         ),
       external_id: z
         .string()
@@ -152,7 +152,7 @@ const changesInput = z.strictObject({
         .array(z.string())
         .optional()
         .describe(
-          `Replaces all tags of the expense, up to ${MAX_TAGS}. An empty list removes them.`,
+          `Replaces all tags of the expense, up to ${MAX_TAGS}, as in add_expenses. An empty list removes them.`,
         ),
     }),
   ),

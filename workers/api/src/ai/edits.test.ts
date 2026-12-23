@@ -326,6 +326,21 @@ describe('planAdditions', () => {
     ])
   })
 
+  it.each(['(', ')', '"', '=', '|', '!'])('refuses a tag with %s', async (character) => {
+    // #then
+    expect(messages(await adding([coffee({ tags: ['work', `a${character}b`] })]))).toEqual([
+      'A tag can’t contain ( ) " = | or !, because a spreadsheet could read an exported tag as a formula',
+    ])
+  })
+
+  it('takes other characters in a tag', async () => {
+    // #when
+    const result = await adding([coffee({ tags: ['café', 'a+b', 'r&d', "o'clock", '50%'] })])
+
+    // #then
+    expect(result.changes[0].after?.tags).toHaveLength(5)
+  })
+
   it('says what is wrong with a given panel', async () => {
     // #given
     const archived = await createPanel(db, personal.routeId, 'Old Wallet', 'USD', 7)

@@ -71,6 +71,13 @@ describe('formatCSV', () => {
     expect(applyCsvMapping(csv, mapping!).transactions[0].description).toBe(description)
   })
 
+  it('keeps formula-like categories and panels in text cells', () => {
+    const csv = formatCSV([{ ...rows[0], category: '=1+2', panel: '@Daily' }])
+    expect(csv.split('\n')[1]).toBe(
+      '2026-01-15,15.00,USD,"\t=1+2","\t@Daily",personal,Gym membership,',
+    )
+  })
+
   it('returns only header for empty rows', () => {
     const csv = formatCSV([])
     expect(csv).toBe('Date,Amount,Currency,Category,Panel,Type,Description,Tags')
@@ -127,6 +134,15 @@ describe('formatTaxEnvelope', () => {
   it('marks why a personal expense was included', () => {
     const csv = formatTaxEnvelope(envelopeRows, {})
     expect(csv).toContain('Personal +deductible,phone bill')
+  })
+
+  it('keeps formula-like categories and panels in text cells, in the summary too', () => {
+    const csv = formatTaxEnvelope(
+      [{ ...business('=1+2', 500, '2026-01-20'), panel: '-Daily', description: 'Train' }],
+      {},
+    )
+    expect(csv).toContain('\n"\t=1+2",1,5.00,USD\n')
+    expect(csv).toContain('\n2026-01-20,5.00,USD,"\t=1+2","\t-Daily",Business,Train,')
   })
 
   it('quotes formula-like descriptions as text in the itemized CSV', () => {

@@ -20,8 +20,8 @@ function escapeCSVField(value: string): string {
   return value
 }
 
-function escapeCSVDescription(value: string): string {
-  // A leading tab inside a quoted cell keeps formula-like descriptions as text in Excel.
+function escapeCSVText(value: string): string {
+  // A leading tab inside a quoted cell keeps formula-like text as text in Excel.
   return escapeCSVField(/^\s*[=+\-@＝＋－＠]/u.test(value) ? `\t${value}` : value)
 }
 
@@ -33,10 +33,10 @@ export function formatCSV(rows: ExportRow[]): string {
         row.date,
         (row.amount / 100).toFixed(2),
         row.currency,
-        escapeCSVField(row.category),
-        escapeCSVField(row.panel),
+        escapeCSVText(row.category),
+        escapeCSVText(row.panel),
         row.route_type,
-        escapeCSVDescription(row.description),
+        escapeCSVText(row.description),
         escapeCSVField(row.tags),
       ].join(','),
     )
@@ -92,7 +92,7 @@ export function formatTaxEnvelope(rows: ExportRow[], range: ExportRange): string
     '',
     'Category,Expenses,Total,Currency',
     ...summary.map((t) =>
-      [escapeCSVField(t.category), t.count, (t.amount / 100).toFixed(2), t.currency].join(','),
+      [escapeCSVText(t.category), t.count, (t.amount / 100).toFixed(2), t.currency].join(','),
     ),
     '',
     'Date,Amount,Currency,Category,Panel,Source,Description,Tags',
@@ -101,10 +101,10 @@ export function formatTaxEnvelope(rows: ExportRow[], range: ExportRange): string
         row.date,
         (row.amount / 100).toFixed(2),
         row.currency,
-        escapeCSVField(row.category),
-        escapeCSVField(row.panel),
+        escapeCSVText(row.category),
+        escapeCSVText(row.panel),
         row.route_type === 'business' ? 'Business' : 'Personal +deductible',
-        escapeCSVDescription(row.description),
+        escapeCSVText(row.description),
         escapeCSVField(row.tags),
       ].join(','),
     ),
