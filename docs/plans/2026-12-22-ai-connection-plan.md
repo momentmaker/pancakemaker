@@ -832,7 +832,7 @@ The copy never holds a change the log doesn't. This replaces the spec's "the cop
 
 - A change is stored per expense or category, not per database row. A snapshot holds the values, the category and panel names, the tags and the receipts, so undo and the activity screen use the same record.
 - Every edit answers with one shape, `EditResult`. It has a `status`, because a list called `saved` would mislead an AI that asked for a preview.
-- An expense removed by Undo can be added again with the same `external_id`. One the person deleted can't.
+- An expense removed by Undo can be added again with the same `external_id`. One that was deleted can't, whoever deleted it.
 - Possible duplicates aren't looked for among the items of one call or one batch. Two equal coffees in one bank export are both real.
 - A batch holds at most 1,000 changes, so Undo fits in one write.
 - Undo doesn't count toward the 2,000 changes a day.
@@ -1169,7 +1169,7 @@ export interface EditResult {
   status: 'saved' | 'preview' | 'nothing_saved'
   batch: string | null
   changes: (ChangeView & { item: number })[]
-  skipped: { item: number; id: string; reason: 'already_added' | 'deleted_by_person' | 'no_change' }[]
+  skipped: { item: number; id: string; reason: 'already_added' | 'deleted' | 'no_change' }[]
   possible_duplicates: { item: number; existing: ExpenseView[] }[]
   problems: { item: number; message: string; current?: ExpenseView }[]
 }
@@ -1209,7 +1209,7 @@ All problems in a call are collected, and any problem or possible duplicate mean
 - [ ] **Step 1: Write the failing tests** with a real device, copy and test D1. For each edit: the result, what a second device holds after a sync, and that a preview gives the same changes and leaves D1 and the copy as they were. Then each rule above, and:
   1. The panel is chosen as the receipt form does it, in the expense's currency.
   2. A category in the other route without a panel moves a one-time expense to that route's panel.
-  3. `external_id`: the same one again is `already_added`; after the person deleted it, `deleted_by_person`; after an undo, it's added again with the new values and only its new tags; another person's ID for it is different.
+  3. `external_id`: the same one again is `already_added`; after the person deleted it, `deleted`; after an undo, it's added again with the new values and only its new tags; another person's ID for it is different.
   4. Possible duplicates: same currency and amount 5 days apart is one, 6 days apart isn't; another currency isn't; a deleted expense isn't; two equal items in one call aren't; one added earlier in the same batch isn't; `allow_duplicate` adds it.
   5. Tags: `tags: []` removes all, leaving them out keeps them, and `+` in a description stays there.
   6. One charge of a series: its amount can change, its date can't, and it can be deleted.
