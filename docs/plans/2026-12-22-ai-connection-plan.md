@@ -1770,7 +1770,7 @@ What was looked up before writing the steps:
 
 - A Durable Object has "the same per invocation CPU limits as any Workers do". That is 10 ms on Cloudflare's free plan and 30 seconds by default on the paid one. Making a copy from 3,000 entries took about 100 ms in the trial run. The spec said the AI connection works on the free plan. Nobody has tried that, so the guides say it may need the paid plan.
 - A first install learns its `workers.dev` address only from its first deploy, but the AI connection needs that address in the config. So setup deploys twice in that case.
-- Removing the `AiLedger` export or its migration after it was deployed makes Cloudflare refuse the deploy or lose the class's data. Turning the AI connection off takes away the KV binding and nothing else.
+- The first deploy of this version creates the `AiLedger` class, with or without the AI connection turned on, because `workers/api/wrangler.toml` always has its binding and its migration. Cloudflare's docs say that a Worker [can't be rolled back](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings) to a version from before such a change, and that deleting a class deletes its data. So the `AiLedger` export, the binding and the migration stay. Turning the AI connection off takes away the KV binding and nothing else.
 
 ### Task 27: Limit the log a copy reads, and report the AI connection in `/health`
 
@@ -1884,11 +1884,11 @@ What was looked up before writing the steps:
 
 Only after parts 1 to 5 are merged, and each step with the user's yes.
 
-- [ ] **Step 1:** Ask before creating the `OAUTH_KV` namespace. Put its ID in `workers/api/wrangler.toml` (it isn't a secret).
+- [ ] **Step 1:** Ask before creating the `OAUTH_KV` namespace. Put its ID in `workers/api/wrangler.toml` (it isn't a secret). Before the tag, check that the deploy workflow's Cloudflare token (`CLOUDFLARE_API_TOKEN`) is allowed to use KV: `Workers KV Storage`, `Edit`. This is its first deploy with a KV binding, and people have had such deploys refused with `kv bindings require kv write perms`.
 - [ ] **Step 2:** Release with the project's `release` skill. Add this to the notes:
 
-> **Turning the AI connection off.** Remove the `OAUTH_KV` binding from `workers/api/wrangler.toml` and deploy. The Settings card disappears and connected apps stop working. Expenses and receipts stay. On a self-hosted copy, run `npm run setup -- --without-ai`.
+> **Turning the AI connection off.** Remove the `OAUTH_KV` binding from `workers/api/wrangler.toml` and deploy. The Settings card disappears and connected apps stop working. **AI activity** and its **Undo** are hidden while it is off, so undo first what you don't want to keep. Expenses and receipts stay. The connections return when the binding to the same namespace is restored, except those that went unused for 90 days. On a self-hosted copy, run `npm run setup -- --without-ai`.
 >
-> **Going back to an older version.** Once this version has been deployed with the AI connection, a revert must keep the `AiLedger` export in `workers/api/src/worker.ts`, its binding and its `[[migrations]]` entry. Cloudflare refuses a deploy without them.
+> **Going back to an older version.** Once this version has been deployed, with or without the AI connection turned on, it can't be rolled back to an earlier one. The first deploy creates the `AiLedger` class, and Cloudflare [doesn't allow a rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings) past that. A revert has to keep the `AiLedger` export in `workers/api/src/worker.ts`, and its binding and `[[migrations]]` entry in `workers/api/wrangler.toml` must stay as they are. A self-hosted copy gets the class only once the AI connection has been turned on there.
 
 - [ ] **Step 3:** A read-only connection to the live site, then one small edit and its undo, then the Wave move with the user's answer to its summary.
