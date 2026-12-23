@@ -113,6 +113,10 @@ const comeBackToThePage = (): void => {
   fireEvent(document, new Event('visibilitychange'))
 }
 
+const comeBackOnline = (): void => {
+  fireEvent(window, new Event('online'))
+}
+
 const settled = (): Promise<void> => act(() => new Promise((done) => setTimeout(done, 0)))
 
 async function askToDisconnect(name = 'Example AI'): Promise<HTMLElement> {
@@ -277,6 +281,36 @@ describe('AiConnectionCard reloading', () => {
     expect(await screen.findByText('Example AI')).toBeInTheDocument()
   })
 
+  it('appears when the browser comes back online', async () => {
+    // #given
+    server.list = offline
+    renderCard()
+    await settled()
+    server.list = listing(connection())
+
+    // #when
+    comeBackOnline()
+
+    // #then
+    expect(await screen.findByText('Example AI')).toBeInTheDocument()
+  })
+
+  it('stops loading once it is gone', async () => {
+    // #given
+    renderCard()
+    await screen.findByText('Example AI')
+    cleanup()
+    const { listRequests } = server
+
+    // #when
+    comeBackOnline()
+    comeBackToThePage()
+    await settled()
+
+    // #then
+    expect(server.listRequests).toBe(listRequests)
+  })
+
   it('keeps the card when a later load fails', async () => {
     // #given
     renderCard()
@@ -355,17 +389,47 @@ describe('AiConnectionCard address', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
 
     // #when
-    await act(() => vi.advanceTimersByTimeAsync(2000))
+    await act(() => vi.advanceTimersByTimeAsync(1999))
+
+    // #then
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
+
+    // #when
+    await act(() => vi.advanceTimersByTimeAsync(1))
 
     // #then
     expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
   })
 
-  it('says to select the address when copying fails', async () => {
+  it('starts the two seconds again when copied again', async () => {
     // #given
-    useClipboard(async () => {
-      throw new Error('Not allowed')
-    })
+    useClipboard(async () => {})
+    renderCard()
+    const copy = await screen.findByRole('button', { name: 'Copy' })
+    vi.useFakeTimers()
+    await act(async () => fireEvent.click(copy))
+    await act(() => vi.advanceTimersByTimeAsync(1500))
+
+    // #when
+    await act(async () => fireEvent.click(copy))
+    await act(() => vi.advanceTimersByTimeAsync(1999))
+
+    // #then
+    expect(copy).toHaveTextContent('Copied')
+
+    // #when
+    await act(() => vi.advanceTimersByTimeAsync(1))
+
+    // #then
+    expect(copy).toHaveTextContent('Copy')
+  })
+
+  it.each([
+    ['is refused', () => useClipboard(() => Promise.reject(new Error('Not allowed')))],
+    ['isn’t offered by the browser', () => Reflect.deleteProperty(navigator, 'clipboard')],
+  ])('says to select the address when copying %s', async (_name, prepare) => {
+    // #given
+    prepare()
     renderCard()
 
     // #when
@@ -495,6 +559,34 @@ describe('AiConnectionCard connections', () => {
     expect(await screen.findByText('No AI apps connected yet.')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(server.removed).toEqual(['one'])
+  })
+
+  it('moves focus to the card’s heading once disconnected', async () => {
+    // #given
+    renderCard()
+    const dialog = await askToDisconnect()
+
+    // #when
+    press(dialog, 'Disconnect')
+    await screen.findByText('No AI apps connected yet.')
+
+    // #then
+    expect(title()).toHaveFocus()
+  })
+
+  it('shows signed out when disconnecting finds the sign-in rejected', async () => {
+    // #given
+    renderCard()
+    await screen.findByText('sync synced')
+    const dialog = await askToDisconnect()
+    server.sync.rejectedPaths = ['/ai/connections/one', '/auth/refresh', '/sync/push', '/sync/pull']
+
+    // #when
+    press(dialog, 'Disconnect')
+
+    // #then
+    expect(await screen.findByText('sync signed-out')).toBeInTheDocument()
+    expect(title()).toBeNull()
   })
 
   it('disables the buttons while disconnecting', async () => {

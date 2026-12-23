@@ -23,20 +23,21 @@ const formatDay = (iso: string): string =>
   new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
 function Address({ address }: { address: string }): ReactNode {
-  const [result, setResult] = useState<'idle' | 'copied' | 'failed'>('idle')
+  // An object, so that copying again is a new result and starts the time again.
+  const [result, setResult] = useState<{ status: 'idle' | 'copied' | 'failed' }>({ status: 'idle' })
 
   useEffect(() => {
-    if (result !== 'copied') return
-    const timer = setTimeout(() => setResult('idle'), COPIED_MS)
+    if (result.status !== 'copied') return
+    const timer = setTimeout(() => setResult({ status: 'idle' }), COPIED_MS)
     return () => clearTimeout(timer)
   }, [result])
 
   async function copy(): Promise<void> {
     try {
       await navigator.clipboard.writeText(address)
-      setResult('copied')
+      setResult({ status: 'copied' })
     } catch {
-      setResult('failed')
+      setResult({ status: 'failed' })
     }
   }
 
@@ -47,13 +48,13 @@ function Address({ address }: { address: string }): ReactNode {
           {address}
         </code>
         <Button variant="secondary" className={TOUCH_TARGET} onClick={() => void copy()}>
-          {result === 'copied' ? 'Copied' : 'Copy'}
+          {result.status === 'copied' ? 'Copied' : 'Copy'}
         </Button>
       </div>
       <span role="status" className="sr-only">
-        {result === 'copied' ? 'Copied' : ''}
+        {result.status === 'copied' ? 'Copied' : ''}
       </span>
-      {result === 'failed' && (
+      {result.status === 'failed' && (
         <p role="alert" className="mt-1 text-xs text-red-400">
           Couldn’t copy. Select the address instead.
         </p>
@@ -153,6 +154,8 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
   const { forceSync } = useSync()
   const [loaded, setLoaded] = useState<AiConnections | null>(null)
   const [asking, setAsking] = useState<AiConnection | null>(null)
+  const [disconnects, setDisconnects] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
   // A list answers for the moment it was asked for, so an older one must not replace a newer one.
   const asked = useRef(0)
   const outdated = useRef(0)
@@ -172,13 +175,23 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
   }, [email, signInRejected])
 
   useEffect(() => {
+    const reload = (): void => void load()
     const reloadWhenVisible = (): void => {
-      if (document.visibilityState === 'visible') void load()
+      if (document.visibilityState === 'visible') reload()
     }
-    void load()
+    reload()
     document.addEventListener('visibilitychange', reloadWhenVisible)
-    return () => document.removeEventListener('visibilitychange', reloadWhenVisible)
+    window.addEventListener('online', reload)
+    return () => {
+      document.removeEventListener('visibilitychange', reloadWhenVisible)
+      window.removeEventListener('online', reload)
+    }
   }, [load])
+
+  // The button that had focus went with its row. The heading can't take focus until the dialog has gone.
+  useEffect(() => {
+    if (disconnects > 0) heading.current?.focus()
+  }, [disconnects])
 
   if (!loaded) return null
 
@@ -195,11 +208,18 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
         },
     )
     closeDialog(id)
+    setDisconnects((count) => count + 1)
   }
 
   return (
     <Card className="mt-4">
-      <h2 className="font-mono text-sm font-semibold text-text-secondary">AI connection</h2>
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        className="font-mono text-sm font-semibold text-text-secondary focus-visible:outline-neon-cyan"
+      >
+        AI connection
+      </h2>
       <p className="mt-2 text-xs text-text-muted">
         Connect your own AI app, such as Claude, to ask about your expenses. Add this address in the
         app:
