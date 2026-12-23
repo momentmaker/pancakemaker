@@ -10,6 +10,7 @@ import {
 import { Link } from 'react-router-dom'
 import { formatAdded } from '@pancakemaker/ledger/format'
 import {
+  onlyStoppedWaiting,
   undoAiBatch,
   whatToDo,
   type AiBatch,
@@ -37,10 +38,6 @@ const countReceipts = (count: number): string => (count === 1 ? '1 receipt' : `$
 const waitingIn = (batch: AiBatch): number => batch.waiting_receipts ?? 0
 
 const onlyWaits = (batch: AiBatch): boolean => batch.not_undone === 0 && waitingIn(batch) > 0
-
-// The first undo sets the time, also when it kept every change and only ended the waiting.
-const onlyStoppedWaiting = (batch: AiBatch): boolean =>
-  batch.undone_at !== null && batch.not_undone === batch.changes
 
 interface UndoWords {
   title: string

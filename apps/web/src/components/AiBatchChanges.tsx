@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
-import { parseAmount } from '@pancakemaker/ledger/amount'
-import { formatCurrency } from '@pancakemaker/ledger/format'
 import { useFocusOnAdded } from '../hooks/useFocusOnAdded'
+import { formatAmount, formatDate, type Money } from '../lib/ai-values'
 import {
   getAiChanges,
   whatToDo,
@@ -18,28 +17,6 @@ import { LoadButton } from './LoadButton'
 const KIND_LABELS = { added: 'Added', changed: 'Changed', deleted: 'Deleted' } as const
 const RECEIPT_LABELS = { added: 'Added', changed: 'Changed', deleted: 'Removed' } as const
 const ROUTE_LABELS = { personal: 'Personal', business: 'Business' } as const
-
-function formatDate(date: string): string {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-}
-
-interface Money {
-  amount: string
-  currency: string | null
-}
-
-function formatAmount({ amount, currency }: Money): string {
-  if (currency === null) return amount
-  const isNegative = amount.startsWith('-')
-  const cents = parseAmount(isNegative ? amount.slice(1) : amount)
-  if (cents === null) return `${amount} ${currency}`
-  return formatCurrency(isNegative ? -cents : cents, currency)
-}
 
 // Some currencies are shown without decimals, which can hide a small change.
 function changedAmount(before: Money, after: Money): Omit<ChangedField, 'name'> {

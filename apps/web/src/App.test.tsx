@@ -33,6 +33,13 @@ describe('App routing', () => {
     expect(screen.getByRole('heading', { name: 'AI activity' })).toBeInTheDocument()
   })
 
+  it('renders the page for the receipts an AI read', () => {
+    renderWithProviders(<App />, '/receipts/from-ai/batch-1')
+    expect(
+      screen.getByRole('heading', { name: 'Add the receipts your AI read' }),
+    ).toBeInTheDocument()
+  })
+
   it('renders login at /auth/login', () => {
     renderWithProviders(<App />, '/auth/login')
     expect(screen.getByText('Send Magic Link')).toBeInTheDocument()

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AiBatchCard, type LoadedBatch } from '../components/AiBatchCard'
 import { EmptyState } from '../components/EmptyState'
@@ -6,6 +6,7 @@ import { LoadButton } from '../components/LoadButton'
 import { useAskAi } from '../hooks/useAskAi'
 import { useFocusOnAdded } from '../hooks/useFocusOnAdded'
 import { useLoadOnReturn } from '../hooks/useLoadOnReturn'
+import { useSignedInEmail } from '../hooks/useSignedInEmail'
 import { focusHeadingIfLost } from '../lib/focus'
 import {
   getAiBatches,
@@ -14,8 +15,7 @@ import {
   type AiBatchPage,
   type AiChangePage,
 } from '../sync/ai-api'
-import { getStoredToken, getStoredUserEmail, type ApiResult } from '../sync/api-client'
-import { useSync } from '../sync/SyncContext'
+import type { ApiResult } from '../sync/api-client'
 
 interface LoadedPage {
   batches: LoadedBatch[]
@@ -180,16 +180,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
 }
 
 export function AiActivity(): ReactNode {
-  // Signing in and out changes the sync status, which renders this again.
-  useSync()
-  const [, renderAgain] = useReducer((count: number) => count + 1, 0)
-  const email = getStoredToken() === null ? null : getStoredUserEmail()
-  const wasSignedIn = useRef(false)
-
-  useLayoutEffect(() => {
-    if (wasSignedIn.current && !email) focusHeadingIfLost()
-    wasSignedIn.current = email !== null
-  }, [email])
+  const { email, checkAgain } = useSignedInEmail()
 
   return (
     <div>
@@ -205,7 +196,7 @@ export function AiActivity(): ReactNode {
           <p className="mt-1 text-sm text-text-secondary">
             What your AI apps changed, newest first. You can undo it for 90 days.
           </p>
-          <SignedInAiActivity key={email} email={email} onAccountChanged={renderAgain} />
+          <SignedInAiActivity key={email} email={email} onAccountChanged={checkAgain} />
         </>
       ) : (
         <p className="mt-6 text-sm text-text-secondary">
