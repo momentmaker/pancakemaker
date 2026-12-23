@@ -12,6 +12,8 @@ const MAX_TAG_LENGTH = 50
 export const MAX_EXTERNAL_ID_LENGTH = 200
 export const MAX_NAME_LENGTH = 50
 export const MAX_SUMMARY_LENGTH = 200
+export const AMOUNT_FORMAT =
+  'in digits without commas, with a point before any decimals and at most two of them, like 12 or 12.50'
 
 export interface Problem {
   message: string
@@ -26,11 +28,11 @@ export function readDate(value: string, problems: Problem[]): string {
 }
 
 export function readAmount(value: string, problems: Problem[]): number {
-  const cents = parseAmount(value) ?? 0
-  if (cents <= 0)
-    problems.push({
-      message: 'amount must be more than 0, with a point and at most two decimals, like 12.50',
-    })
+  // An AI can mean 1.25 or 1250 by 1,250.
+  const cents = value.includes(',') ? 0 : (parseAmount(value) ?? 0)
+  if (cents <= 0) {
+    problems.push({ message: `amount must be more than 0, ${AMOUNT_FORMAT}` })
+  }
   return cents
 }
 

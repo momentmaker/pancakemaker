@@ -318,7 +318,7 @@ describe('editing', () => {
     it('adding', async () => {
       // #when
       const { changes } = await previewed((options) =>
-        add([coffee(), coffee({ external_id: 'bank-1', amount: '1,200', tags: [] })], options),
+        add([coffee(), coffee({ external_id: 'bank-1', amount: '1200', tags: [] })], options),
       )
 
       // #then

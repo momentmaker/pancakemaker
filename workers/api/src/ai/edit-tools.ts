@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { MAX_BATCH_CHANGES, UNDO_DAYS } from './batches.js'
 import { MAX_CHANGES_PER_DAY } from './connections.js'
 import {
+  AMOUNT_FORMAT,
   MAX_DESCRIPTION_LENGTH,
   MAX_EXTERNAL_ID_LENGTH,
   MAX_NAME_LENGTH,
@@ -59,7 +60,10 @@ const options = {
   preview: z
     .boolean()
     .optional()
-    .describe('true returns what would change and saves nothing. IDs and versions are null then.'),
+    .describe(
+      'true returns what would change and saves nothing. Every version is null then, and so is the ' +
+        'ID of what would be added.',
+    ),
 }
 
 const listOf = <T extends z.ZodType>(item: T) =>
@@ -73,9 +77,7 @@ const additionsInput = z.strictObject({
   items: listOf(
     z.strictObject({
       date: z.string().describe('Date like 2026-01-31.'),
-      amount: z
-        .string()
-        .describe('Greater than 0, with a point and at most two decimals, like 12.50.'),
+      amount: z.string().describe(`Greater than 0, ${AMOUNT_FORMAT}.`),
       currency: z.string().describe('Currency code it was paid in, like USD.'),
       category_id: z.string().describe('ID of a category from get_overview. It sets the route.'),
       panel_id: z
@@ -101,7 +103,8 @@ const additionsInput = z.strictObject({
         .describe(
           'ID of this expense in its source, such as a bank’s transaction ID, up to ' +
             `${MAX_EXTERNAL_ID_LENGTH} characters. Put the source’s name in it, like ` +
-            'example-bank-123. If the source has no ID, make one that will be the same next time.',
+            'example-bank-123. If the source has no ID, make one that is different for each ' +
+            'expense and the same next time, for example from the statement’s name and the line number.',
         ),
       allow_duplicate: z
         .boolean()
@@ -121,9 +124,7 @@ const changesInput = z.strictObject({
       amount: z
         .string()
         .optional()
-        .describe(
-          'New amount in the same currency, greater than 0, with a point and at most two decimals.',
-        ),
+        .describe(`New amount in the same currency, greater than 0, ${AMOUNT_FORMAT}.`),
       category_id: z
         .string()
         .optional()
@@ -168,9 +169,11 @@ const undoInput = z.strictObject({
 })
 
 const ITEMS =
-  'Everything in the call is saved or nothing is. status is nothing_saved when an item has a ' +
-  'problem, which problems explains, and also when every item was skipped. item is an item’s ' +
-  'place in the call, from 0. '
+  'If an item has a problem, nothing in the call is saved: status is nothing_saved, and problems ' +
+  'says why. item is an item’s place in the call, from 0. '
+
+const SKIPS =
+  'Skipped items don’t stop the others, but if all are skipped, status is nothing_saved too. '
 
 const BATCH =
   'batch is null when nothing was saved and for a preview, but a batch you gave can still be ' +
@@ -197,15 +200,17 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         'get_overview shows which panels are recurring, and search_expenses with panel_id lists ' +
         'their charges. Don’t add the next charge of a series; if it’s missing, ask the person to ' +
         'open the app and sync. Give each item an external_id, so that a repeated call skips it as ' +
-        'already_added. It stays taken after the expense is deleted, whoever deleted it (deleted), ' +
-        'but can be used again after an undo, unless the expense was deleted before that. Without ' +
-        'one, look at list_activity before repeating a call: a repeat within the same batch isn’t ' +
-        'caught as a possible duplicate, so compare the batch’s number of changes and its newest ' +
-        'changes. To correct something you added, use update_expenses. An existing expense with ' +
-        'the same currency and amount within 5 days is a possible duplicate, and then nothing is ' +
-        'saved. Show the person both, and repeat the call with allow_duplicate on that item only ' +
-        'if they agree. There are no refunds or negative amounts, and currencies aren’t converted. ' +
-        `${ITEMS}${BATCH}`,
+        'already_added. The ID stays taken after the expense is deleted, whoever deleted it, and ' +
+        'the item is then skipped as deleted. After an undo it can be used again, unless the ' +
+        'expense was deleted before that. An existing expense with the same currency and amount ' +
+        'within 5 days is a possible duplicate, and then nothing in the call is saved. Show the ' +
+        'person both, and repeat the call with allow_duplicate on that item only if they agree. ' +
+        'Items of the same call or batch aren’t compared with each other for this. So without an ' +
+        'external_id, look at list_activity before repeating a call, and compare the batch’s ' +
+        'number of changes and its newest changes. To correct something you added, use ' +
+        'update_expenses. There are no refunds or negative amounts, and currencies aren’t ' +
+        'converted. ' +
+        `${ITEMS}${SKIPS}${BATCH}`,
       inputSchema: additionsInput,
       annotations: { ...ADD, idempotentHint: false },
     },
@@ -224,7 +229,7 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         `${STALE}The currency can’t change, and nothing is converted. A charge of a recurring ` +
         'series can change only its amount, description, category and tags. New charges copy the ' +
         'newest one except for its tags, so changing that also changes the ones after it. ' +
-        `${ITEMS}${BATCH}`,
+        `${ITEMS}${SKIPS}${BATCH}`,
       inputSchema: changesInput,
       annotations: CHANGE,
     },
@@ -237,7 +242,8 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
     {
       title: 'Delete expenses',
       description:
-        `Deletes up to ${MAX_ITEMS} expenses with their receipts. ${STALE}The first ` +
+        `Deletes up to ${MAX_ITEMS} expenses with their receipts. Returns each as it was before. ` +
+        `${STALE}The first ` +
         'charge of a recurring series that still runs can’t be deleted here, because that would ' +
         'stop the series. New charges copy the newest one left, so deleting the newest changes the ' +
         `ones after it. The person can undo a deletion for ${UNDO_DAYS} days, but receipt files ` +

@@ -70,6 +70,9 @@ beforeEach(async () => {
   business = await place(seed.businessRouteId)
 })
 
+const AMOUNT_PROBLEM =
+  'amount must be more than 0, in digits without commas, with a point before any decimals and at most two of them, like 12 or 12.50'
+
 const coffee = (overrides: Partial<NewExpense> = {}): NewExpense => ({
   date: '2026-10-05',
   amount: '4.50',
@@ -253,34 +256,32 @@ describe('planAdditions', () => {
     ])
   })
 
+  it.each([
+    ['12', '12.00'],
+    ['12.5', '12.50'],
+    ['12.50', '12.50'],
+    ['1250', '1250.00'],
+  ])('reads the amount %s as %s', async (amount, expected) => {
+    // #given
+    const item = coffee({ amount })
+
+    // #when
+    const result = await adding([item])
+
+    // #then
+    expect(result.changes[0].after).toMatchObject({ amount: expected })
+  })
+
   it.each<[string, Partial<NewExpense>, string]>([
     ['a day that doesn’t exist', { date: '2026-02-30' }, 'date must be a date like 2026-01-31'],
     ['another date format', { date: '10/05/2026' }, 'date must be a date like 2026-01-31'],
-    [
-      'zero',
-      { amount: '0' },
-      'amount must be more than 0, with a point and at most two decimals, like 12.50',
-    ],
-    [
-      'less than zero',
-      { amount: '-4.50' },
-      'amount must be more than 0, with a point and at most two decimals, like 12.50',
-    ],
-    [
-      'three decimals',
-      { amount: '4.505' },
-      'amount must be more than 0, with a point and at most two decimals, like 12.50',
-    ],
-    [
-      'a decimal comma',
-      { amount: '12,50' },
-      'amount must be more than 0, with a point and at most two decimals, like 12.50',
-    ],
-    [
-      'words',
-      { amount: 'four' },
-      'amount must be more than 0, with a point and at most two decimals, like 12.50',
-    ],
+    ['zero', { amount: '0' }, AMOUNT_PROBLEM],
+    ['less than zero', { amount: '-4.50' }, AMOUNT_PROBLEM],
+    ['three decimals', { amount: '4.505' }, AMOUNT_PROBLEM],
+    ['a decimal comma', { amount: '12,50' }, AMOUNT_PROBLEM],
+    ['a comma that could group or be decimal', { amount: '1,250' }, AMOUNT_PROBLEM],
+    ['a comma before a point', { amount: '1,250.00' }, AMOUNT_PROBLEM],
+    ['words', { amount: 'four' }, AMOUNT_PROBLEM],
     ['a currency name', { currency: 'dollar' }, 'currency must be a code like USD'],
     [
       'a long description',
@@ -576,7 +577,7 @@ describe('planUpdates', () => {
 
     // #when
     const result = await updating([
-      change(expense, { amount: '1,200.00', date: '2026-10-05', tags: ['+Trip'] }),
+      change(expense, { amount: '1200.00', date: '2026-10-05', tags: ['+Trip'] }),
     ])
 
     // #then
@@ -743,7 +744,7 @@ describe('planUpdates', () => {
 
     // #then
     expect(messages(refused)).toEqual([
-      'amount must be more than 0, with a point and at most two decimals, like 12.50',
+      AMOUNT_PROBLEM,
       'The stored description has more than 500 characters, and the app can’t save it again. Give a description of at most 500 characters too',
     ])
     expect(changed.changes).toHaveLength(1)
