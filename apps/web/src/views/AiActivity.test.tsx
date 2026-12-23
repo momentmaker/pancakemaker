@@ -38,6 +38,9 @@ const waitingBatch = (changes: Partial<AiBatch> = {}): AiBatch =>
 
 const stoppedBatch = (): AiBatch => undoneBatch({ changes: 0, waiting_receipts: 0 })
 
+const allKeptBatch = (): AiBatch =>
+  undoneBatch({ not_undone: 3, can_undo: true, waiting_receipts: 0 })
+
 const tea = (changes: Partial<AiExpenseValues> = {}): AiExpenseValues => ({
   date: '2026-12-10',
   amount: '4.50',
@@ -1813,7 +1816,7 @@ describe('AiActivity undo of a batch that waits for receipts', () => {
   it('lists what was kept when it only stopped waiting', async () => {
     // #given
     server.list = listing(batch({ waiting_receipts: 2 }))
-    server.open = opened(undoneBatch({ not_undone: 3, can_undo: true, waiting_receipts: 0 }))
+    server.open = opened(allKeptBatch())
     server.undo = undoResult({ undone: 0, kept, stopped_waiting: 2 })
     renderScreen()
 
@@ -1825,7 +1828,22 @@ describe('AiActivity undo of a batch that waits for receipts', () => {
       await screen.findByText('No longer waiting for 2 receipts. This was kept:'),
     ).toHaveFocus()
     expect(screen.getByRole('list', { name: 'Kept' })).toHaveTextContent('Corner Cafe tea')
-    expect(await screen.findByRole('button', { name: 'Undo the rest' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeEnabled()
+    expect(screen.queryByText(/^Undone/)).toBeNull()
+  })
+
+  it('shows a batch that only stopped waiting as that, with all its changes to undo', async () => {
+    // #given
+    server.list = listing(allKeptBatch())
+
+    // #when
+    renderScreen()
+
+    // #then
+    expect(
+      await screen.findByText(/^Stopped waiting Dec 23.* · 3 changes were kept$/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
   })
 
   it.each([
@@ -1923,6 +1941,52 @@ describe('AiActivity undo of a batch that waits for receipts', () => {
         screen.getByText('Couldn’t load this batch again. Check it again before you try again.'),
       ).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Stop waiting' })).toBeNull()
+    })
+
+    it('finds that it only stopped waiting when every change was kept', async () => {
+      // #given
+      server.list = listing(batch({ waiting_receipts: 2 }))
+      server.open = opened(allKeptBatch())
+      renderScreen()
+
+      // #when
+      await confirmUndo()
+
+      // #then
+      expect(await screen.findByText('Checked again: it stopped waiting.')).toBeInTheDocument()
+      await settled()
+      expect(screen.queryByText(/it was undone|This device|The undo is saved/)).toBeNull()
+    })
+
+    it('finds that a receipt was undone that arrived before it stopped waiting', async () => {
+      // #given
+      server.open = opened(undoneBatch({ changes: 1, waiting_receipts: 0 }))
+      renderScreen()
+
+      // #when
+      await confirmStopWaiting()
+
+      // #then
+      expect(await screen.findByText('Checked again: it was undone.')).toBeInTheDocument()
+      expect(await screen.findByText('This device is up to date.')).toBeInTheDocument()
+    })
+
+    it('finds that nothing waits any more when every file arrived', async () => {
+      // #given
+      server.open = opened(
+        batch({ changes: 3, not_undone: 3, waiting_receipts: 0 }),
+        addedReceipt(),
+      )
+      renderScreen()
+
+      // #when
+      await confirmStopWaiting()
+
+      // #then
+      expect(
+        await screen.findByText('Checked again: it isn’t waiting for receipts any more.'),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/still waiting|try again/)).toBeNull()
     })
 
     it('does not take a file that arrived for an undo', async () => {

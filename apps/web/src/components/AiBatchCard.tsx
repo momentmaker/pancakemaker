@@ -38,6 +38,10 @@ const waitingIn = (batch: AiBatch): number => batch.waiting_receipts ?? 0
 
 const onlyWaits = (batch: AiBatch): boolean => batch.not_undone === 0 && waitingIn(batch) > 0
 
+// The first undo sets the time, also when it kept every change and only ended the waiting.
+const onlyStoppedWaiting = (batch: AiBatch): boolean =>
+  batch.undone_at !== null && batch.not_undone === batch.changes
+
 interface UndoWords {
   title: string
   action: string
@@ -46,8 +50,6 @@ interface UndoWords {
   unsure: string
   gone: string
   maybeDone: string
-  foundDone: string
-  foundNotDone: string
   checkFailed: string
 }
 
@@ -59,8 +61,6 @@ const UNDO: UndoWords = {
   unsure: 'The server didn’t confirm the undo.',
   gone: 'The server no longer has this batch, so it can’t be undone. You can still change its expenses yourself.',
   maybeDone: 'This batch may have been undone.',
-  foundDone: 'Checked again: it was undone.',
-  foundNotDone: 'Checked again: it isn’t undone. You can try again.',
   checkFailed: 'Couldn’t load this batch again. Check it again before you undo anything.',
 }
 
@@ -72,8 +72,6 @@ const STOP_WAITING: UndoWords = {
   unsure: 'The server didn’t confirm that it stopped waiting.',
   gone: 'The server no longer has this batch, so there’s nothing left to stop.',
   maybeDone: 'This batch may have stopped waiting.',
-  foundDone: 'Checked again: it stopped waiting.',
-  foundNotDone: 'Checked again: it’s still waiting. You can try again.',
   checkFailed: 'Couldn’t load this batch again. Check it again before you try again.',
 }
 
@@ -180,10 +178,24 @@ function describeAnswer(answer: Answer, words: UndoWords): string {
   return words[answer.kind]
 }
 
-// Fewer waiting files are no sign of an undo, because files also arrive. An undo that stops the
-// waiting is always the first one, which sets the time.
-const wasUndoneSince = (before: AiBatch, now: AiBatch): boolean =>
-  now.undone_at !== before.undone_at || now.not_undone < before.not_undone
+type Found = 'undone' | 'stopped' | 'not_undone' | 'still_waiting' | 'nothing_waits'
+
+const FOUND: Record<Found, string> = {
+  undone: 'it was undone.',
+  stopped: 'it stopped waiting.',
+  not_undone: 'it isn’t undone. You can try again.',
+  still_waiting: 'it’s still waiting. You can try again.',
+  nothing_waits: 'it isn’t waiting for receipts any more.',
+}
+
+// Fewer waiting files alone are no sign of an undo, because files also arrive.
+function findOut(before: AiBatch, now: AiBatch): Found {
+  const isFirstUndo = now.undone_at !== before.undone_at
+  if (isFirstUndo && onlyStoppedWaiting(now)) return 'stopped'
+  if (isFirstUndo || now.not_undone < before.not_undone) return 'undone'
+  if (!onlyWaits(before)) return 'not_undone'
+  return waitingIn(now) > 0 ? 'still_waiting' : 'nothing_waits'
+}
 
 const LEAD_COLORS: Record<Answer['kind'], string> = {
   undone: 'text-text-primary',
@@ -302,8 +314,7 @@ export function AiBatchCard({
 
   const isSending = sent !== null
   const isOutOfDate = outcome !== null && batch.request <= outcome.lastRequest
-  const isRechecked = outcome?.kind === 'unsure' && !isOutOfDate
-  const foundUndone = isRechecked && wasUndoneSince(outcome.sentFor, batch)
+  const found = outcome?.kind === 'unsure' && !isOutOfDate ? findOut(outcome.sentFor, batch) : null
 
   const syncAfterUndo = useCallback(async (): Promise<void> => {
     setSyncStep('syncing')
@@ -311,10 +322,10 @@ export function AiBatchCard({
     setSyncStep('waiting')
   }, [forceSync])
 
-  const foundUndoneChanges = foundUndone && !onlyWaits(outcome.sentFor)
+  const foundUndone = found === 'undone'
   useEffect(() => {
-    if (foundUndoneChanges) void syncAfterUndo()
-  }, [foundUndoneChanges, syncAfterUndo])
+    if (foundUndone) void syncAfterUndo()
+  }, [foundUndone, syncAfterUndo])
 
   // Kept once it's reached, because later syncs have nothing to do with this undo.
   const reachedStep = syncStep === 'waiting' && status === 'synced' ? 'synced' : syncStep
@@ -413,13 +424,14 @@ export function AiBatchCard({
   const canCheckAgain = isOutOfDate && !isGone && !isChecking
   const canUndo = batch.can_undo && !isGone && !canCheckAgain
   const waiting = isOutOfDate ? 0 : waitingIn(batch)
-  const hasStoppedWaiting = batch.changes === 0 && waitingIn(batch) === 0
+  const hasStoppedWaiting = onlyStoppedWaiting(batch)
+  const hasRunOut = !batch.undone_at && batch.changes === 0 && waitingIn(batch) === 0
   const isTooOld = !batch.can_undo && (batch.not_undone > 0 || waitingIn(batch) > 0)
   const words = outcome ? wordsFor(outcome.sentFor) : UNDO
   const news = [
     isOutOfDate && outcome.kind === 'unsure' && words.maybeDone,
     isChecking && outcome?.kind === 'unsure' && 'Checking…',
-    isRechecked && (foundUndone ? words.foundDone : words.foundNotDone),
+    found && `Checked again: ${FOUND[found]}`,
     isOutOfDate && checkFailed && words.checkFailed,
     SYNC_NOTES[reachedStep],
   ].filter(Boolean)
@@ -448,7 +460,7 @@ export function AiBatchCard({
             disabled={isSending || isChecking}
             onClick={openDialog}
           >
-            {batch.undone_at ? 'Undo the rest' : wordsFor(batch).action}
+            {batch.undone_at && !hasStoppedWaiting ? 'Undo the rest' : wordsFor(batch).action}
           </Button>
         )}
         {canCheckAgain && (
@@ -469,9 +481,7 @@ export function AiBatchCard({
             ` · ${countChanges(batch.not_undone)} ${wasOrWere(batch.not_undone)} kept`}
         </p>
       )}
-      {hasStoppedWaiting && !batch.undone_at && (
-        <p className={NOTE}>No longer waiting for receipts.</p>
-      )}
+      {hasRunOut && <p className={NOTE}>No longer waiting for receipts.</p>}
       {isTooOld && <p className={NOTE}>This is over 90 days old, so it can’t be undone.</p>}
       {problem && !isAsking && batch.can_undo && (
         <p role="alert" className="mt-3 text-sm text-red-400">
