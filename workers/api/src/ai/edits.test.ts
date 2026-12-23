@@ -256,10 +256,31 @@ describe('planAdditions', () => {
   it.each<[string, Partial<NewExpense>, string]>([
     ['a day that doesn’t exist', { date: '2026-02-30' }, 'date must be a date like 2026-01-31'],
     ['another date format', { date: '10/05/2026' }, 'date must be a date like 2026-01-31'],
-    ['zero', { amount: '0' }, 'amount must be more than 0, like 12.50'],
-    ['less than zero', { amount: '-4.50' }, 'amount must be more than 0, like 12.50'],
-    ['three decimals', { amount: '4.505' }, 'amount must be more than 0, like 12.50'],
-    ['words', { amount: 'four' }, 'amount must be more than 0, like 12.50'],
+    [
+      'zero',
+      { amount: '0' },
+      'amount must be more than 0, with a point and at most two decimals, like 12.50',
+    ],
+    [
+      'less than zero',
+      { amount: '-4.50' },
+      'amount must be more than 0, with a point and at most two decimals, like 12.50',
+    ],
+    [
+      'three decimals',
+      { amount: '4.505' },
+      'amount must be more than 0, with a point and at most two decimals, like 12.50',
+    ],
+    [
+      'a decimal comma',
+      { amount: '12,50' },
+      'amount must be more than 0, with a point and at most two decimals, like 12.50',
+    ],
+    [
+      'words',
+      { amount: 'four' },
+      'amount must be more than 0, with a point and at most two decimals, like 12.50',
+    ],
     ['a currency name', { currency: 'dollar' }, 'currency must be a code like USD'],
     [
       'a long description',
@@ -722,7 +743,7 @@ describe('planUpdates', () => {
 
     // #then
     expect(messages(refused)).toEqual([
-      'amount must be more than 0, like 12.50',
+      'amount must be more than 0, with a point and at most two decimals, like 12.50',
       'The stored description has more than 500 characters, and the app can’t save it again. Give a description of at most 500 characters too',
     ])
     expect(changed.changes).toHaveLength(1)

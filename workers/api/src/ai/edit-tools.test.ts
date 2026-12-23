@@ -121,7 +121,7 @@ const remoteError = (name: string, message: string): Error =>
 const edits = (): unknown[] => TOOLS.flatMap(({ method }) => copy[method].mock.calls)
 
 describe('the edit tools', () => {
-  it('are five, and two of them warn that they remove things', async () => {
+  it('are five, and those that do more than add say so', async () => {
     // #then
     expect(
       (await editTools()).map(({ name, annotations }) => [
@@ -132,7 +132,7 @@ describe('the edit tools', () => {
       ]),
     ).toEqual([
       ['add_expenses', false, false, false],
-      ['update_expenses', false, false, false],
+      ['update_expenses', false, true, false],
       ['delete_expenses', false, true, false],
       ['create_category', false, false, false],
       ['undo_batch', false, true, false],

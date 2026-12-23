@@ -294,6 +294,7 @@ const storedChange = (row: ChangeRow): StoredChange =>
     undone: row.undone !== 0,
   }) as StoredChange
 
+/** The changes of a batch, newest first. */
 export async function listChanges(
   db: D1Database,
   userId: string,
@@ -301,10 +302,10 @@ export async function listChanges(
   page: { cursor?: string; limit?: number },
 ): Promise<{ changes: StoredChange[]; next_cursor: string | null }> {
   const limit = limitValue(page.limit)
-  const [after] = cursorValue(page.cursor, CHANGE_CURSOR) ?? ['0']
+  const cursor = cursorValue(page.cursor, CHANGE_CURSOR)
   const { results } = await db
-    .prepare(`${CHANGES_OF_BATCH} AND c.id > ? ORDER BY c.id LIMIT ?`)
-    .bind(batch, userId, Number(after), limit + 1)
+    .prepare(`${CHANGES_OF_BATCH} ${cursor ? 'AND c.id < ?' : ''} ORDER BY c.id DESC LIMIT ?`)
+    .bind(batch, userId, ...(cursor ?? []).map(Number), limit + 1)
     .all<ChangeRow>()
   const rows = results.slice(0, limit)
   const last = rows.at(-1)

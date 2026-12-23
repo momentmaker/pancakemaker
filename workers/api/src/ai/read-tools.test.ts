@@ -410,7 +410,7 @@ describe('list_activity', () => {
     })
   })
 
-  it('lists the changes of a batch, with only the fields that differ', async () => {
+  it('lists the changes of a batch, newest first, with only the fields that differ', async () => {
     // #given
     await addTestBatch(ai.db, props, 'batch-1', [added, changed], at(6))
     await ai.db.prepare('UPDATE ai_batch_changes SET undone = 2 WHERE id = 1').bind().run()
@@ -425,21 +425,21 @@ describe('list_activity', () => {
       changes: [
         {
           type: 'expense',
-          kind: 'added',
-          id: 'expense-1',
-          version: null,
-          before: null,
-          after: { ...values, amount: '4.50' },
-          undone: true,
-        },
-        {
-          type: 'expense',
           kind: 'changed',
           id: 'expense-1',
           version: null,
           before: { amount: '4.50', category_id: 'category-1', category: 'Food' },
           after: { amount: '5.00', category_id: 'category-2', category: 'Coffee' },
           undone: false,
+        },
+        {
+          type: 'expense',
+          kind: 'added',
+          id: 'expense-1',
+          version: null,
+          before: null,
+          after: { ...values, amount: '4.50' },
+          undone: true,
         },
       ],
       next_cursor: null,
@@ -448,7 +448,7 @@ describe('list_activity', () => {
 
   it.each([
     ['batches', {}, 'batch-1'],
-    ['changes', { batch: 'batch-2' }, 'expense-2'],
+    ['changes', { batch: 'batch-2' }, 'expense-1'],
   ])('gives the next page of %s', async (field, args, last) => {
     // #given
     await addTestBatch(ai.db, props, 'batch-1', [added], at(6))

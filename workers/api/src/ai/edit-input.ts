@@ -27,7 +27,10 @@ export function readDate(value: string, problems: Problem[]): string {
 
 export function readAmount(value: string, problems: Problem[]): number {
   const cents = parseAmount(value) ?? 0
-  if (cents <= 0) problems.push({ message: 'amount must be more than 0, like 12.50' })
+  if (cents <= 0)
+    problems.push({
+      message: 'amount must be more than 0, with a point and at most two decimals, like 12.50',
+    })
   return cents
 }
 

@@ -180,7 +180,7 @@ async function everythingSaved(): Promise<Record<string, unknown>> {
 }
 
 async function changesOf(batch: string, userId = USER_ID): Promise<StoredChange[]> {
-  return (await listChanges(db, userId, batch, { limit: 100 })).changes
+  return (await listChanges(db, userId, batch, { limit: 100 })).changes.reverse()
 }
 
 const idsOf = async (batch: string): Promise<number[]> =>
@@ -737,7 +737,7 @@ describe('getBatch', () => {
 })
 
 describe('listChanges', () => {
-  it('pages in order', async () => {
+  it('pages from the newest change to the oldest', async () => {
     // #given
     await save({ changes: ['a', 'b', 'c'].map(added) })
 
@@ -749,8 +749,8 @@ describe('listChanges', () => {
     })
 
     // #then
-    expect(first.changes.map((change) => change.id)).toEqual(['a', 'b'])
-    expect(second.changes.map((change) => change.id)).toEqual(['c'])
+    expect(first.changes.map((change) => change.id)).toEqual(['c', 'b'])
+    expect(second.changes.map((change) => change.id)).toEqual(['a'])
     expect(first.next_cursor).toBe(String(first.changes[1].change_id))
     expect(second.next_cursor).toBeNull()
   })

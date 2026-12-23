@@ -266,7 +266,7 @@ describe('the activity', () => {
     ])
   })
 
-  it('shows an added category and a deleted expense in full', async () => {
+  it('shows an added category and a deleted expense in full, newest first', async () => {
     // #given
     const category = { name: 'Books', color: '#aabbcc', route: 'personal' } as const
     await addTestBatch(
@@ -288,7 +288,6 @@ describe('the activity', () => {
     // #then
     const view = { version: null, undone: false }
     expect(changes).toEqual([
-      { ...view, type: 'category', kind: 'added', id: 'category-3', before: null, after: category },
       {
         ...view,
         type: 'expense',
@@ -297,6 +296,7 @@ describe('the activity', () => {
         before: { ...COFFEE, amount: '4.50' },
         after: null,
       },
+      { ...view, type: 'category', kind: 'added', id: 'category-3', before: null, after: category },
     ])
   })
 
