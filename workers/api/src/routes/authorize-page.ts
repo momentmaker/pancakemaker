@@ -109,6 +109,21 @@ button:hover { border-color: var(--cyan); }
 :focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
 `)
 
+// A form works only once, so a double click must not send it again. The button stays enabled,
+// because the browser leaves the choice of a disabled one out.
+const SEND_ONCE = raw(`
+(() => {
+  let sent = false
+  document.querySelector('form').addEventListener('submit', (event) => {
+    if (sent) event.preventDefault()
+    sent = true
+  })
+  addEventListener('pageshow', (event) => {
+    if (event.persisted) sent = false
+  })
+})()
+`)
+
 const layout = (title: string, nonce: string, content: Html): Html =>
   html`<!doctype html>
     <html lang="en">
@@ -221,6 +236,9 @@ export function consentPage(form: ConsentForm, nonce: string): Html {
           </button>`}
         </div>
       </form>
+      <script nonce="${nonce}">
+        ${SEND_ONCE}
+      </script>
     `,
   )
 }

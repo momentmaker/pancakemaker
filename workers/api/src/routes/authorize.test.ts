@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   AuthorizationError,
@@ -152,7 +153,7 @@ const verifyCode = (code: string, email = EMAIL, env?: Record<string, unknown>) 
 const answer = async (res: Response) => ({
   status: res.status,
   body: (await res.text())
-    .replace(/nonce="[^"]+"/, '')
+    .replace(/nonce="[^"]+"/g, '')
     .replace(/handle-\d+/, '')
     .replace(/value="[ab]@example.com"/, ''),
 })
@@ -173,6 +174,9 @@ const checkedAccess = (page: string) =>
     .filter((input) => /\schecked/.test(input))
     .map((input) => input.match(/value="(\w+)"/)?.[1])
 
+const scriptsIn = (page: string) =>
+  [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1])
+
 const handleIn = (page: string) => page.match(/name="handle" value="([^"]*)"/)?.[1]
 
 describe('GET /authorize', () => {
@@ -187,6 +191,7 @@ describe('GET /authorize', () => {
 
   it('shows everything the app says about itself as text', async () => {
     // #given
+    const plainScripts = scriptsIn(await (await openPage()).text())
     const attack = '"><script>alert(1)</script>'
     oauth = createFakeOAuth({
       clientName: attack,
@@ -198,7 +203,8 @@ describe('GET /authorize', () => {
     const page = await (await openPage()).text()
 
     // #then
-    expect(page).not.toContain('<script')
+    expect(page.match(/<script/g)).toHaveLength(1)
+    expect(scriptsIn(page)).toEqual(plainScripts)
     expect(page).toContain('&lt;script&gt;')
   })
 
@@ -334,8 +340,9 @@ describe('GET /authorize', () => {
       'x-frame-options': 'DENY',
       'cache-control': 'no-store',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': `frame-ancestors 'none', default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+      'content-security-policy': `frame-ancestors 'none', default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
     })
+    expect(page).toContain(`<script nonce="${nonce}">`)
   })
 
   it('uses a new nonce each time', async () => {
@@ -392,6 +399,58 @@ describe('GET /authorize', () => {
     expect(res.status).toBe(400)
     expect(page).toContain('start again from your AI app')
     expect(page).not.toContain('HTTP 403')
+  })
+})
+
+describe('the approval page’s script', () => {
+  async function runScript() {
+    const [script] = scriptsIn(await (await openPage()).text())
+    const form = new EventTarget()
+    const page = new EventTarget()
+    runInNewContext(script, {
+      document: { querySelector: () => form },
+      addEventListener: page.addEventListener.bind(page),
+    })
+    return {
+      submit: () => form.dispatchEvent(new Event('submit', { cancelable: true })),
+      show: (persisted: boolean) =>
+        page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted })),
+    }
+  }
+
+  it('lets only the first submit through', async () => {
+    // #given
+    const { submit } = await runScript()
+
+    // #when
+    const sent = [submit(), submit(), submit()]
+
+    // #then
+    expect(sent).toEqual([true, false, false])
+  })
+
+  it('lets a submit through again when the browser brings the page back', async () => {
+    // #given
+    const { submit, show } = await runScript()
+    submit()
+
+    // #when
+    show(true)
+
+    // #then
+    expect([submit(), submit()]).toEqual([true, false])
+  })
+
+  it('still counts a submit made before the page finished loading', async () => {
+    // #given
+    const { submit, show } = await runScript()
+    submit()
+
+    // #when
+    show(false)
+
+    // #then
+    expect(submit()).toBe(false)
   })
 })
 

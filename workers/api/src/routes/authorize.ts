@@ -62,7 +62,7 @@ async function htmlResponse(
   const nonce = crypto.randomUUID()
   headers.append(
     'Content-Security-Policy',
-    `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+    `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
   )
   headers.set('Content-Type', 'text/html; charset=UTF-8')
   headers.set('Cache-Control', 'no-store')
