@@ -135,8 +135,10 @@ const BAD_LINK = {
 const NOT_EXPECTED = {
   ai:
     'This file isn’t expected any more, so it wasn’t saved: its batch was undone, another file was ' +
-    'asked for in its place, or it was asked for over 30 days ago. If the person still wants it, ' +
-    'call expect_receipts again, with extra: true if the expense has or waits for another file.',
+    'asked for in its place, or it was asked for over 30 days ago. If you called ' +
+    'expect_receipts again since, use the link from that answer. Otherwise, if the person still ' +
+    'wants it, call expect_receipts again, with extra: true if the expense has or waits for ' +
+    'another file.',
   person:
     'This receipt isn’t expected any more: what the AI did was undone, it asked for another file ' +
     'instead, or it asked over 30 days ago. ' +

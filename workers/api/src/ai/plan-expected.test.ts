@@ -433,6 +433,7 @@ describe('asking again', () => {
   it('with the same name keeps the row and moves it to this batch with the new details', async () => {
     // #given
     const first = await expectFiles([{ expense_id, file_name: 'a.jpg', vendor: 'Corner Cafe' }])
+    daysLater(29)
 
     // #when
     const second = await expectFiles([{ expense_id, file_name: 'a.jpg', date: '2026-10-05' }])
@@ -440,7 +441,12 @@ describe('asking again', () => {
     // #then
     expect(second.receipts).toEqual(first.receipts)
     expect(await rows()).toMatchObject([
-      { batch_id: second.batch, vendor: null, receipt_date: '2026-10-05' },
+      {
+        batch_id: second.batch,
+        vendor: null,
+        receipt_date: '2026-10-05',
+        created_at: new Date().toISOString(),
+      },
     ])
   })
 
