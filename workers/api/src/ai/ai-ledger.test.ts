@@ -1105,6 +1105,16 @@ describe('editing', () => {
       expect(await ledger.undo(PERSON, batch!)).toMatchObject({ undone: 1 })
       expect(await expenseCount()).toBe(0)
     })
+
+    it('tells the AI so before anything about the batch', async () => {
+      // #given
+      const { batch } = await add([coffee()])
+      await ledger.undo(PERSON, batch!)
+      await end()
+
+      // #then
+      await expect(ledger.undoOwn(PERSON, CONNECTION, batch!)).rejects.toMatchObject(ENDED)
+    })
   })
 
   it('doesn’t try a failed save again, and goes on with the next call', async () => {
