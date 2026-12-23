@@ -94,7 +94,8 @@ async function logGeneratedExpense(db: Database, userId: string, id: string): Pr
 }
 
 // A series stopped on another device leaves this device's own copies behind; their ids may
-// predate deterministic ids, so match by date.
+// predate deterministic ids, so match by date. They go even when the first expense of the
+// series was deleted too, or a device that joins later would show them.
 async function removeChargesPastEnd(
   db: Database,
   original: Pick<ExpenseRow, 'id' | 'recurrence_end_date'>,
@@ -120,7 +121,7 @@ export async function removeChargesOfStoppedSeries(db: Database): Promise<void> 
   const stopped = await db.query<Pick<ExpenseRow, 'id' | 'recurrence_end_date'>>(
     `SELECT e.id, e.recurrence_end_date FROM expenses e JOIN panels p ON p.id = e.panel_id
      WHERE p.recurrence_type IS NOT NULL AND e.source_expense_id IS NULL
-       AND e.deleted_at IS NULL AND e.recurrence_end_date IS NOT NULL`,
+       AND e.recurrence_end_date IS NOT NULL`,
   )
   for (const original of stopped) await removeChargesPastEnd(db, original)
 }
@@ -145,17 +146,18 @@ export async function generateRecurringExpenses(
       )
 
       const originals = await db.query<ExpenseRow>(
-        'SELECT * FROM expenses WHERE panel_id = ? AND source_expense_id IS NULL AND deleted_at IS NULL',
+        'SELECT * FROM expenses WHERE panel_id = ? AND source_expense_id IS NULL',
         [panel.id],
       )
 
       for (const original of originals) {
-        const recurrenceDay =
-          original.recurrence_day ?? new Date(original.date + 'T00:00:00Z').getUTCDate()
-
-        const endDate = original.recurrence_end_date
         const removed = await removeChargesPastEnd(db, original)
         if (removed.length > 0) await unlinkReceiptsFromExpenses(db, route.user_id, removed)
+        if (original.deleted_at !== null) continue
+
+        const endDate = original.recurrence_end_date
+        const recurrenceDay =
+          original.recurrence_day ?? new Date(original.date + 'T00:00:00Z').getUTCDate()
 
         // Deleted copies are included so a month the user removed counts as
         // already generated and is not recreated.

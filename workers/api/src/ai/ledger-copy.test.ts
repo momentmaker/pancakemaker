@@ -510,6 +510,31 @@ describe('a copy and a device', () => {
     for (const db of [phone.db, copy, rebuilt]) expect(await liveExpenses(db)).toEqual(expected)
   })
 
+  it('have the same charges after the first charge of a stopped series is deleted', async () => {
+    // #given
+    const laptop = await deviceWithSeries()
+    const phone = await anotherDevice(d1, PERSON)
+    await changeAmount(phone, (await occurrence(phone, '2026-12-05')).id, 7300)
+    await removeRecurringSeries(laptop.db, laptop.userId, await occurrence(laptop, '2026-12-05'))
+    for (const device of [laptop, phone, laptop]) {
+      await syncDevice(d1, device)
+      await generateRecurringExpenses(device.db, TODAY)
+    }
+
+    // #when
+    const [{ id: first }] = await laptop.db.query<{ id: string }>(
+      'SELECT id FROM expenses WHERE source_expense_id IS NULL',
+    )
+    await removeExpense(laptop.db, laptop.userId, await editable(laptop, first))
+    await syncDevice(d1, laptop)
+    await syncDevice(d1, phone)
+
+    // #then
+    await expectSameRowsEverywhere([laptop, phone])
+    expect(await copy.query('SELECT date FROM expenses WHERE deleted_at IS NULL')).toHaveLength(3)
+    expect(await count(copy, "expenses WHERE date = '2026-12-05' AND deleted_at IS NULL")).toBe(0)
+  })
+
   it('have the same receipt after its charge is removed past the end of a series', async () => {
     // #given
     const laptop = await deviceWithSeries()
