@@ -69,6 +69,9 @@ export async function applyRemoteEntry(
       `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
       cols.map((k) => payload[k] as unknown),
     )
+    if (table === 'panels' && payload.is_default === 1) {
+      await clearOtherDefaultPanels(db, entry.record_id)
+    }
   } else if (entry.action === 'update') {
     // Older versions sent some panel changes without the id.
     const { id = entry.record_id, ...rest } = payload

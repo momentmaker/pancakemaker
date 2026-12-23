@@ -11,6 +11,7 @@ import {
   addTagToExpense,
 } from './queries.js'
 import type { Database } from './interface.js'
+import { changePanel } from './panel-changes.js'
 import type { SyncPullEntry } from './sync-entry.js'
 import { applyEntries, applyRemoteEntry } from './apply-entries.js'
 
@@ -180,5 +181,71 @@ describe('applyRemoteEntry for expense deletes', () => {
 
     // #then
     expect(await stamps(id)).toEqual(before)
+  })
+})
+
+describe('applying a new default panel', () => {
+  const panel = (id: string, isDefault: number): Record<string, unknown> => ({
+    id,
+    route_id: routeId,
+    name: id,
+    currency: 'USD',
+    sort_order: 1,
+    is_default: isDefault,
+    created_at: '2026-01-02T00:00:00.000Z',
+    updated_at: '2026-01-02T00:00:00.000Z',
+  })
+
+  async function defaultPanels(route: string): Promise<string[]> {
+    const rows = await db.query<{ id: string }>(
+      'SELECT id FROM panels WHERE is_default = 1 AND route_id = ?',
+      [route],
+    )
+    return rows.map((row) => row.id)
+  }
+
+  it('leaves it as the only default of its route', async () => {
+    // #given
+    const otherRoute = (await createRoute(db, userId, 'business')).id
+    const otherDefault = (await createPanel(db, otherRoute, 'Daily', 'USD', 0, null, true)).id
+
+    // #when
+    await applyEntries(db, [entry('e1', 'panels', panel('travel', 1))], new Set())
+
+    // #then
+    expect(await defaultPanels(routeId)).toEqual(['travel'])
+    expect(await defaultPanels(otherRoute)).toEqual([otherDefault])
+  })
+
+  it('keeps the default when the new panel is not one', async () => {
+    // #when
+    await applyEntries(db, [entry('e1', 'panels', panel('travel', 0))], new Set())
+
+    // #then
+    expect(await defaultPanels(routeId)).toEqual([panelId])
+  })
+
+  it('keeps the newest choice when a device gets its own older entries back', async () => {
+    // #given
+    await applyEntries(db, [entry('e1', 'panels', panel('travel', 0))], new Set())
+    await changePanel(db, userId, 'travel', { is_default: 1 })
+    const [daily] = await db.query('SELECT * FROM panels WHERE id = ?', [panelId])
+
+    // #when
+    await applyEntries(
+      db,
+      [
+        entry('e2', 'panels', { ...daily, is_default: 1 }),
+        entry('e3', 'panels', panel('travel', 0)),
+        {
+          ...entry('e4', 'panels', { id: 'travel', is_default: 1 }),
+          action: 'update',
+        },
+      ],
+      new Set(),
+    )
+
+    // #then
+    expect(await defaultPanels(routeId)).toEqual(['travel'])
   })
 })

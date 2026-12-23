@@ -12,6 +12,7 @@ import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { tagExpense, untagExpense } from '@pancakemaker/ledger/lenses'
+import { changePanel } from '@pancakemaker/ledger/panel-changes'
 import { createCategory, createPanel, logSyncEntry } from '@pancakemaker/ledger/queries'
 import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
@@ -198,6 +199,26 @@ describe('a copy and a device', () => {
     // #then
     await expectSameRowsEverywhere([device])
     expect(await count(copy, 'panels')).toBe(6)
+  })
+
+  it('have one default panel after it was changed before the first sign-in', async () => {
+    // #given
+    const device = await localDevice()
+    const start = await place(device)
+    const travel = await addPanel(device, start.routeId, 'Travel')
+    await changePanel(device.db, device.userId, travel, { is_default: 1 })
+    await changePanel(device.db, device.userId, start.panelId, { is_default: 1 })
+
+    // #when
+    await signInFirstDevice(d1, device, PERSON)
+
+    // #then
+    await expectSameRowsEverywhere([device])
+    expect(
+      await copy.query('SELECT id FROM panels WHERE is_default = 1 AND route_id = ?', [
+        start.routeId,
+      ]),
+    ).toEqual([{ id: start.panelId }])
   })
 
   it('have the same new, edited, moved and reviewed expenses', async () => {
