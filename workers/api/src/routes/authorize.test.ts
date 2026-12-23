@@ -916,6 +916,22 @@ describe('Email me a code', () => {
     expect(await res.text()).toContain(NO_MATCH)
   })
 
+  it('sends nothing when the original request isn’t valid', async () => {
+    // #given
+    const resend = mockResend()
+    await openPage(EMAIL_ENV)
+
+    // #when
+    const res = await submit(
+      { decision: 'email', email: EMAIL, query: '?client_id=unknown' },
+      { env: EMAIL_ENV },
+    )
+
+    // #then
+    expect([res.status, resend.mock.calls.length, d1.authTokenCount()]).toEqual([400, 0, 0])
+    expect(await res.text()).toContain('start again from your AI app')
+  })
+
   it('asks for an email address when there isn’t one', async () => {
     // #given
     await openPage(EMAIL_ENV)

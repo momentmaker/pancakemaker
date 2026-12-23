@@ -237,6 +237,7 @@ authorizeRoutes.post('/', async (c) => {
     if (!isValidEmail(form.email)) {
       return showAgain({ kind: 'error', text: 'Enter your Pancakemaker email first.' }, 400)
     }
+    await oauth.parseAuthRequest(originalRequest(c, form.query))
     const { message, status } = await sendCode(c.env, sender, form.email)
     return showAgain(message, status)
   }
