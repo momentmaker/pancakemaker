@@ -20,6 +20,7 @@ import {
   updateExpense,
 } from '@pancakemaker/ledger/queries'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import type { EarlierAddition } from './batches.js'
 import {
   checkStoredDescription,
   choosePanel,
@@ -103,7 +104,7 @@ export interface EditResult {
 
 /** What working out an addition needs from D1. */
 export interface EditContext {
-  removedByUndo: ReadonlySet<string>
+  earlierAdditions: ReadonlyMap<string, EarlierAddition>
   addedInBatch: ReadonlySet<string>
 }
 
@@ -269,13 +270,15 @@ export async function planAdditions(
     if (externalId !== undefined) {
       externalIds.add(externalId)
       const id = await externalExpenseId(userId, externalId)
-      const [earlier] = await tx.query<{ deleted_at: string | null }>(
+      const [row] = await tx.query<{ deleted_at: string | null }>(
         'SELECT deleted_at FROM expenses WHERE id = ?',
         [id],
       )
-      if (earlier?.deleted_at === null) return { skipped: 'already_added', id }
-      if (earlier && !context.removedByUndo.has(id)) return { skipped: 'deleted', id }
-      if (earlier) removedId = id
+      if (row?.deleted_at === null) return { skipped: 'already_added', id }
+      // Without a row, it went for good with its category or panel.
+      const addition = context.earlierAdditions.get(id)
+      if (addition !== 'undone' && (row || addition)) return { skipped: 'deleted', id }
+      if (row) removedId = id
       else newId = id
     }
 

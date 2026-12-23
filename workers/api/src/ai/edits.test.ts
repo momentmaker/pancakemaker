@@ -35,7 +35,7 @@ import { planChanges } from './plan-changes.js'
 import { searchExpenses, type ExpenseView } from './reads.js'
 import { createTestSqlStore } from './test-sql-store.js'
 
-const NOTHING_KNOWN: EditContext = { removedByUndo: new Set(), addedInBatch: new Set() }
+const NOTHING_KNOWN: EditContext = { earlierAdditions: new Map(), addedInBatch: new Set() }
 
 let db: Database
 let userId: string
@@ -403,6 +403,28 @@ describe('external_id', () => {
     expect((await adding([withId()])).skipped).toEqual([{ item: 0, id, reason: 'deleted' }])
   })
 
+  it('doesn’t add an expense again that went for good with its category', async () => {
+    // #given
+    const [id] = await externalExpenseIds(userId, [withId()])
+
+    // #then
+    expect(
+      (await adding([withId()], { earlierAdditions: new Map([[id, 'not_undone']]) })).skipped,
+    ).toEqual([{ item: 0, id, reason: 'deleted' }])
+  })
+
+  it('adds an expense again that an undo removed for good with its category', async () => {
+    // #given
+    const [id] = await externalExpenseIds(userId, [withId()])
+
+    // #when
+    const result = await adding([withId()], { earlierAdditions: new Map([[id, 'undone']]) })
+
+    // #then
+    expect(result.changes).toMatchObject([{ kind: 'added', id }])
+    expect(result.entries.map((entry) => entry.action)).toEqual(['create'])
+  })
+
   it('brings back an expense that an undo removed, with the new values and tags', async () => {
     // #given
     const { id } = await storedWithId()
@@ -419,7 +441,7 @@ describe('external_id', () => {
           tags: ['kept', 'new'],
         }),
       ],
-      { removedByUndo: new Set([id]) },
+      { earlierAdditions: new Map([[id, 'undone']]) },
     )
 
     // #then

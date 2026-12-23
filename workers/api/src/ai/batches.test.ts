@@ -5,17 +5,18 @@ import {
   addedInBatch,
   changesToday,
   changesToUndo,
+  earlierAdditions,
   eraseOldBatches,
   findOpenBatch,
   getBatch,
   listBatches,
   listChanges,
   LogMovedError,
-  removedByUndo,
   saveChanges,
   saveUndo,
   UNDO_DAYS,
   type BatchView,
+  type EarlierAddition,
   type StoredChange,
 } from './batches.js'
 import { addConnection } from './connections.js'
@@ -117,6 +118,7 @@ async function cursorOf(userId: string): Promise<string> {
 }
 
 interface SaveOptions {
+  db?: D1Database
   id?: string
   userId?: string
   connectionId?: string
@@ -129,7 +131,7 @@ interface SaveOptions {
 
 async function save(options: SaveOptions = {}): Promise<void> {
   const { userId = USER_ID, id = 'batch-1', summary = 'Add February coffees' } = options
-  await saveChanges(db, {
+  await saveChanges(options.db ?? db, {
     userId,
     cursor: options.cursor ?? (await cursorOf(userId)),
     entries: options.entries ?? [],
@@ -143,20 +145,22 @@ interface UndoOptions {
   userId?: string
   batch?: string
   undone?: number[]
+  already_gone?: number[]
   cursor?: string
   entries?: LogEntry[]
   now?: Date
 }
 
 async function undo(options: UndoOptions = {}): Promise<void> {
-  const { userId = USER_ID, batch = 'batch-1' } = options
+  const { userId = USER_ID, batch = 'batch-1', already_gone = [] } = options
   await saveUndo(db, {
     userId,
     cursor: options.cursor ?? (await cursorOf(userId)),
     entries: options.entries ?? [],
     now: options.now ?? NOW,
     batch,
-    undone: options.undone ?? (await changesToUndo(db, userId, batch)).map((c) => c.change_id),
+    undone: options.undone ?? (await idsOf(batch)).filter((id) => !already_gone.includes(id)),
+    already_gone,
   })
 }
 
@@ -174,8 +178,11 @@ async function everythingSaved(): Promise<Record<string, unknown>> {
 }
 
 async function changesOf(batch: string, userId = USER_ID): Promise<StoredChange[]> {
-  return (await listChanges(db, userId, batch, {})).changes
+  return (await listChanges(db, userId, batch, { limit: 100 })).changes
 }
+
+const idsOf = async (batch: string): Promise<number[]> =>
+  (await changesOf(batch)).map((change) => change.change_id)
 
 describe('saveChanges', () => {
   it('writes the entries, the batch, its changes and the count together', async () => {
@@ -232,6 +239,39 @@ describe('saveChanges', () => {
     // #then
     const [change] = await changesOf('batch-1')
     expect(change.after).toEqual(snapshot({ description }))
+  })
+
+  it('splits changes that are too large for one value, in order', async () => {
+    // #given
+    const description = 'é'.repeat(12_500)
+    const changes = Array.from(
+      { length: 100 },
+      (_, index): Change => ({
+        table: 'expenses',
+        id: `expense-${index}`,
+        before: snapshot({ description }),
+        after: null,
+      }),
+    )
+    const sizes: number[] = []
+    const measured = {
+      ...db,
+      prepare: (sql: string) => ({
+        bind: (...values: unknown[]) => {
+          sizes.push(...values.map((value) => Buffer.byteLength(String(value))))
+          return db.prepare(sql).bind(...values)
+        },
+      }),
+    } as unknown as D1Database
+
+    // #when
+    await save({ db: measured, changes })
+
+    // #then
+    expect(Math.max(...sizes)).toBeLessThan(1_000_000)
+    expect((await changesOf('batch-1')).map(({ id, before }) => ({ id, before }))).toEqual(
+      changes.map(({ id, before }) => ({ id, before })),
+    )
   })
 
   it('adds to the calls and changes already counted that day', async () => {
@@ -423,6 +463,7 @@ describe('the check that the log has not grown', () => {
       now: NOW,
       batch: 'batch-1',
       undone: [],
+      already_gone: [],
     })
 
     // #then
@@ -490,19 +531,49 @@ describe('saveUndo', () => {
     expect((await changesOf('batch-1')).map((change) => change.undone)).toEqual([true])
   })
 
-  it("leaves another person's batch alone", async () => {
+  it('tells what was undone from what was already gone, and leaves nothing of either', async () => {
     // #given
-    await save()
-    const ids = (await changesOf('batch-1')).map((change) => change.change_id)
+    await save({ changes: ['a', 'b', 'c'].map(added) })
+    const [first, second] = await idsOf('batch-1')
 
     // #when
-    await undo({ userId: OTHER_USER_ID, undone: ids })
+    await undo({ undone: [first], already_gone: [second] })
 
     // #then
-    expect(await getBatch(db, USER_ID, 'batch-1', NOW)).toMatchObject({
-      undone_at: null,
-      not_undone: 1,
-    })
+    expect((await rowsOf('ai_batch_changes')).map((row) => row.undone)).toEqual([1, 2, 0])
+    expect((await changesOf('batch-1')).map((change) => change.undone)).toEqual([true, true, false])
+    expect((await changesToUndo(db, USER_ID, 'batch-1')).map((change) => change.id)).toEqual(['c'])
+    expect(await getBatch(db, USER_ID, 'batch-1', NOW)).toMatchObject({ changes: 3, not_undone: 1 })
+  })
+
+  it('keeps what an earlier undo wrote about a change', async () => {
+    // #given
+    await save({ changes: ['a', 'b'].map(added) })
+    const [first, second] = await idsOf('batch-1')
+    await undo({ undone: [first], already_gone: [second] })
+
+    // #when
+    await undo({ undone: [second], already_gone: [first] })
+
+    // #then
+    expect((await rowsOf('ai_batch_changes')).map((row) => row.undone)).toEqual([1, 2])
+  })
+
+  it.each([
+    ['belongs to another person', OTHER_USER_ID, 'batch-1'],
+    ['is unknown', USER_ID, 'unknown'],
+  ])('saves nothing when the batch %s', async (_name, userId, batch) => {
+    // #given
+    await save()
+    const ids = await idsOf('batch-1')
+    const before = await everythingSaved()
+
+    // #when
+    const undone = undo({ userId, batch, undone: ids, entries: [logEntry('entry-1')] })
+
+    // #then
+    await expect(undone).rejects.toThrow('ai_batches.connection_id')
+    expect(await everythingSaved()).toEqual(before)
   })
 
   it('leaves the changes of another batch alone', async () => {
@@ -749,56 +820,86 @@ describe('addedInBatch', () => {
   })
 })
 
-describe('removedByUndo', () => {
-  const removed = (ids: string[], userId = USER_ID): Promise<Set<string>> =>
-    removedByUndo(db, userId, ids)
+describe('earlierAdditions', () => {
+  const earlier = (ids: string[], userId = USER_ID): Promise<Map<string, EarlierAddition>> =>
+    earlierAdditions(db, userId, ids)
 
-  it('holds an expense that was added and then undone', async () => {
+  it('says when an addition was undone, and nothing about an unknown expense', async () => {
     // #given
     await save()
     await undo()
 
     // #then
-    expect(await removed(['expense-1', 'unknown'])).toEqual(new Set(['expense-1']))
+    expect(await earlier(['expense-1', 'unknown'])).toEqual(new Map([['expense-1', 'undone']]))
   })
 
-  it('leaves out one that was added again', async () => {
+  it('goes by the newest addition', async () => {
     // #given
     await save({ id: 'batch-1' })
     await undo({ batch: 'batch-1' })
     await save({ id: 'batch-2' })
 
     // #then
-    expect(await removed(['expense-1'])).toEqual(new Set())
+    expect(await earlier(['expense-1'])).toEqual(new Map([['expense-1', 'not_undone']]))
   })
 
-  it('holds one that was added, changed and then undone', async () => {
+  it('says when an expense was added, changed and then undone', async () => {
     // #given
     await save({ changes: [added('expense-1'), edited('expense-1')] })
     await undo()
 
     // #then
-    expect(await removed(['expense-1'])).toEqual(new Set(['expense-1']))
+    expect(await earlier(['expense-1'])).toEqual(new Map([['expense-1', 'undone']]))
+  })
+
+  it('doesn’t count an addition as undone when the expense was already gone', async () => {
+    // #given
+    await save()
+    await undo({ already_gone: await idsOf('batch-1') })
+
+    // #then
+    expect(await earlier(['expense-1'])).toEqual(new Map([['expense-1', 'not_undone']]))
+  })
+
+  it('doesn’t go by an older addition that was undone', async () => {
+    // #given
+    await save({ id: 'batch-1' })
+    await undo({ batch: 'batch-1' })
+    await save({ id: 'batch-2' })
+    await undo({ batch: 'batch-2', already_gone: await idsOf('batch-2') })
+
+    // #then
+    expect(await earlier(['expense-1'])).toEqual(new Map([['expense-1', 'not_undone']]))
+  })
+
+  it('doesn’t count an addition as undone after a later change that is in place', async () => {
+    // #given
+    await save({ id: 'batch-1' })
+    await undo({ batch: 'batch-1' })
+    await save({ id: 'batch-2', changes: [deleted('expense-1')] })
+
+    // #then
+    expect(await earlier(['expense-1'])).toEqual(new Map([['expense-1', 'not_undone']]))
+  })
+
+  it('says when an addition is still there', async () => {
+    // #given
+    await save()
+
+    // #then
+    expect(await earlier(['expense-1'])).toEqual(new Map([['expense-1', 'not_undone']]))
   })
 
   it.each([
-    ['is still there', added('expense-1')],
-    ['was deleted', deleted('expense-1')],
-  ])('leaves out one that %s', async (_name, change) => {
-    // #given
-    await save({ changes: [change] })
-
-    // #then
-    expect(await removed(['expense-1'])).toEqual(new Set())
-  })
-
-  it('leaves out an expense whose deletion was undone', async () => {
+    ['in place', false],
+    ['undone', true],
+  ])('says nothing about an expense with only a deletion, %s', async (_name, isUndone) => {
     // #given
     await save({ changes: [deleted('expense-1')] })
-    await undo()
+    if (isUndone) await undo()
 
     // #then
-    expect(await removed(['expense-1'])).toEqual(new Set())
+    expect(await earlier(['expense-1'])).toEqual(new Map())
   })
 
   it("ignores another person's changes", async () => {
@@ -807,7 +908,7 @@ describe('removedByUndo', () => {
     await undo()
 
     // #then
-    expect(await removed(['expense-1'], OTHER_USER_ID)).toEqual(new Set())
+    expect(await earlier(['expense-1'], OTHER_USER_ID)).toEqual(new Map())
   })
 
   it('takes 100 ids', async () => {
@@ -817,7 +918,7 @@ describe('removedByUndo', () => {
     await undo()
 
     // #then
-    expect((await removed(ids)).size).toBe(100)
+    expect((await earlier(ids)).size).toBe(100)
   })
 })
 

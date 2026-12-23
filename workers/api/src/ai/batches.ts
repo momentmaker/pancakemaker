@@ -12,6 +12,9 @@ const UNDO_MS = UNDO_DAYS * 24 * HOUR_MS
 // Each can hold up to MAX_BATCH_CHANGES changes, and one statement deletes them all.
 const ERASED_AT_ONCE = 20
 
+// D1 takes at most 2 MB for one value.
+const MAX_VALUE_BYTES = 1_000_000
+
 const CHANGE_CURSOR = /^(\d{1,15})$/
 
 export type StoredChange = Change & { change_id: number; undone: boolean }
@@ -125,6 +128,23 @@ function insertBatch(
     )
 }
 
+function jsonParts(changes: Change[]): string[] {
+  const parts: string[][] = []
+  const encoder = new TextEncoder()
+  let bytes = MAX_VALUE_BYTES
+  for (const change of changes) {
+    const json = JSON.stringify(change)
+    const added = encoder.encode(json).length + 1
+    if (bytes + added >= MAX_VALUE_BYTES) {
+      parts.push([])
+      bytes = 1
+    }
+    parts.at(-1)!.push(json)
+    bytes += added
+  }
+  return parts.map((part) => `[${part.join(',')}]`)
+}
+
 // Without a batch of this person and connection that can still grow, batch_id is null and the
 // whole save fails.
 function insertChanges(
@@ -132,17 +152,16 @@ function insertChanges(
   userId: string,
   batch: { id: string; connectionId: string },
   changes: Change[],
-): D1PreparedStatement {
-  return db
-    .prepare(
-      `INSERT INTO ai_batch_changes (batch_id, table_name, record_id, before, after)
-       SELECT (SELECT id FROM ai_batches
-               WHERE id = ? AND user_id = ? AND connection_id = ? AND undone_at IS NULL),
-              json_extract(value, '$.table'), json_extract(value, '$.id'),
-              json_extract(value, '$.before'), json_extract(value, '$.after')
-       FROM json_each(?) ORDER BY key`,
-    )
-    .bind(batch.id, userId, batch.connectionId, JSON.stringify(changes))
+): D1PreparedStatement[] {
+  const insert = db.prepare(
+    `INSERT INTO ai_batch_changes (batch_id, table_name, record_id, before, after)
+     SELECT (SELECT id FROM ai_batches
+             WHERE id = ? AND user_id = ? AND connection_id = ? AND undone_at IS NULL),
+            json_extract(value, '$.table'), json_extract(value, '$.id'),
+            json_extract(value, '$.before'), json_extract(value, '$.after')
+     FROM json_each(?) ORDER BY key`,
+  )
+  return jsonParts(changes).map((part) => insert.bind(batch.id, userId, batch.connectionId, part))
 }
 
 export async function saveChanges(
@@ -155,36 +174,56 @@ export async function saveChanges(
   const { batch, changes, userId } = saving
   const { summary } = batch
   const statements = summary === null ? [] : [insertBatch(db, saving, { ...batch, summary })]
-  statements.push(insertChanges(db, userId, batch, changes))
+  statements.push(...insertChanges(db, userId, batch, changes))
   await save(db, saving, changes.length, statements)
+}
+
+// Without this batch of this person, connection_id is null and the whole undo fails.
+function requireBatch(db: D1Database, userId: string, batch: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO ai_batches (id, user_id, connection_id, client_name, summary, created_at)
+       SELECT NULL, ?, NULL, '', '', '' WHERE NOT EXISTS (
+         SELECT 1 FROM ai_batches WHERE id = ? AND user_id = ?
+       )`,
+    )
+    .bind(userId, batch, userId)
 }
 
 export async function saveUndo(
   db: D1Database,
-  saving: Saving & { batch: string; undone: number[] },
+  saving: Saving & {
+    batch: string
+    undone: number[]
+    already_gone: number[] // nothing was left to put back
+  },
 ): Promise<void> {
-  const { batch, undone, userId } = saving
+  const { batch, undone, already_gone, userId } = saving
+  const mark = (value: 1 | 2, ids: number[]): D1PreparedStatement =>
+    db
+      .prepare(
+        `UPDATE ai_batch_changes SET undone = ?
+         WHERE batch_id = ? AND undone = 0 AND id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(value, batch, JSON.stringify(ids))
   await save(db, saving, 0, [
+    requireBatch(db, userId, batch),
+    mark(1, undone),
+    mark(2, already_gone),
     db
-      .prepare(
-        `UPDATE ai_batch_changes SET undone = 1
-         WHERE batch_id = (SELECT id FROM ai_batches WHERE id = ? AND user_id = ?)
-           AND id IN (SELECT value FROM json_each(?))`,
-      )
-      .bind(batch, userId, JSON.stringify(undone)),
-    db
-      .prepare(
-        'UPDATE ai_batches SET undone_at = ? WHERE id = ? AND user_id = ? AND undone_at IS NULL',
-      )
-      .bind(saving.now.toISOString(), batch, userId),
+      .prepare('UPDATE ai_batches SET undone_at = ? WHERE id = ? AND undone_at IS NULL')
+      .bind(saving.now.toISOString(), batch),
   ])
 }
 
 type BatchRow = Omit<BatchView, 'can_undo'>
 
-const BATCH_COLUMNS = `b.id, b.client_name AS app, b.summary, b.created_at, b.undone_at,
-  (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id) AS changes,
-  (SELECT COUNT(*) FROM ai_batch_changes WHERE batch_id = b.id AND undone = 0) AS not_undone`
+const withCounts = (batches: string): string =>
+  `SELECT b.id, b.client_name AS app, b.summary, b.created_at, b.undone_at,
+          COUNT(c.id) AS changes, COALESCE(SUM(c.undone = 0), 0) AS not_undone
+   FROM (${batches}) b LEFT JOIN ai_batch_changes c ON c.batch_id = b.id
+   GROUP BY b.id
+   ORDER BY b.created_at DESC, b.id DESC`
 
 const batchView = (row: BatchRow, now: Date): BatchView => ({
   ...row,
@@ -200,10 +239,12 @@ export async function listBatches(
   const cursor = cursorValue(page.cursor, TIME_CURSOR)
   const { results } = await db
     .prepare(
-      `SELECT ${BATCH_COLUMNS} FROM ai_batches b
-       WHERE b.user_id = ? ${cursor ? 'AND (b.created_at, b.id) < (?, ?)' : ''}
-       ORDER BY b.created_at DESC, b.id DESC
-       LIMIT ?`,
+      withCounts(
+        `SELECT * FROM ai_batches
+         WHERE user_id = ? ${cursor ? 'AND (created_at, id) < (?, ?)' : ''}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`,
+      ),
     )
     .bind(userId, ...(cursor ?? []), limit + 1)
     .all<BatchRow>()
@@ -222,7 +263,7 @@ export async function getBatch(
   now: Date,
 ): Promise<BatchView | null> {
   const row = await db
-    .prepare(`SELECT ${BATCH_COLUMNS} FROM ai_batches b WHERE b.id = ? AND b.user_id = ?`)
+    .prepare(withCounts('SELECT * FROM ai_batches WHERE id = ? AND user_id = ?'))
     .bind(id, userId)
     .first<BatchRow>()
   return row ? batchView(row, now) : null
@@ -250,7 +291,7 @@ const storedChange = (row: ChangeRow): StoredChange =>
     ...row,
     before: parseSnapshot(row.before),
     after: parseSnapshot(row.after),
-    undone: row.undone === 1,
+    undone: row.undone !== 0,
   }) as StoredChange
 
 export async function listChanges(
@@ -302,25 +343,31 @@ export async function addedInBatch(
   return new Set(results.map((row) => row.id))
 }
 
-/** The expenses an undo took away: added, and with no change since then still in place. */
-export async function removedByUndo(
+export type EarlierAddition = 'undone' | 'not_undone'
+
+/**
+ * Whether the newest addition of each expense was undone, with no change since then still in
+ * place. An expense that no AI added in the last 90 days is left out.
+ */
+export async function earlierAdditions(
   db: D1Database,
   userId: string,
   ids: string[],
-): Promise<Set<string>> {
+): Promise<Map<string, EarlierAddition>> {
   const { results } = await db
     .prepare(
-      `SELECT c.record_id AS id
+      `SELECT c.record_id AS id,
+              MAX(CASE WHEN c.before IS NULL AND c.undone = 1 THEN c.id ELSE 0 END)
+                > MAX(CASE WHEN c.undone = 1 THEN 0 ELSE c.id END) AS is_undone
        FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
        WHERE b.user_id = ? AND c.table_name = 'expenses'
          AND c.record_id IN (SELECT value FROM json_each(?))
        GROUP BY c.record_id
-       HAVING MAX(CASE WHEN c.before IS NULL AND c.undone = 1 THEN c.id END)
-            > MAX(CASE WHEN c.undone = 0 THEN c.id ELSE 0 END)`,
+       HAVING MAX(c.before IS NULL)`,
     )
     .bind(userId, JSON.stringify(ids))
-    .all<{ id: string }>()
-  return new Set(results.map((row) => row.id))
+    .all<{ id: string; is_undone: number }>()
+  return new Map(results.map((row) => [row.id, row.is_undone ? 'undone' : 'not_undone']))
 }
 
 export async function eraseOldBatches(db: D1Database, now: Date): Promise<void> {

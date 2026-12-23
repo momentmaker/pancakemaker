@@ -343,6 +343,7 @@ describe('editing', () => {
       now: new Date(),
       batch,
       undone: changes.map((change) => change.change_id),
+      already_gone: [],
     })
   }
 

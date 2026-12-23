@@ -4,10 +4,10 @@ import type { Bindings } from '../types.js'
 import {
   addedInBatch,
   changesToday,
+  earlierAdditions,
   findOpenBatch,
   LogMovedError,
   MAX_BATCH_CHANGES,
-  removedByUndo,
   saveChanges,
 } from './batches.js'
 import { limitsReset, MAX_CHANGES_PER_DAY } from './connections.js'
@@ -241,7 +241,11 @@ export class AiLedger extends DurableObject<Bindings> {
     const now = new Date()
     const batch = await batchFor(d1, { userId, connectionId, now }, options)
     const context: EditContext = {
-      removedByUndo: await removedByUndo(d1, userId, await externalExpenseIds(userId, additions)),
+      earlierAdditions: await earlierAdditions(
+        d1,
+        userId,
+        await externalExpenseIds(userId, additions),
+      ),
       addedInBatch: batch.changes > 0 ? await addedInBatch(d1, userId, batch.id) : new Set(),
     }
     const { result: plan, entries } = await planChanges(db, (tx) => work(tx, context))
