@@ -50,6 +50,10 @@ export interface ExpenseView {
   version: string
 }
 
+export interface SimilarExpense extends ExpenseView {
+  deleted?: true
+}
+
 export interface ExpensePage {
   expenses: ExpenseView[]
   next_cursor: string | null
@@ -322,6 +326,7 @@ function textConditions(text: string | undefined): Condition[] {
 type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipts' | 'version'> & {
   amount: number
   updated_at: string
+  deleted_at: string | null
   recurring: number
   expense_key: string
 }
@@ -378,7 +383,7 @@ async function findExpenses(
   return db.query<FoundExpense>(
     `SELECT e.id, e.date, e.amount, e.currency, e.description,
             c.name AS category, c.id AS category_id, p.name AS panel, p.id AS panel_id,
-            r.type AS route, e.updated_at, ${EXPENSE_KEY_SQL} AS expense_key,
+            r.type AS route, e.updated_at, e.deleted_at, ${EXPENSE_KEY_SQL} AS expense_key,
             (e.source_expense_id IS NOT NULL OR e.is_recurring = 1
              OR e.recurrence_type IS NOT NULL OR p.recurrence_type IS NOT NULL) AS recurring
      ${LIVE_EXPENSES}
@@ -407,7 +412,7 @@ async function expenseViews(db: Database, rows: FoundExpense[]): Promise<Expense
     rows.map((row) => row.expense_key),
   )
   return Promise.all(
-    rows.map(async ({ expense_key, amount, recurring, updated_at, ...row }) => {
+    rows.map(async ({ expense_key, amount, recurring, updated_at, deleted_at: _, ...row }) => {
       const view = {
         ...row,
         amount: toDecimal(amount),
@@ -446,32 +451,63 @@ export async function getExpense(db: Database, id: string): Promise<ExpenseView 
 const NEAR_DAYS = 5
 const MAX_SIMILAR = 5
 
-/** Expenses with this currency and amount on a nearby date, the closest first. */
+const isNear = (date: string): string =>
+  `e.date BETWEEN DATE(${date}, '-${NEAR_DAYS} days') AND DATE(${date}, '+${NEAR_DAYS} days')`
+
+interface ExpenseValues {
+  date: string
+  amount: number
+  currency?: string
+}
+
+/**
+ * Expenses with this currency and amount on a nearby date. Those that aren't deleted come first,
+ * and then the closest.
+ */
 export async function findSimilarExpenses(
   db: Database,
-  expense: { date: string; amount: number; currency: string },
-  leftOut: ReadonlySet<string>,
-): Promise<ExpenseView[]> {
-  const { date, amount, currency } = expense
+  { date, amount, currency }: ExpenseValues,
+  leftOut: { added: ReadonlySet<string>; undone: ReadonlySet<string> },
+): Promise<SimilarExpense[]> {
   const rows = await findExpenses(
     db,
-    `WHERE e.deleted_at IS NULL AND e.currency = ? AND e.amount = ?
-       AND e.date BETWEEN DATE(?, ?) AND DATE(?, ?)
+    `WHERE e.currency = ? AND e.amount = ? AND ${isNear('?')}
        AND e.id NOT IN (SELECT value FROM json_each(?))
-     ORDER BY ABS(JULIANDAY(e.date) - JULIANDAY(?)), e.date DESC, e.id LIMIT ?`,
+       AND (e.deleted_at IS NULL OR e.id NOT IN (SELECT value FROM json_each(?)))
+     ORDER BY e.deleted_at IS NOT NULL, ABS(JULIANDAY(e.date) - JULIANDAY(?)), e.date DESC, e.id
+     LIMIT ?`,
     [
       currency,
       amount,
       date,
-      `-${NEAR_DAYS} days`,
       date,
-      `+${NEAR_DAYS} days`,
-      JSON.stringify([...leftOut]),
+      JSON.stringify([...leftOut.added]),
+      JSON.stringify([...leftOut.undone]),
       date,
       MAX_SIMILAR,
     ],
   )
-  return expenseViews(db, rows)
+  const views = await expenseViews(db, rows)
+  return views.map((view, index) =>
+    rows[index].deleted_at === null ? view : { ...view, deleted: true },
+  )
+}
+
+/** The IDs of all deleted expenses that findSimilarExpenses could give for one of these. */
+export async function findSimilarDeleted(
+  db: Database,
+  expenses: ExpenseValues[],
+): Promise<string[]> {
+  const rows = await db.query<{ id: string }>(
+    `SELECT DISTINCT e.id
+     FROM json_each(?) wanted
+     CROSS JOIN expenses e ON ${isNear("json_extract(wanted.value, '$.date')")}
+     WHERE e.deleted_at IS NOT NULL
+       AND e.amount = json_extract(wanted.value, '$.amount')
+       AND e.currency = json_extract(wanted.value, '$.currency')`,
+    [JSON.stringify(expenses)],
+  )
+  return rows.map((row) => row.id)
 }
 
 const GROUPS: Record<TotalsGroup, { key: string; id?: string; route?: string; join?: string }> = {

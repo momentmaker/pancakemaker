@@ -21,6 +21,7 @@ import { durableDatabase } from './durable-database.js'
 import { readSummary } from './edit-input.js'
 import {
   canSave,
+  deletedLikeAdditions,
   editResult,
   externalExpenseIds,
   planAdditions,
@@ -274,11 +275,10 @@ export class AiLedger extends DurableObject<Bindings> {
     const now = new Date()
     const batch = await batchFor(d1, { userId, connectionId, now }, options)
     const context: EditContext = {
-      earlierAdditions: await earlierAdditions(
-        d1,
-        userId,
-        await externalExpenseIds(userId, additions),
-      ),
+      earlierAdditions: await earlierAdditions(d1, userId, [
+        ...(await externalExpenseIds(userId, additions)),
+        ...(await deletedLikeAdditions(db, additions)),
+      ]),
       addedInBatch: batch.changes > 0 ? await addedInBatch(d1, userId, batch.id) : new Set(),
     }
     const { result: plan, entries } = await planChanges(db, (tx) => work(tx, context))

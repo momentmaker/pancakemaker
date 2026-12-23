@@ -35,7 +35,13 @@ import {
   type Problem,
 } from './edit-input.js'
 import { InvalidEditError } from './errors.js'
-import { findSimilarExpenses, getExpense, type ExpenseView } from './reads.js'
+import {
+  findSimilarDeleted,
+  findSimilarExpenses,
+  getExpense,
+  type ExpenseView,
+  type SimilarExpense,
+} from './reads.js'
 import {
   changeView,
   isSameExpense,
@@ -98,12 +104,13 @@ export interface EditResult {
     id: string
     reason: 'already_added' | 'deleted' | 'no_change'
   }[]
-  possible_duplicates: { item: number; existing: ExpenseView[] }[]
+  possible_duplicates: { item: number; existing: SimilarExpense[] }[]
   problems: { item: number; message: string; current?: ExpenseView }[]
 }
 
 /** What working out an addition needs from D1. */
 export interface EditContext {
+  // Of the expenses in externalExpenseIds and deletedLikeAdditions.
   earlierAdditions: ReadonlyMap<string, EarlierAddition>
   addedInBatch: ReadonlySet<string>
 }
@@ -115,7 +122,7 @@ export interface EditPlan extends Pick<EditResult, 'skipped' | 'possible_duplica
 type Outcome =
   | { change: Change; version: string | null }
   | { skipped: EditResult['skipped'][number]['reason']; id: string }
-  | { existing: ExpenseView[] }
+  | { existing: SimilarExpense[] }
   | null // it has problems
 
 const UNKNOWN_EXPENSE = 'No expense has this ID. It may have been deleted'
@@ -190,6 +197,19 @@ export function externalExpenseIds(userId: string, items: NewExpense[]): Promise
   return Promise.all(externalIds.map((externalId) => externalExpenseId(userId, externalId)))
 }
 
+/** The deleted expenses that additions can be possible duplicates of. */
+export function deletedLikeAdditions(db: Database, items: NewExpense[]): Promise<string[]> {
+  // An item that can't be read matches nothing here, and planAdditions lists its problems.
+  const wanted = items
+    .filter((item) => !item.allow_duplicate)
+    .map(({ date, amount, currency }) => ({
+      date: readDate(date, []),
+      amount: readAmount(amount, []),
+      currency: readCurrency(currency, []),
+    }))
+  return findSimilarDeleted(db, wanted)
+}
+
 interface CheckedExpense {
   date: string
   amount: number
@@ -259,6 +279,9 @@ export async function planAdditions(
 ): Promise<EditPlan> {
   const externalIds = new Set<string>()
   const added = new Set(context.addedInBatch)
+  const undone = new Set(
+    [...context.earlierAdditions].filter(([, state]) => state === 'undone').map(([id]) => id),
+  )
   return planItems(items, async (input, problems) => {
     const externalId = ifGiven(input.external_id, (value) => readExternalId(value, problems))
     if (externalId !== undefined && externalIds.has(externalId)) {
@@ -285,7 +308,7 @@ export async function planAdditions(
     const expense = await checkNewExpense(tx, input, problems)
     if (!expense) return null
     if (!input.allow_duplicate) {
-      const existing = await findSimilarExpenses(tx, expense, added)
+      const existing = await findSimilarExpenses(tx, expense, { added, undone })
       if (existing.length > 0) return { existing }
     }
     const id =

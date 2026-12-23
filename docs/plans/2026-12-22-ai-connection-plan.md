@@ -834,6 +834,7 @@ The copy never holds a change the log doesn't. This replaces the spec's "the cop
 - Every edit answers with one shape, `EditResult`. It has a `status`, because a list called `saved` would mislead an AI that asked for a preview.
 - An expense removed by Undo can be added again with the same `external_id`. One that was deleted can't, whoever deleted it.
 - Possible duplicates aren't looked for among the items of one call or one batch. Two equal coffees in one bank export are both real.
+- A deleted expense counts as a possible duplicate too, because an AI can make up another `external_id` the next time. An AI's own addition that was undone doesn't, so an import can be undone and repeated.
 - A batch holds at most 1,000 changes, so Undo fits in one write.
 - Undo doesn't count toward the 2,000 changes a day.
 - Any connection that may edit can undo any batch of the same person, because reconnecting gives an AI a new connection.
@@ -1210,7 +1211,7 @@ All problems in a call are collected, and any problem or possible duplicate mean
   1. The panel is chosen as the receipt form does it, in the expense's currency.
   2. A category in the other route without a panel moves a one-time expense to that route's panel.
   3. `external_id`: the same one again is `already_added`; after the person deleted it, `deleted`; after an undo, it's added again with the new values and only its new tags; another person's ID for it is different.
-  4. Possible duplicates: same currency and amount 5 days apart is one, 6 days apart isn't; another currency isn't; a deleted expense isn't; two equal items in one call aren't; one added earlier in the same batch isn't; `allow_duplicate` adds it.
+  4. Possible duplicates: same currency and amount 5 days apart is one, 6 days apart isn't; another currency isn't; a deleted expense is one, unless its addition was undone; two equal items in one call aren't; one added earlier in the same batch isn't; `allow_duplicate` adds it.
   5. Tags: `tags: []` removes all, leaving them out keeps them, and `+` in a description stays there.
   6. One charge of a series: its amount can change, its date can't, and it can be deleted.
   7. Deleting an expense removes its receipts on the devices, and D1 marks the files deleted.

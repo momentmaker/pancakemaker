@@ -91,7 +91,7 @@ A call saves everything or nothing. If one item is wrong, the answer says which 
 ### Avoiding duplicates
 
 - **`external_id`:** an optional ID from the source, such as a transaction ID. The expense's own ID is made from it, so adding it again changes nothing and reports "already added". If the person deleted that expense, it's reported and not added back.
-- **Possible duplicates:** an expense with the same currency and amount as an existing one, within 5 days, isn't added. The call returns both and adds nothing until the AI repeats it with that item marked as allowed.
+- **Possible duplicates:** an expense with the same currency and amount as an existing one, within 5 days, isn't added. The call returns both and adds nothing until the AI repeats it with that item marked as allowed. A deleted expense counts too, except one that an AI added and an undo removed.
 
 ### Following the app's rules
 

@@ -17,6 +17,7 @@ import type { LogEntry } from '../lib/sync-log.js'
 import { durableDatabase } from './durable-database.js'
 import {
   canSave,
+  deletedLikeAdditions,
   editResult,
   externalExpenseIds,
   MAX_ITEMS,
@@ -493,6 +494,13 @@ describe('external_id', () => {
 })
 
 describe('possible duplicates', () => {
+  // Deleting it also gives it another version.
+  const asDeleted = (expense: ExpenseView): object => ({
+    ...expense,
+    version: expect.any(String),
+    deleted: true,
+  })
+
   it.each([
     ['5 days before', { date: '2026-09-30' }, 1],
     ['5 days after', { date: '2026-10-10' }, 1],
@@ -529,12 +537,77 @@ describe('possible duplicates', () => {
     ])
   })
 
-  it('leaves out deleted expenses', async () => {
+  it.each([
+    ['5 days before', { date: '2026-09-30' }, 1],
+    ['6 days after', { date: '2026-10-11' }, 0],
+    ['another amount', { amount: 451 }, 0],
+    ['another currency', { currency: 'EUR' }, 0],
+  ])('looks at a deleted expense with %s, and says it’s deleted', async (_name, values, found) => {
     // #given
-    await softDeleteExpense(db, (await stored()).id)
+    const existing = await stored(values)
+    await softDeleteExpense(db, existing.id)
+
+    // #when
+    const { possible_duplicates } = await adding([coffee()])
 
     // #then
-    expect((await adding([coffee()])).possible_duplicates).toEqual([])
+    expect(possible_duplicates).toEqual(found ? [{ item: 0, existing: [asDeleted(existing)] }] : [])
+  })
+
+  it('looks at a deleted charge of a series', async () => {
+    // #given
+    const { charge } = await monthlySeries()
+    await softDeleteExpense(db, charge.id)
+
+    // #then
+    expect((await adding([coffee({ date: '2026-09-06' })])).possible_duplicates).toEqual([
+      { item: 0, existing: [asDeleted(charge)] },
+    ])
+  })
+
+  it('gives the deleted ones after all others', async () => {
+    // #given
+    for (const days of [0, 1, 2]) {
+      await softDeleteExpense(db, (await stored({ date: daysOn('2026-10-05', days) })).id)
+    }
+    for (const days of [3, 4, 5]) await stored({ date: daysOn('2026-10-05', days) })
+
+    // #when
+    const { possible_duplicates } = await adding([coffee()])
+
+    // #then
+    expect(possible_duplicates[0].existing.map(({ date, deleted }) => [date, deleted])).toEqual([
+      ['2026-10-08', undefined],
+      ['2026-10-09', undefined],
+      ['2026-10-10', undefined],
+      ['2026-10-05', true],
+      ['2026-10-06', true],
+    ])
+  })
+
+  it('leaves out a deleted expense whose addition was undone, but not one that is back', async () => {
+    // #given
+    const { id } = await stored()
+    const context: Partial<EditContext> = { earlierAdditions: new Map([[id, 'undone']]) }
+
+    // #then
+    expect((await adding([coffee()], context)).possible_duplicates).toHaveLength(1)
+    await softDeleteExpense(db, id)
+    expect((await adding([coffee()], context)).changes).toHaveLength(1)
+  })
+
+  it('includes a deleted expense that an AI added, when that wasn’t undone', async () => {
+    // #given
+    const { id } = await stored()
+    await softDeleteExpense(db, id)
+
+    // #when
+    const { possible_duplicates } = await adding([coffee()], {
+      earlierAdditions: new Map([[id, 'not_undone']]),
+    })
+
+    // #then
+    expect(possible_duplicates).toMatchObject([{ existing: [{ id, deleted: true }] }])
   })
 
   it('leaves out the other items of the call', async () => {
@@ -553,6 +626,7 @@ describe('possible duplicates', () => {
   it('adds an item that is allowed', async () => {
     // #given
     await stored()
+    await softDeleteExpense(db, (await stored()).id)
 
     // #then
     expect((await adding([coffee({ allow_duplicate: true })])).changes).toHaveLength(1)
@@ -567,6 +641,43 @@ describe('possible duplicates', () => {
 
     // #then
     expect([result.possible_duplicates[0].item, result.problems[0].item]).toEqual([0, 1])
+  })
+})
+
+describe('deletedLikeAdditions', () => {
+  it('finds the deleted expenses that could be one of the items, each once', async () => {
+    // #given
+    const near = await stored({ date: '2026-09-30' })
+    const other = await stored({ amount: 1200, currency: 'EUR' })
+    const far = await stored({ date: '2026-10-11' })
+    const allowed = await stored({ amount: 777 })
+    for (const { id } of [near, other, far, allowed]) await softDeleteExpense(db, id)
+    await stored()
+
+    // #when
+    const found = await deletedLikeAdditions(db, [
+      coffee(),
+      coffee({ date: '2026-10-04' }),
+      coffee({ amount: '12', currency: 'eur' }),
+      coffee({ amount: '7.77', allow_duplicate: true }),
+    ])
+
+    // #then
+    expect(found.sort()).toEqual([near.id, other.id].sort())
+  })
+
+  it('leaves out items that can’t be read', async () => {
+    // #given
+    await softDeleteExpense(db, (await stored()).id)
+
+    // #then
+    expect(
+      await deletedLikeAdditions(db, [
+        coffee({ date: 'October 5' }),
+        coffee({ amount: '4,50' }),
+        coffee({ currency: 'dollars' }),
+      ]),
+    ).toEqual([])
   })
 })
 

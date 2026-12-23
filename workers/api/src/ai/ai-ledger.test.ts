@@ -554,6 +554,60 @@ describe('editing', () => {
     })
   })
 
+  describe('an expense that was deleted, under another external_id', () => {
+    const item = (external_id: string): NewExpense => coffee({ external_id })
+
+    async function personDeletes(id: string): Promise<void> {
+      await syncDevice(d1, device)
+      const live = await getEditableExpense(device.db, device.userId, id)
+      await removeExpense(device.db, device.userId, live!)
+      await syncDevice(d1, device)
+    }
+
+    const asksAbout = (id: string): object => ({
+      status: 'nothing_saved',
+      possible_duplicates: [{ item: 0, existing: [{ id, deleted: true }] }],
+    })
+
+    it.each<[string, (id: string) => Promise<unknown>]>([
+      ['the person', personDeletes],
+      [
+        'the AI',
+        async (id) => ledger.deleteExpenses(PERSON, CONNECTION, [await found(id)], SUMMARY),
+      ],
+    ])('is a possible duplicate when %s deleted it', async (_name, deletes) => {
+      // #given
+      const { changes } = await add([item('october-1')])
+      await deletes(changes[0].id!)
+
+      // #then
+      expect(await add([item('statement-1')])).toMatchObject(asksAbout(changes[0].id!))
+      expect((await add([{ ...item('statement-1'), allow_duplicate: true }])).status).toBe('saved')
+    })
+
+    it('is a possible duplicate when the person deleted it before an undo', async () => {
+      // #given
+      const { batch, changes } = await add([item('october-1')])
+      await personDeletes(changes[0].id!)
+      await ledger.undo(PERSON, batch!)
+
+      // #then
+      expect(await add([item('statement-1')])).toMatchObject(asksAbout(changes[0].id!))
+    })
+
+    it('is added without asking after an undo', async () => {
+      // #given
+      const { batch } = await add([item('october-1'), coffee()])
+      await ledger.undo(PERSON, batch!)
+
+      // #when
+      const again = await add([item('statement-1'), coffee()])
+
+      // #then
+      expect([again.status, again.changes.length]).toEqual(['saved', 2])
+    })
+  })
+
   describe('the version of an expense', () => {
     async function onDevice(work: () => Promise<unknown>): Promise<void> {
       await syncDevice(d1, device)
