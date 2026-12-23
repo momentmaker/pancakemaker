@@ -47,6 +47,14 @@ export function readDescription(value: string, problems: Problem[]): string | nu
   return description || null
 }
 
+// An edit saves the description again, and the app refuses one this long even when it's unchanged.
+export function checkStoredDescription(description: string | null, problems: Problem[]): void {
+  if (description === null || description.length <= MAX_DESCRIPTION_LENGTH) return
+  problems.push({
+    message: `The stored description has more than ${MAX_DESCRIPTION_LENGTH} characters, and the app can’t save it again. Give a description of at most ${MAX_DESCRIPTION_LENGTH} characters too`,
+  })
+}
+
 export function readTags(values: string[], problems: Problem[]): string[] {
   const tags = [...new Set(values.map((tag) => tag.trim().replace(/^\+/, '').toLowerCase()))]
   const isTag = (tag: string): boolean => /^\S+$/.test(tag) && tag.length <= MAX_TAG_LENGTH

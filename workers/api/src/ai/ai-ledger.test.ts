@@ -6,8 +6,17 @@ import {
   removeExpense,
   type ExpenseEdit,
 } from '@pancakemaker/ledger/expense-actions'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { DatabaseRow } from '@pancakemaker/ledger/interface'
-import { createReceipt } from '@pancakemaker/ledger/receipts'
+import { tagExpense, untagExpense } from '@pancakemaker/ledger/lenses'
+import {
+  createCategory,
+  createPanel,
+  logSyncEntry,
+  updateCategory,
+  updatePanel,
+} from '@pancakemaker/ledger/queries'
+import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
@@ -427,11 +436,11 @@ describe('editing', () => {
 
     it('deleting, with the receipts', async () => {
       // #given
-      const expense = await addedExpense()
+      const { id } = await addedExpense()
       await syncDevice(d1, device)
       await createReceipt(device.db, device.userId, {
         id: 'receipt-1',
-        expenseKey: expense.id,
+        expenseKey: id,
         contentType: 'image/jpeg',
         byteSize: 100,
       })
@@ -443,6 +452,7 @@ describe('editing', () => {
         )
         .bind(PERSON.id)
         .run()
+      const expense = await found(id)
 
       // #when
       await previewed((options) => ledger.deleteExpenses(PERSON, CONNECTION, [expense], options))
@@ -586,7 +596,18 @@ describe('editing', () => {
       await syncDevice(d1, device)
 
       // #then
-      expect((await add([item()])).skipped[0].reason).toBe('deleted_by_person')
+      expect((await add([item()])).skipped[0].reason).toBe('deleted')
+    })
+
+    it('doesn’t add an expense that the AI deleted', async () => {
+      // #given
+      const { changes } = await add([item()])
+      await ledger.deleteExpenses(PERSON, CONNECTION, [await found(changes[0].id!)], SUMMARY)
+
+      // #then
+      expect((await add([item()])).skipped).toEqual([
+        { item: 0, id: changes[0].id, reason: 'deleted' },
+      ])
     })
 
     it('adds an expense again after an undo, with only its new tags', async () => {
@@ -607,6 +628,160 @@ describe('editing', () => {
       })
       expect((await add([item()])).skipped[0].reason).toBe('already_added')
       await expectSameRowsEverywhere()
+    })
+  })
+
+  describe('the version of an expense', () => {
+    async function onDevice(work: () => Promise<unknown>): Promise<void> {
+      await syncDevice(d1, device)
+      await work()
+      await syncDevice(d1, device)
+    }
+
+    const addReceipt = (id: string, expenseKey: string): Promise<boolean> =>
+      createReceipt(device.db, device.userId, {
+        id,
+        expenseKey,
+        contentType: 'image/jpeg',
+        byteSize: 100,
+      })
+
+    async function addGroup(table: 'categories' | 'panels'): Promise<string> {
+      const [{ route_id }] = await device.db.query<{ route_id: string }>(
+        'SELECT route_id FROM panels WHERE id = ?',
+        [place.panelId],
+      )
+      const group =
+        table === 'panels'
+          ? await createPanel(device.db, route_id, 'Wallet', 'USD', 9)
+          : await createCategory(device.db, route_id, 'Cafes', '#38bdf8', 20)
+      await logSyncEntry(device.db, device.userId, table, group.id, 'create', { ...group })
+      await syncDevice(d1, device)
+      return group.id
+    }
+
+    async function expectNewVersion(old: ExpenseView): Promise<void> {
+      const updated = await ledger.updateExpenses(
+        PERSON,
+        CONNECTION,
+        [{ id: old.id, version: old.version, amount: '9.00' }],
+        SUMMARY,
+      )
+      const refused = await ledger.deleteExpenses(PERSON, CONNECTION, [old], SUMMARY)
+      const { current } = refused.problems[0]
+      expect(updated.problems).toEqual(refused.problems)
+      expect(refused.problems).toEqual([
+        {
+          item: 0,
+          message: 'This expense changed since you read it',
+          current: await found(old.id),
+        },
+      ])
+      expect(current?.version).not.toBe(old.version)
+      const deleted = await ledger.deleteExpenses(PERSON, CONNECTION, [current!], SUMMARY)
+      expect(deleted.status).toBe('saved')
+    }
+
+    it('is another one after the person attaches or removes a receipt', async () => {
+      // #given
+      const [first, second] = [await addedExpense(), await addedExpense({ amount: '7.00' })]
+      await onDevice(() => addReceipt('receipt-2', second.id))
+      const withReceipt = await found(second.id)
+
+      // #when
+      await onDevice(async () => {
+        await addReceipt('receipt-1', first.id)
+        await changeReceipt(device.db, device.userId, 'receipt-2', { expense_key: null })
+      })
+
+      // #then
+      await expectNewVersion(first)
+      await expectNewVersion(withReceipt)
+    })
+
+    it('is another one after the person changes the tags', async () => {
+      // #given
+      const [first, second] = [await addedExpense(), await addedExpense({ amount: '7.00' })]
+
+      // #when
+      await onDevice(async () => {
+        await tagExpense(device.db, device.userId, first.id, ['trip'])
+        await untagExpense(device.db, device.userId, second.id, 'work')
+      })
+
+      // #then
+      await expectNewVersion(first)
+      await expectNewVersion(second)
+    })
+
+    it('is another one after its category is deleted and it moves', async () => {
+      // #given
+      const categoryId = await addGroup('categories')
+      const expense = await addedExpense({ category_id: categoryId })
+
+      // #when
+      await onDevice(() =>
+        deleteGroup(device.db, device.userId, 'categories', categoryId, place.categoryId),
+      )
+
+      // #then
+      await expectNewVersion(expense)
+    })
+
+    it('is another one after its panel is deleted and it moves', async () => {
+      // #given
+      const panelId = await addGroup('panels')
+      const expense = await addedExpense({ panel_id: panelId })
+
+      // #when
+      await onDevice(() => deleteGroup(device.db, device.userId, 'panels', panelId, place.panelId))
+
+      // #then
+      await expectNewVersion(expense)
+    })
+
+    it('stays the same when its category or panel is renamed', async () => {
+      // #given
+      const { id, version } = await addedExpense()
+
+      // #when
+      await onDevice(async () => {
+        const category = await updateCategory(device.db, place.categoryId, { name: 'Wellness' })
+        const panel = await updatePanel(device.db, place.panelId, { name: 'Every day' })
+        for (const [table, row] of [
+          ['categories', category!],
+          ['panels', panel!],
+        ] as const) {
+          await logSyncEntry(device.db, device.userId, table, row.id, 'update', { ...row })
+        }
+      })
+
+      // #then
+      expect(await found(id)).toMatchObject({ category: 'Wellness', panel: 'Every day', version })
+    })
+
+    it('that a save returns works in the next call', async () => {
+      // #given
+      const added = (await add([coffee({ external_id: 'bank-1' })])).changes[0]
+      const ref = { id: added.id!, version: added.version! }
+
+      // #when
+      const changed = await ledger.updateExpenses(
+        PERSON,
+        CONNECTION,
+        [{ ...ref, amount: '5.25', tags: ['Trip', 'cafe'] }],
+        SUMMARY,
+      )
+      const { id, version } = changed.changes[0]
+      const deleted = await ledger.deleteExpenses(
+        PERSON,
+        CONNECTION,
+        [{ id: id!, version: version! }],
+        SUMMARY,
+      )
+
+      // #then
+      expect([changed.status, deleted.status]).toEqual(['saved', 'saved'])
     })
   })
 

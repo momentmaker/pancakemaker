@@ -79,7 +79,10 @@ const coffee = (overrides: Partial<NewExpense> = {}): NewExpense => ({
   ...overrides,
 })
 
-async function stored(overrides: Partial<NewExpenseInput> = {}): Promise<ExpenseView> {
+async function stored(
+  overrides: Partial<NewExpenseInput> = {},
+  tags: string[] = [],
+): Promise<ExpenseView> {
   const { id } = await saveNewExpense(db, userId, {
     panelId: personal.panelId,
     categoryId: personal.categoryId,
@@ -89,6 +92,7 @@ async function stored(overrides: Partial<NewExpenseInput> = {}): Promise<Expense
     description: 'Coffee at Corner Cafe',
     ...overrides,
   })
+  await tagExpense(db, userId, id, tags)
   return view(id)
 }
 
@@ -390,15 +394,13 @@ describe('external_id', () => {
     expect(result.entries).toEqual([])
   })
 
-  it('doesn’t bring back an expense the person deleted', async () => {
+  it('doesn’t bring back an expense that was deleted', async () => {
     // #given
     const { id } = await storedWithId()
     await softDeleteExpense(db, id)
 
     // #then
-    expect((await adding([withId()])).skipped).toEqual([
-      { item: 0, id, reason: 'deleted_by_person' },
-    ])
+    expect((await adding([withId()])).skipped).toEqual([{ item: 0, id, reason: 'deleted' }])
   })
 
   it('brings back an expense that an undo removed, with the new values and tags', async () => {
@@ -442,7 +444,6 @@ describe('external_id', () => {
       currency: 'USD',
       description: null,
       deleted_at: null,
-      updated_at: result.changes[0].version,
     })
   })
 })
@@ -618,8 +619,7 @@ describe('planUpdates', () => {
     ['replaces the tags', ['work', 'trip'], ['trip', 'work']],
   ])('%s', async (_name, tags, expected) => {
     // #given
-    const expense = await stored()
-    await tagExpense(db, userId, expense.id, ['work', 'coffee'])
+    const expense = await stored({}, ['work', 'coffee'])
 
     // #when
     let kept: string[] | undefined
@@ -652,8 +652,7 @@ describe('planUpdates', () => {
 
   it('skips an update that changes nothing, and logs nothing', async () => {
     // #given
-    const expense = await stored()
-    await tagExpense(db, userId, expense.id, ['work', 'coffee'])
+    const expense = await stored({}, ['work', 'coffee'])
 
     // #when
     const result = await updating([
@@ -687,6 +686,24 @@ describe('planUpdates', () => {
     expect(result.problems).toEqual([
       { item: 0, message: 'This expense changed since you read it', current: expense },
     ])
+  })
+
+  it('asks for a shorter description when the stored one is too long', async () => {
+    // #given
+    const expense = await stored({ description: 'a'.repeat(501) })
+
+    // #when
+    const refused = await updating([change(expense, { amount: '0' })])
+    const changed = await updating([
+      change(expense, { amount: '9.00', description: 'a'.repeat(500) }),
+    ])
+
+    // #then
+    expect(messages(refused)).toEqual([
+      'amount must be more than 0, like 12.50',
+      'The stored description has more than 500 characters, and the app can’t save it again. Give a description of at most 500 characters too',
+    ])
+    expect(changed.changes).toHaveLength(1)
   })
 
   it('refuses an expense that is unknown, deleted or twice in the call', async () => {
@@ -804,7 +821,7 @@ describe('planDeletions', () => {
     })
 
     // #when
-    const result = await deleting([expense])
+    const result = await deleting([await view(expense.id)])
 
     // #then
     expect(result.changes).toMatchObject([

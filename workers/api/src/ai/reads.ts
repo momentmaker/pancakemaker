@@ -1,5 +1,6 @@
 import type { ReceiptContentType } from '@pancakemaker/shared'
 import { parseAmount } from '@pancakemaker/ledger/amount'
+import { derivedId } from '@pancakemaker/ledger/derived-id'
 import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import { isImportDate } from '@pancakemaker/ledger/import-values'
 import type { Database } from '@pancakemaker/ledger/interface'
@@ -318,8 +319,9 @@ function textConditions(text: string | undefined): Condition[] {
   return words.map(wordCondition)
 }
 
-type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipts'> & {
+type FoundExpense = Omit<ExpenseView, 'amount' | 'tags' | 'recurring' | 'receipts' | 'version'> & {
   amount: number
+  updated_at: string
   recurring: number
   expense_key: string
 }
@@ -376,13 +378,23 @@ async function findExpenses(
   return db.query<FoundExpense>(
     `SELECT e.id, e.date, e.amount, e.currency, e.description,
             c.name AS category, c.id AS category_id, p.name AS panel, p.id AS panel_id,
-            r.type AS route, e.updated_at AS version, ${EXPENSE_KEY_SQL} AS expense_key,
+            r.type AS route, e.updated_at, ${EXPENSE_KEY_SQL} AS expense_key,
             (e.source_expense_id IS NOT NULL OR e.is_recurring = 1
              OR e.recurrence_type IS NOT NULL OR p.recurrence_type IS NOT NULL) AS recurring
      ${LIVE_EXPENSES}
      ${rest}`,
     values,
   )
+}
+
+// updated_at stays the same when tags, receipts, or a deleted category or panel change an expense.
+async function expenseVersion(
+  updatedAt: string,
+  view: Pick<ExpenseView, 'category_id' | 'panel_id' | 'tags' | 'receipts'>,
+): Promise<string> {
+  const { category_id, panel_id, tags, receipts } = view
+  const covered = [updatedAt, category_id, panel_id, [...tags].sort(), [...receipts].sort()]
+  return (await derivedId(JSON.stringify(covered))).slice(0, 16)
 }
 
 async function expenseViews(db: Database, rows: FoundExpense[]): Promise<ExpenseView[]> {
@@ -394,13 +406,18 @@ async function expenseViews(db: Database, rows: FoundExpense[]): Promise<Expense
     db,
     rows.map((row) => row.expense_key),
   )
-  return rows.map(({ expense_key, amount, recurring, ...row }) => ({
-    ...row,
-    amount: toDecimal(amount),
-    tags: tags.get(row.id) ?? [],
-    recurring: recurring === 1,
-    receipts: receipts.get(expense_key) ?? [],
-  }))
+  return Promise.all(
+    rows.map(async ({ expense_key, amount, recurring, updated_at, ...row }) => {
+      const view = {
+        ...row,
+        amount: toDecimal(amount),
+        tags: tags.get(row.id) ?? [],
+        recurring: recurring === 1,
+        receipts: receipts.get(expense_key) ?? [],
+      }
+      return { ...view, version: await expenseVersion(updated_at, view) }
+    }),
+  )
 }
 
 export async function searchExpenses(db: Database, filter: ExpenseFilter): Promise<ExpensePage> {

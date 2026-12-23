@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { appendToLog, type LogEntry } from '../lib/sync-log.js'
 import { createTestD1 } from '../test-d1.js'
 import {
+  addedInBatch,
   changesToday,
   changesToUndo,
   eraseOldBatches,
@@ -718,6 +719,33 @@ describe('changesToUndo', () => {
 
     // #then
     expect(await changesToUndo(db, OTHER_USER_ID, 'batch-1')).toEqual([])
+  })
+})
+
+describe('addedInBatch', () => {
+  it('holds the expenses the batch added, also when it changed them later', async () => {
+    // #given
+    const category: Change = {
+      table: 'categories',
+      id: 'category-1',
+      before: null,
+      after: { name: 'Cafes', color: '#38bdf8', route: 'personal' },
+    }
+    await save({
+      changes: [added('expense-1'), edited('expense-1'), edited('expense-2'), category],
+    })
+    await save({ id: 'batch-2', changes: [added('expense-3')] })
+
+    // #then
+    expect(await addedInBatch(db, USER_ID, 'batch-1')).toEqual(new Set(['expense-1']))
+  })
+
+  it('holds nothing of another person’s batch', async () => {
+    // #given
+    await save()
+
+    // #then
+    expect(await addedInBatch(db, OTHER_USER_ID, 'batch-1')).toEqual(new Set())
   })
 })
 

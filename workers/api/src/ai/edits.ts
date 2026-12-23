@@ -21,6 +21,7 @@ import {
 } from '@pancakemaker/ledger/queries'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import {
+  checkStoredDescription,
   choosePanel,
   findCategory,
   readAmount,
@@ -94,7 +95,7 @@ export interface EditResult {
   skipped: {
     item: number
     id: string
-    reason: 'already_added' | 'deleted_by_person' | 'no_change'
+    reason: 'already_added' | 'deleted' | 'no_change'
   }[]
   possible_duplicates: { item: number; existing: ExpenseView[] }[]
   problems: { item: number; message: string; current?: ExpenseView }[]
@@ -174,12 +175,9 @@ async function changedExpense(
   id: string,
   before: ExpenseSnapshot | null,
 ): Promise<Outcome> {
-  const [row] = await tx.query<{ updated_at: string }>(
-    'SELECT updated_at FROM expenses WHERE id = ?',
-    [id],
-  )
   const after = await readExpense(tx, id)
-  return { change: { table: 'expenses', id, before, after }, version: after && row.updated_at }
+  const saved = await getExpense(tx, id)
+  return { change: { table: 'expenses', id, before, after }, version: saved?.version ?? null }
 }
 
 const externalExpenseId = (userId: string, externalId: string): Promise<string> =>
@@ -276,7 +274,7 @@ export async function planAdditions(
         [id],
       )
       if (earlier?.deleted_at === null) return { skipped: 'already_added', id }
-      if (earlier && !context.removedByUndo.has(id)) return { skipped: 'deleted_by_person', id }
+      if (earlier && !context.removedByUndo.has(id)) return { skipped: 'deleted', id }
       if (earlier) removedId = id
       else newId = id
     }
@@ -313,9 +311,9 @@ function currentExpenses(
       problems.push({ message: UNKNOWN_EXPENSE })
       return null
     }
-    if (live.updated_at !== version) {
-      const current = (await getExpense(tx, id)) ?? undefined
-      problems.push({ message: CHANGED_EXPENSE, current })
+    const current = await getExpense(tx, id)
+    if (current?.version !== version) {
+      problems.push({ message: CHANGED_EXPENSE, current: current ?? undefined })
       return null
     }
     return live
@@ -355,6 +353,9 @@ export async function planUpdates(
     const live = await findCurrent(input, problems)
     const place = live && (await choosePlace(tx, live, input, problems))
     const before = await readExpense(tx, input.id)
+    if (live && description === undefined) {
+      checkStoredDescription(live.description, problems)
+    }
     if (problems.length > 0 || !live || !place || !before) return null
 
     const target: ExpenseSnapshot = {

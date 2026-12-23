@@ -286,6 +286,22 @@ export async function changesToUndo(
   return results.map(storedChange)
 }
 
+export async function addedInBatch(
+  db: D1Database,
+  userId: string,
+  batch: string,
+): Promise<Set<string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT c.record_id AS id
+       FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
+       WHERE b.id = ? AND b.user_id = ? AND c.table_name = 'expenses' AND c.before IS NULL`,
+    )
+    .bind(batch, userId)
+    .all<{ id: string }>()
+  return new Set(results.map((row) => row.id))
+}
+
 /** The expenses an undo took away: added, and with no change since then still in place. */
 export async function removedByUndo(
   db: D1Database,

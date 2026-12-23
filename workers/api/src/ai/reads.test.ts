@@ -326,7 +326,7 @@ describe('searchExpenses', () => {
         tags: ['alpha', 'zeta'],
         recurring: false,
         receipts: ['receipt-beans'],
-        version: saved.updated_at,
+        version: expect.stringMatching(/^[\da-f-]{16}$/),
       },
     ])
   })

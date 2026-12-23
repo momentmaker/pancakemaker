@@ -2,8 +2,8 @@ import { DurableObject } from 'cloudflare:workers'
 import type { Database } from '@pancakemaker/ledger/interface'
 import type { Bindings } from '../types.js'
 import {
+  addedInBatch,
   changesToday,
-  changesToUndo,
   findOpenBatch,
   LogMovedError,
   MAX_BATCH_CHANGES,
@@ -92,12 +92,6 @@ async function batchFor(
     )
   }
   return { id: batch, connectionId, summary: null, changes: open.changes }
-}
-
-// Nothing in an open batch was undone, so what an undo would find is all of it.
-async function addedIn(db: D1Database, userId: string, batch: string): Promise<Set<string>> {
-  const changes = await changesToUndo(db, userId, batch)
-  return new Set(changes.filter((change) => change.before === null).map((change) => change.id))
 }
 
 async function checkLimits(
@@ -248,7 +242,7 @@ export class AiLedger extends DurableObject<Bindings> {
     const batch = await batchFor(d1, { userId, connectionId, now }, options)
     const context: EditContext = {
       removedByUndo: await removedByUndo(d1, userId, await externalExpenseIds(userId, additions)),
-      addedInBatch: batch.changes > 0 ? await addedIn(d1, userId, batch.id) : new Set(),
+      addedInBatch: batch.changes > 0 ? await addedInBatch(d1, userId, batch.id) : new Set(),
     }
     const { result: plan, entries } = await planChanges(db, (tx) => work(tx, context))
     if (!canSave(plan)) return editResult(plan, 'nothing_saved', null)
