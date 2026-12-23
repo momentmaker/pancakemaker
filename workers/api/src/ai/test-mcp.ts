@@ -24,6 +24,8 @@ type CopyMethod =
   | 'deleteExpenses'
   | 'createCategory'
   | 'expectReceipts'
+  | 'receiveReceipt'
+  | 'waitingReceipts'
   | 'undo'
   | 'undoOwn'
 export type FakeCopy = Record<CopyMethod, Mock>
@@ -48,6 +50,8 @@ function fakeCopy(): FakeCopy {
     deleteExpenses: vi.fn(),
     createCategory: vi.fn(),
     expectReceipts: vi.fn(),
+    receiveReceipt: vi.fn(),
+    waitingReceipts: vi.fn(async () => null),
     undo: vi.fn(),
     undoOwn: vi.fn(),
   }

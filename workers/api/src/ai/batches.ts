@@ -4,6 +4,7 @@ import { EditingEndedError } from './errors.js'
 import {
   eraseWaiting,
   expectedCutoff,
+  markReceived,
   putExpected,
   waitingCount,
   type ExpectedReceipt,
@@ -290,6 +291,23 @@ export async function saveExpected(
 }
 
 const NOT_COUNTED: Amounts = { changes: 0, entries: 0 }
+
+/** Counts nothing, because the file was counted when it was asked for. */
+export async function saveReceived(
+  db: D1Database,
+  saving: Saving & {
+    batch: OpenBatch
+    connectionId: string | null // the one that sends the file, or null for the person
+    change: Change
+  },
+): Promise<void> {
+  const { batch, connectionId, change, userId, now } = saving
+  await save(db, saving, NOT_COUNTED, [
+    ...(connectionId === null ? [] : [requireEditor(db, saving, connectionId)]),
+    ...insertChanges(db, batch, [change]),
+    markReceived(db, { userId, id: change.id, now }),
+  ])
+}
 
 // Without this batch of this person, connection_id is null and the whole undo fails.
 function requireBatch(db: D1Database, userId: string, batch: string): D1PreparedStatement {

@@ -108,9 +108,11 @@ export function registerReceiptTools(
         'can send files, send each with an HTTP PUT of its raw bytes to its upload_link: ' +
         'curl -T FILE "LINK". Send a JPEG, PNG, WebP or PDF of at most 5 MB. Send a photo as a ' +
         'JPEG of up to 2,000 pixels on the long side. A link takes one file and works for ' +
-        `${LINK_MINUTES} minutes without a sign-in, so don’t share it. If you can’t send files, ` +
-        'give the person page instead: they open it, signed in, and add all the files there. Tell ' +
-        'them to use the original file names, because each file goes to its expense by its name. ' +
+        `${LINK_MINUTES} minutes without a sign-in, so don’t share it. The answer is attached, or ` +
+        'in_tray when the expense was deleted meanwhile; an error says what to do. If you can’t ' +
+        'send files, give the person page instead: they open it, signed in, and add all the files ' +
+        'there. Tell them to use the original file names, because each file goes to its expense by ' +
+        'its name. ' +
         `Files can arrive for ${EXPECTED_DAYS} days. waiting_receipts in list_activity shows how ` +
         'many are still missing. For new links, repeat the call, with batch if it can still be ' +
         'continued: files that arrived are skipped as already_received. Give the details again ' +

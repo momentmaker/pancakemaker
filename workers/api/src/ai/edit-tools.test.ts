@@ -207,6 +207,7 @@ describe('the edit tools', () => {
     expect(undo?.description).toContain(
       'if that is every change and the batch waits for no receipt files, nothing is saved',
     )
+    expect(undo?.description).toContain('stopped_waiting counts them')
   })
 
   it('leave out what was not given', async () => {
@@ -384,6 +385,7 @@ describe('another person’s batch', () => {
       kept: [],
       receipts_erased: 0,
       later_charges: 0,
+      stopped_waiting: 0,
     })
   })
 })

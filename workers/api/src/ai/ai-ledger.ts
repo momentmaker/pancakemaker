@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { Database } from '@pancakemaker/ledger/interface'
+import { storeReceiptFile } from '../lib/receipt-store.js'
 import type { Bindings } from '../types.js'
 import {
   addedInBatch,
@@ -17,6 +18,7 @@ import {
   saveChanges,
   savedToday,
   saveExpected,
+  saveReceived,
   saveUndo,
   UNDO_DAYS,
   type Amounts,
@@ -45,7 +47,7 @@ import {
   type NewExpense,
 } from './edits.js'
 import { EditingEndedError, InvalidEditError, isForTheAi, UnknownBatchError } from './errors.js'
-import { findExpected } from './expected-receipts.js'
+import { findAccepted, findExpected, listWaiting } from './expected-receipts.js'
 import {
   CopyOutOfDateError,
   logReader,
@@ -76,6 +78,14 @@ import {
   type TrayPage,
   type TrayQuery,
 } from './reads.js'
+import {
+  describeWaiting,
+  planReceived,
+  type ReceivedFile,
+  type ReceivedReceipt,
+  type ReceiveRefusal,
+  type WaitingReceipts,
+} from './receive-receipt.js'
 import { deletedInAddedCategories, planUndo, type UndoContext, type UndoResult } from './undo.js'
 
 // Cloudflare logs every error that leaves a Durable Object, and its text could hold expense data.
@@ -271,6 +281,29 @@ export class AiLedger extends DurableObject<Bindings> {
     )
   }
 
+  /** Without a connection, the person sends the file. */
+  receiveReceipt(
+    person: Person,
+    connectionId: string | null,
+    expectedId: string,
+    file: ReceivedFile,
+  ): Promise<ReceivedReceipt | ReceiveRefusal> {
+    return this.saveInTurn(person, (db) =>
+      this.receiveOnce(db, person, connectionId, expectedId, file),
+    )
+  }
+
+  /** The receipt files that a batch waits for. Null for an unknown batch. */
+  waitingReceipts(person: Person, batch: string): Promise<WaitingReceipts | null> {
+    return this.withCopy(person, async (db) => {
+      const now = new Date()
+      const found = await getBatch(this.env.DB, person.id, batch, now)
+      if (!found) return null
+      const rows = await listWaiting(this.env.DB, { userId: person.id, batch, now })
+      return { batch: found, waiting: await describeWaiting(db, rows) }
+    })
+  }
+
   /** For the person: any of their batches that isn't too old. */
   undo(person: Person, batch: string): Promise<UndoResult> {
     return this.saveInTurn(person, (db) => this.undoOnce(db, person, batch, null))
@@ -408,6 +441,40 @@ export class AiLedger extends DurableObject<Bindings> {
     return expectResult(plan, 'saved', batch.id)
   }
 
+  // The file is stored before its receipt exists. When saving fails, the row still waits, so
+  // sending the file again finishes it, and an undo or the daily job erases the file.
+  private async receiveOnce(
+    db: Database,
+    { id: userId }: Person,
+    connectionId: string | null,
+    expectedId: string,
+    file: ReceivedFile,
+  ): Promise<ReceivedReceipt | ReceiveRefusal> {
+    const d1 = this.env.DB
+    const now = new Date()
+    if (connectionId !== null) await checkCanEdit(d1, { userId, connectionId, now })
+    const expected = await findAccepted(d1, { userId, id: expectedId, now })
+    if (!expected) return { status: 'refused', code: 'not_expected' }
+    if (expected.received_at !== null) return { status: 'refused', code: 'already_received' }
+    const { result: planned, entries } = await planChanges(db, (tx) =>
+      planReceived(tx, userId, expected, file),
+    )
+    if (!planned) return { status: 'refused', code: 'already_received' }
+
+    const refusal = await storeReceiptFile(
+      this.env,
+      { ...file, userId, id: expectedId },
+      { replace: true },
+    )
+    if (refusal) return { status: 'refused', file: refusal }
+
+    const batch = { id: expected.batch_id, userId, connectionId: expected.connection_id }
+    const cursor = await readCursor(db)
+    const { change, received } = planned
+    await saveReceived(d1, { userId, cursor, entries, now, batch, connectionId, change })
+    return received
+  }
+
   private async undoOnce(
     db: Database,
     person: Person,
@@ -430,7 +497,8 @@ export class AiLedger extends DurableObject<Bindings> {
     }
 
     const plan = await planUndo(db, person, changes, now, context)
-    const { result, undone, already_gone, entries } = plan
+    const { undone, already_gone, entries } = plan
+    const result = { ...plan.result, stopped_waiting: waiting_receipts }
     if (result.undone === 0 && waiting_receipts === 0) return result
 
     const cursor = await readCursor(db)

@@ -222,6 +222,7 @@ describe('an upload link', () => {
     expect(await read({}, LINK_KEY)).toBeNull()
     expect(await read({}, JWT_SECRET)).toBeNull()
     expect(await read({ purpose: 'receipt-link' })).toBeNull()
+    expect(await read({ sub: 1 })).toBeNull()
     expect(await read({ connection: null })).toBeNull()
     expect(await read({ expected: null })).toBeNull()
   })

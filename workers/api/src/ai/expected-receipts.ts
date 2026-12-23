@@ -25,6 +25,9 @@ export const waitingCount = (condition = ''): string =>
   `(SELECT COUNT(*) FROM ai_expected_receipts r
     WHERE r.batch_id = b.id AND r.user_id = b.user_id AND r.received_at IS NULL ${condition})`
 
+const COLUMNS = `r.id, r.batch_id, r.expense_key, r.file_name, r.vendor, r.receipt_date, r.total,
+  r.currency, r.is_extra, r.received_at`
+
 /** What was asked for these expenses, oldest first, whether its file has arrived or not. */
 export async function findExpected(
   db: D1Database,
@@ -33,15 +36,58 @@ export async function findExpected(
 ): Promise<ExpectedReceipt[]> {
   const { results } = await db
     .prepare(
-      `SELECT id, batch_id, expense_key, file_name, vendor, receipt_date, total, currency,
-              is_extra, received_at
-       FROM ai_expected_receipts
-       WHERE user_id = ? AND expense_key IN (SELECT value FROM json_each(?))
-       ORDER BY created_at, id`,
+      `SELECT ${COLUMNS} FROM ai_expected_receipts r
+       WHERE r.user_id = ? AND r.expense_key IN (SELECT value FROM json_each(?))
+       ORDER BY r.created_at, r.id`,
     )
     .bind(userId, JSON.stringify(expenseKeys))
     .all<ExpectedReceipt>()
   return results
+}
+
+export interface AcceptedReceipt extends ExpectedReceipt {
+  batch_id: string
+  connection_id: string // of the batch, which can differ from the one that sends the file
+}
+
+/** The row, while its batch accepts files, whether its own has arrived or not. */
+export function findAccepted(
+  db: D1Database,
+  { userId, id, now }: { userId: string; id: string; now: Date },
+): Promise<AcceptedReceipt | null> {
+  return db
+    .prepare(
+      `SELECT ${COLUMNS}, b.connection_id
+       FROM ai_expected_receipts r JOIN ai_batches b ON b.id = r.batch_id AND b.user_id = r.user_id
+       WHERE r.id = ? AND r.user_id = ? AND r.created_at >= ? AND b.undone_at IS NULL`,
+    )
+    .bind(id, userId, expectedCutoff(now))
+    .first<AcceptedReceipt>()
+}
+
+/** What a batch waits for, in the order it was asked for. */
+export async function listWaiting(
+  db: D1Database,
+  { userId, batch, now }: { userId: string; batch: string; now: Date },
+): Promise<ExpectedReceipt[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT ${COLUMNS} FROM ai_expected_receipts r
+       WHERE r.batch_id = ? AND r.user_id = ? AND r.received_at IS NULL AND r.created_at >= ?
+       ORDER BY r.created_at, r.rowid`,
+    )
+    .bind(batch, userId, expectedCutoff(now))
+    .all<ExpectedReceipt>()
+  return results
+}
+
+export function markReceived(
+  db: D1Database,
+  { userId, id, now }: { userId: string; id: string; now: Date },
+): D1PreparedStatement {
+  return db
+    .prepare('UPDATE ai_expected_receipts SET received_at = ? WHERE id = ? AND user_id = ?')
+    .bind(now.toISOString(), id, userId)
 }
 
 /**

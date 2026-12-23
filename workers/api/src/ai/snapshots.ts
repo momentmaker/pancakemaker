@@ -1,7 +1,7 @@
 import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
-import { getExpenseReceipts } from '@pancakemaker/ledger/receipts'
+import { getExpenseReceipts, type ScanStatus } from '@pancakemaker/ledger/receipts'
 import { LIVE_EXPENSES, toDecimal } from './reads.js'
 
 export interface ExpenseSnapshot {
@@ -24,9 +24,29 @@ export interface CategorySnapshot {
   route: 'personal' | 'business'
 }
 
+export interface ReceiptSnapshot {
+  expense_key: string | null // null in the tray
+  expense_id: string | null
+  expense: string | null // its description at the time
+  vendor: string | null
+  date: string | null
+  total: number | null // cents
+  currency: string | null
+  scan_status: ScanStatus
+}
+
 export type Change =
   | { table: 'expenses'; id: string; before: ExpenseSnapshot | null; after: ExpenseSnapshot | null }
   | { table: 'categories'; id: string; before: null; after: CategorySnapshot }
+  | { table: 'receipts'; id: string; before: ReceiptSnapshot | null; after: ReceiptSnapshot | null }
+
+export const RECORD_TYPES = {
+  expenses: 'expense',
+  categories: 'category',
+  receipts: 'receipt',
+} as const
+
+export type RecordType = (typeof RECORD_TYPES)[Change['table']]
 
 export async function readExpense(db: Database, id: string): Promise<ExpenseSnapshot | null> {
   const [row] = await db.query<
@@ -59,6 +79,21 @@ export async function readCategory(db: Database, id: string): Promise<CategorySn
   return row ?? null
 }
 
+/** Null for a removed receipt. */
+export async function readReceipt(db: Database, id: string): Promise<ReceiptSnapshot | null> {
+  const [row] = await db.query<ReceiptSnapshot>(
+    `SELECT rc.expense_key, live.id AS expense_id, live.description AS expense, rc.vendor,
+            rc.receipt_date AS date, rc.total, rc.currency, rc.scan_status
+     FROM receipts rc LEFT JOIN (
+       SELECT e.id, e.description, ${EXPENSE_KEY_SQL} AS expense_key ${LIVE_EXPENSES}
+       WHERE e.deleted_at IS NULL
+     ) live ON live.expense_key = rc.expense_key
+     WHERE rc.id = ? AND rc.deleted_at IS NULL`,
+    [id],
+  )
+  return row ?? null
+}
+
 const COMPARED_VALUES = [
   'date',
   'amount',
@@ -81,8 +116,15 @@ export function isSameExpense(a: ExpenseSnapshot, b: ExpenseSnapshot): boolean {
   )
 }
 
+const COMPARED_RECEIPT_VALUES = ['expense_key', 'vendor', 'date', 'total', 'currency'] as const
+
+// scan_status is left out, because the app sets it by itself when a scan fails.
+export function isSameReceipt(a: ReceiptSnapshot, b: ReceiptSnapshot): boolean {
+  return COMPARED_RECEIPT_VALUES.every((field) => a[field] === b[field])
+}
+
 export interface ChangeView {
-  type: 'expense' | 'category'
+  type: RecordType
   kind: 'added' | 'changed' | 'deleted'
   id: string | null // null for an addition in a preview, whose ID isn't final
   version: string | null // null in a preview and the activity, after a deletion, and for a category
@@ -92,10 +134,12 @@ export interface ChangeView {
 
 type Fields = Record<string, unknown>
 
-function shownFields(snapshot: ExpenseSnapshot | CategorySnapshot): Fields {
-  return 'amount' in snapshot
-    ? { ...snapshot, amount: toDecimal(snapshot.amount) }
-    : { ...snapshot }
+function shownFields(snapshot: ExpenseSnapshot | CategorySnapshot | ReceiptSnapshot): Fields {
+  if ('amount' in snapshot) return { ...snapshot, amount: toDecimal(snapshot.amount) }
+  if ('color' in snapshot) return { ...snapshot }
+  const { expense_id, expense, vendor, date, total, currency } = snapshot
+  const shownTotal = total === null ? null : toDecimal(total)
+  return { expense_id, expense, vendor, date, total: shownTotal, currency }
 }
 
 function onlyDifferences(before: Fields, after: Fields): { before: Fields; after: Fields } {
@@ -118,11 +162,10 @@ export function fullChangeView(change: Change, version: string | null = null): C
   const before = change.before && shownFields(change.before)
   const after = change.after && shownFields(change.after)
   const kind = before && after ? 'changed' : after ? 'added' : 'deleted'
-  const type = change.table === 'expenses' ? 'expense' : 'category'
-  return { type, kind, id: change.id, version, before, after }
+  return { type: RECORD_TYPES[change.table], kind, id: change.id, version, before, after }
 }
 
-/** A change as an AI sees it: for a changed expense, only the fields that differ. */
+/** A change as an AI sees it: for a changed record, only the fields that differ. */
 export function changeView(change: Change, version: string | null = null): ChangeView {
   const full = fullChangeView(change, version)
   const { before, after } = full

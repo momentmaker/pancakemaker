@@ -304,7 +304,8 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         'Deletes what the batch added and puts back what it changed or deleted. What was changed ' +
         'since then is kept and listed in kept with the reason; if that is every change and the ' +
         'batch waits for no receipt files, nothing is saved. Files it still waits for are refused ' +
-        'from then on, also when every change is kept, and aren’t counted. Returns how many changes are undone; list_activity says how many aren’t. To undo ' +
+        'from then on, also when every change is kept; stopped_waiting counts them, and undone ' +
+        'doesn’t. Returns how many changes are undone; list_activity says how many aren’t. To undo ' +
         'several batches, start with the newest. Receipt files are erased 30 days after they were ' +
         'removed, so those don’t come back; receipts_erased counts them. later_charges counts ' +
         'later charges of a recurring series that still have values from before the undo, because ' +

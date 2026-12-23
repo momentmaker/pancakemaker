@@ -6,10 +6,17 @@ import { listBatches } from '../ai/batches.js'
 import { disconnect, listConnections } from '../ai/connections.js'
 import { InvalidFilterError, isForTheAi, UnknownBatchError } from '../ai/errors.js'
 import { copyOf, findPerson } from '../ai/people.js'
-import { readReceiptLink } from '../ai/receipt-links.js'
+import { readReceiptLink, readUploadLink } from '../ai/receipt-links.js'
+import type { ReceivedReceipt, ReceiveRefusal } from '../ai/receive-receipt.js'
 import { aiIsSetUp, type AiBindings } from '../ai/setup.js'
 import { fullChangeView } from '../ai/snapshots.js'
-import { findKeptFile, receiptFileResponse, receiptKey } from '../lib/receipt-files.js'
+import {
+  findKeptFile,
+  receiptFileResponse,
+  receiptKey,
+  receiptStorage,
+} from '../lib/receipt-files.js'
+import { readReceiptBody, type FileRefusal } from '../lib/receipt-store.js'
 import { requireAuth } from '../middleware/auth.js'
 import type { AppEnv } from '../types.js'
 
@@ -39,9 +46,15 @@ aiRoutes.use('/*', async (c, next) => {
   await next()
 })
 
+// With the pattern of the route, because the address of a file link holds its token.
+function logFailure(c: Context<AiEnv>, error: unknown): void {
+  const name = error instanceof Error ? error.name : 'unknown'
+  console.error('An AI route failed', { route: routePath(c, -1), error: name })
+}
+
 aiRoutes.onError((error, c) => {
   if (error instanceof InvalidFilterError) return c.json({ error: error.message }, 400)
-  console.error('An AI route failed', { route: routePath(c, -1), error: error.name })
+  logFailure(c, error)
   return c.json({ error: 'Something went wrong' }, 500)
 })
 
@@ -111,4 +124,106 @@ aiRoutes.post('/activity/:id/undo', requireAuth, async (c) => {
     if (error.name === 'UnknownBatchError') return batchNotFound(c)
     return c.json({ error: error.message, code: 'cannot_undo' }, 409)
   }
+})
+
+const RECEIPTS_OFF = { error: 'Receipts are not set up on this server', code: 'receipts_off' }
+const BAD_LINK = {
+  error:
+    'This link has expired or isn’t complete. Call expect_receipts again for a new one, then send the file there.',
+  code: 'bad_link',
+}
+const NOT_EXPECTED = {
+  ai:
+    'This file isn’t expected any more: its batch was undone, or it was asked for over 30 days ago. ' +
+    'If the person still wants it, call expect_receipts again.',
+  person:
+    'This receipt isn’t expected any more: what the AI did was undone, or it asked over 30 days ago. ' +
+    'You can still add the file to its expense yourself.',
+}
+const ALREADY_RECEIVED = 'The file for this receipt already arrived, so there’s nothing left to do.'
+
+// Only for an AI, because the app has its own words for what to do about a refused file.
+const NEXT_FOR_AI: Partial<Record<string, string>> = {
+  too_large: 'Send a smaller file to the same link.',
+  wrong_type: 'Send one of those to the same link.',
+  storage_full: 'Tell the person. The file can be sent again once there is space.',
+}
+
+type Sender = 'ai' | 'person'
+
+function fileRefused(c: Context<AiEnv>, sender: Sender, { status, body }: FileRefusal): Response {
+  const next = sender === 'ai' && NEXT_FOR_AI[body.code]
+  return c.json(next ? { ...body, error: `${body.error}. ${next}` } : body, status)
+}
+
+function refused(c: Context<AiEnv>, sender: Sender, refusal: ReceiveRefusal): Response {
+  if ('file' in refusal) return fileRefused(c, sender, refusal.file)
+  const { code } = refusal
+  return code === 'not_expected'
+    ? c.json({ error: NOT_EXPECTED[sender], code }, 404)
+    : c.json({ error: ALREADY_RECEIVED, code }, 409)
+}
+
+interface Upload {
+  userId: string
+  connectionId: string | null // null for the person
+  expectedId: string
+  declaredType: string | null | undefined
+}
+
+async function receiveFile(c: Context<AiEnv>, upload: Upload): Promise<ReceivedReceipt | Response> {
+  const { userId, connectionId, expectedId, declaredType } = upload
+  const sender = connectionId === null ? 'person' : 'ai'
+  const person = await findPerson(c.env.DB, userId)
+  if (!person) return refused(c, sender, { status: 'refused', code: 'not_expected' })
+  const file = await readReceiptBody(c.req.raw, declaredType)
+  if ('status' in file) return fileRefused(c, sender, file)
+  try {
+    const result = await copyOf(c.env, person).receiveReceipt(
+      person,
+      connectionId,
+      expectedId,
+      file,
+    )
+    return result.status === 'refused' ? refused(c, sender, result) : result
+  } catch (error) {
+    if (!isForTheAi(error)) throw error
+    if (error.name === 'EditingEndedError') {
+      return c.json({ error: error.message, code: 'cannot_edit' }, 403)
+    }
+    // Here, the only other one is that devices kept syncing.
+    return c.json({ error: error.message, code: 'busy' }, 503, { 'Retry-After': '60' })
+  }
+}
+
+aiRoutes.put('/uploads/:token', async (c) => {
+  if (!c.env.RECEIPTS) return c.json(RECEIPTS_OFF, 404)
+  const link = await readUploadLink(c.env.JWT_SECRET, c.req.param('token'))
+  if (!link) return c.json(BAD_LINK, 404)
+  try {
+    const received = await receiveFile(c, { ...link, declaredType: null })
+    if (received instanceof Response) return received
+    return c.json({ ...received, receipt_storage: await receiptStorage(c.env, link.userId) })
+  } catch (error) {
+    logFailure(c, error)
+    return c.json({ error: 'Something went wrong. Send the file to the same link again.' }, 500)
+  }
+})
+
+aiRoutes.get('/expected/:batch', requireAuth, async (c) => {
+  const person = await findPerson(c.env.DB, c.get('userId'))
+  const found =
+    person && (await copyOf(c.env, person).waitingReceipts(person, c.req.param('batch')))
+  return found ? c.json(found) : batchNotFound(c)
+})
+
+aiRoutes.put('/expected/:id/file', requireAuth, async (c) => {
+  if (!c.env.RECEIPTS) return c.json(RECEIPTS_OFF, 404)
+  const received = await receiveFile(c, {
+    userId: c.get('userId'),
+    connectionId: null,
+    expectedId: c.req.param('id'),
+    declaredType: c.req.header('Content-Type'),
+  })
+  return received instanceof Response ? received : c.json(received)
 })

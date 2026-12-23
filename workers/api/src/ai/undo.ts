@@ -12,16 +12,20 @@ import { overwriteExpense } from './overwrite-expense.js'
 import { planChanges } from './plan-changes.js'
 import {
   isSameExpense,
+  isSameReceipt,
   readCategory,
   readExpense,
+  readReceipt,
+  RECORD_TYPES,
   type CategorySnapshot,
   type ExpenseSnapshot,
+  type RecordType,
 } from './snapshots.js'
 
 export interface KeptChange {
-  type: 'expense' | 'category'
+  type: RecordType
   id: string
-  name: string // the description or the category's name
+  name: string // the description, the category's name or the receipt's vendor
   reason: string
 }
 
@@ -30,10 +34,11 @@ export interface UndoResult {
   kept: KeptChange[]
   receipts_erased: number // removed over 30 days ago, so their files are gone
   later_charges: number // of a series, which still have values from before the undo
+  stopped_waiting: number // receipt files that were expected and are refused from now on
 }
 
 export interface UndoPlan {
-  result: UndoResult
+  result: Omit<UndoResult, 'stopped_waiting'>
   undone: number[]
   already_gone: number[] // nothing was left to put back
   entries: LogEntry[]
@@ -96,16 +101,21 @@ export async function deletedInAddedCategories(
   return categories.length === 0 ? [] : deletedWith(db, categories)
 }
 
+const NAME_COLUMNS = { expenses: 'description', categories: 'name', receipts: 'vendor' } as const
+
+function storedName(change: StoredChange): string | null | undefined {
+  if (change.table === 'categories') return change.after.name
+  if (change.table === 'receipts') return (change.after ?? change.before)?.vendor
+  return (change.after ?? change.before)?.description
+}
+
 async function currentName(tx: Database, change: StoredChange): Promise<string> {
+  const { table, id } = change
   const [row] = await tx.query<{ name: string | null }>(
-    change.table === 'expenses'
-      ? 'SELECT description AS name FROM expenses WHERE id = ?'
-      : 'SELECT name FROM categories WHERE id = ?',
-    [change.id],
+    `SELECT ${NAME_COLUMNS[table]} AS name FROM ${table} WHERE id = ?`,
+    [id],
   )
-  const stored =
-    change.table === 'expenses' ? (change.after ?? change.before)?.description : change.after.name
-  return (row ? row.name : stored) || 'expense'
+  return (row ? row.name : storedName(change)) || RECORD_TYPES[table]
 }
 
 async function placeExists(tx: Database, place: ExpenseSnapshot): Promise<boolean> {
@@ -186,8 +196,8 @@ async function undoAddition(
   if (!current || !live) return 'already_gone'
   const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
   if (isChanged) return { kept: CHANGED_LATER }
-  // An AI can't review an expense or attach a receipt. An expense that was added again can come
-  // back with those of the person.
+  // An AI can't review an expense, and the receipts of this batch are already undone. An expense
+  // that was added again can come back with those of the person.
   const isReviewed = [live.buy_again, live.planned_uses, live.actual_uses].some(
     (answer) => answer !== null,
   )
@@ -205,8 +215,10 @@ async function undoEdit(
   const { tx, userId } = undoing
   const current = await readExpense(tx, change.id)
   if (!current) return { kept: DELETED_LATER }
-  const isChanged = isChangedByLaterBatch(undoing, change) || !isAsLeft(undoing, after, current)
-  if (isChanged) return { kept: CHANGED_LATER }
+  // An edit doesn't touch receipts, and a file can arrive between two batches.
+  const { receipts } = current
+  const isAsEdited = isSameExpense({ ...after, receipts }, current)
+  if (isChangedByLaterBatch(undoing, change) || !isAsEdited) return { kept: CHANGED_LATER }
   if (!(await placeExists(tx, before))) return { kept: OLD_PLACE_GONE }
   return { undo: () => putBackValues(tx, userId, change.id, before) }
 }
@@ -269,8 +281,20 @@ async function undoCategory(
   return { undo: () => deleteGroup(tx, userId, 'categories', id) }
 }
 
+async function undoReceipt(
+  { tx, userId, now }: Undoing,
+  { id, before, after }: Extract<StoredChange, { table: 'receipts' }>,
+): Promise<Step> {
+  if (before || !after) throw new Error('Only an added receipt can be undone')
+  const current = await readReceipt(tx, id)
+  if (!current) return 'already_gone'
+  if (!isSameReceipt(after, current)) return { kept: CHANGED_LATER }
+  return { undo: () => changeReceipt(tx, userId, id, { deleted_at: now.toISOString() }) }
+}
+
 function nextStep(undoing: Undoing, change: StoredChange): Promise<Step> {
   if (change.table === 'categories') return undoCategory(undoing, change.id, change.after)
+  if (change.table === 'receipts') return undoReceipt(undoing, change)
   const { before, after } = change
   if (before && after) return undoEdit(undoing, change, before, after)
   if (after) return undoAddition(undoing, change, after)
@@ -312,7 +336,7 @@ export async function planUndo(
       // A later change of it stays, so putting back an earlier one would overwrite that.
       if (kept.has(id)) continue
       if ('kept' in step) {
-        const type = change.table === 'expenses' ? 'expense' : 'category'
+        const type = RECORD_TYPES[change.table]
         kept.set(id, { type, id, name: await currentName(tx, change), reason: step.kept })
       } else {
         await step.undo()
@@ -320,7 +344,7 @@ export async function planUndo(
         if (change.table === 'expenses' && change.before) putBack.push(change)
       }
     }
-    const result: UndoResult = {
+    const result: UndoPlan['result'] = {
       undone: undone.length + already_gone.length,
       kept: [...kept.values()],
       receipts_erased: undoing.erasedReceipts.size,

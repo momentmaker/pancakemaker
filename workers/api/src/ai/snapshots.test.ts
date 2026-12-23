@@ -8,7 +8,18 @@ import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-genera
 import { saveNewExpense, type NewExpenseInput } from '@pancakemaker/ledger/save-expense'
 import { seedDefaultData } from '@pancakemaker/ledger/seed'
 import { durableDatabase } from './durable-database.js'
-import { isSameExpense, readCategory, readExpense, type ExpenseSnapshot } from './snapshots.js'
+import {
+  changeView,
+  fullChangeView,
+  isSameExpense,
+  isSameReceipt,
+  readCategory,
+  readExpense,
+  readReceipt,
+  type Change,
+  type ExpenseSnapshot,
+  type ReceiptSnapshot,
+} from './snapshots.js'
 import { createTestSqlStore } from './test-sql-store.js'
 
 let db: Database
@@ -202,5 +213,139 @@ describe('isSameExpense', () => {
     { receipts: ['receipt-2'] },
   ])('differs with %j', (change) => {
     expect(isSameExpense(expense, { ...expense, ...change })).toBe(false)
+  })
+})
+
+const RECEIPT: ReceiptSnapshot = {
+  expense_key: 'series-1:2026-10-05',
+  expense_id: 'expense-1',
+  expense: 'Corner Cafe',
+  vendor: 'Corner Cafe',
+  date: '2026-10-05',
+  total: 1250,
+  currency: 'USD',
+  scan_status: 'done',
+}
+
+describe('readReceipt', () => {
+  it('reads the details and the expense it is on', async () => {
+    // #given
+    const expense = await add()
+    await addReceipt('receipt-1', expense, '2026-10-05T10:00:00.000Z')
+    const details = { vendor: 'Corner Cafe', receipt_date: '2026-10-05', total: 0, currency: 'USD' }
+    await changeReceipt(db, userId, 'receipt-1', { ...details, scan_status: 'done' })
+
+    // #then
+    expect(await readReceipt(db, 'receipt-1')).toEqual({
+      ...RECEIPT,
+      expense_key: expense,
+      expense_id: expense,
+      total: 0,
+    })
+  })
+
+  it('has no expense in the tray', async () => {
+    // #given
+    await addReceipt('receipt-1', 'unknown', '2026-10-05T10:00:00.000Z')
+
+    // #then
+    expect(await readReceipt(db, 'receipt-1')).toEqual({
+      expense_key: null,
+      expense_id: null,
+      expense: null,
+      vendor: null,
+      date: null,
+      total: null,
+      currency: null,
+      scan_status: 'none',
+    })
+  })
+
+  it('gives nothing for a removed or unknown receipt', async () => {
+    // #given
+    await addReceipt('receipt-1', await add(), '2026-10-05T10:00:00.000Z')
+    await changeReceipt(db, userId, 'receipt-1', { deleted_at: '2026-10-08T10:00:00.000Z' })
+
+    // #then
+    expect(await readReceipt(db, 'receipt-1')).toBeNull()
+    expect(await readReceipt(db, 'unknown')).toBeNull()
+  })
+})
+
+describe('isSameReceipt', () => {
+  it.each<Partial<ReceiptSnapshot>>([
+    {},
+    { expense: 'Lunch' },
+    { expense_id: 'expense-of-another-device' },
+    { scan_status: 'failed' },
+  ])('is the same with %j', (change) => {
+    expect(isSameReceipt(RECEIPT, { ...RECEIPT, ...change })).toBe(true)
+  })
+
+  it.each<Partial<ReceiptSnapshot>>([
+    { expense_key: null },
+    { vendor: null },
+    { date: '2026-10-06' },
+    { total: 0 },
+    { currency: 'EUR' },
+  ])('differs with %j', (change) => {
+    expect(isSameReceipt(RECEIPT, { ...RECEIPT, ...change })).toBe(false)
+  })
+})
+
+describe('the view of a receipt', () => {
+  const change = (before: ReceiptSnapshot | null, after: ReceiptSnapshot | null): Change => ({
+    table: 'receipts',
+    id: 'receipt-1',
+    before,
+    after,
+  })
+  const shown = {
+    expense_id: 'expense-1',
+    expense: 'Corner Cafe',
+    vendor: 'Corner Cafe',
+    date: '2026-10-05',
+    total: '12.50',
+    currency: 'USD',
+  }
+  const IN_TRAY = { ...RECEIPT, expense_key: null, expense_id: null, expense: null, total: null }
+  const shownInTray = { ...shown, expense_id: null, expense: null, total: null }
+  const view = { type: 'receipt', id: 'receipt-1', version: null }
+
+  it.each([
+    ['the person', fullChangeView],
+    ['an AI', changeView],
+  ])('shows %s every field of one that was added or removed', (_name, show) => {
+    expect(show(change(null, RECEIPT))).toEqual({
+      ...view,
+      kind: 'added',
+      before: null,
+      after: shown,
+    })
+    expect(show(change(IN_TRAY, null))).toEqual({
+      ...view,
+      kind: 'deleted',
+      before: shownInTray,
+      after: null,
+    })
+  })
+
+  it('shows the person every field of a changed one, and an AI only what differs', () => {
+    // #given
+    const linked = change(IN_TRAY, RECEIPT)
+
+    // #then
+    expect(fullChangeView(linked)).toEqual({
+      ...view,
+      kind: 'changed',
+      before: shownInTray,
+      after: shown,
+    })
+    expect(changeView(linked)).toEqual({
+      ...view,
+      kind: 'changed',
+      before: { expense_id: null, expense: null, total: null },
+      after: { expense_id: 'expense-1', expense: 'Corner Cafe', total: '12.50' },
+    })
   })
 })

@@ -287,13 +287,20 @@ async function everythingSaved(): Promise<unknown[]> {
   )
 }
 
-const ALL_UNDONE = { undone: 1, kept: [], receipts_erased: 0, later_charges: 0 }
+const ALL_UNDONE = {
+  undone: 1,
+  kept: [],
+  receipts_erased: 0,
+  later_charges: 0,
+  stopped_waiting: 0,
+}
 
 const keeps = (name: string, reason: string, type = 'expense'): object => ({
   undone: 0,
   kept: [{ type, id: expect.any(String), name, reason }],
   receipts_erased: 0,
   later_charges: 0,
+  stopped_waiting: 0,
 })
 
 describe('undoing a batch that waits for receipt files', () => {
@@ -331,7 +338,7 @@ describe('undoing a batch that waits for receipt files', () => {
     const result = await ledger.undo(PERSON, batch)
 
     // #then
-    expect(result).toEqual(ALL_UNDONE)
+    expect(result).toEqual({ ...ALL_UNDONE, stopped_waiting: 1 })
     expect(await waiting()).toEqual([other.receipt])
     expect(await getBatch(d1, PERSON.id, batch, new Date())).toMatchObject({
       waiting_receipts: 0,
@@ -347,7 +354,7 @@ describe('undoing a batch that waits for receipt files', () => {
     const { batch } = await aiExpects(await personAdds())
 
     // #then
-    expect(await undo(batch)).toEqual({ ...ALL_UNDONE, undone: 0 })
+    expect(await undo(batch)).toEqual({ ...ALL_UNDONE, undone: 0, stopped_waiting: 1 })
     expect(await waiting()).toEqual([])
     expect(await getBatch(d1, PERSON.id, batch, new Date())).toMatchObject({
       undone_at: expect.any(String),
@@ -452,6 +459,21 @@ describe('undoing an addition', () => {
       expect(await onPhone(id)).toMatchObject({ deleted: 0, receipts: 'receipt-1' })
       expect([await undoneValues(batch), await erasedAt('receipt-1')]).toEqual([[0], null])
       await everywhere()
+    })
+
+    it('is deleted again when the receipt was erased after the AI deleted it', async () => {
+      // #given
+      const { batch, id } = await addedBackWithReceipt()
+      await aiDeletes(id, { batch })
+      daysLater(31)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual({
+        ...ALL_UNDONE,
+        undone: 2,
+        receipts_erased: 1,
+      })
+      expect(await onPhone(id)).toMatchObject({ deleted: 1 })
     })
 
     it('is said to be changed when the person removed the receipt', async () => {
@@ -618,6 +640,25 @@ describe('undoing a change', () => {
     // #then
     expect(result).toEqual(keeps('Shoes', 'Its old category or panel was deleted'))
     expect(await onPhone(id)).toMatchObject({ [column]: now, deleted: 0 })
+    await everywhere()
+  })
+
+  it('puts back the values also when the person attached or removed a receipt since', async () => {
+    // #given
+    const id = await personAdds()
+    await personAttaches('receipt-1', id)
+    const { batch } = await aiChanges(id, { amount: '12' })
+    await personAttaches('receipt-2', id)
+    await onLaptop(() =>
+      changeReceipt(laptop.db, PERSON.id, 'receipt-1', { deleted_at: new Date().toISOString() }),
+    )
+
+    // #when
+    const result = await ledger.undo(PERSON, batch)
+
+    // #then
+    expect(result).toEqual(ALL_UNDONE)
+    expect(await onPhone(id)).toMatchObject({ amount: 9900, receipts: 'receipt-2' })
     await everywhere()
   })
 
@@ -985,6 +1026,7 @@ describe('undoing a deletion', () => {
         ],
         receipts_erased: 0,
         later_charges: 0,
+        stopped_waiting: 0,
       })
       await phoneBringsBack(first, {})
       expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 3 })

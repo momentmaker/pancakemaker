@@ -126,7 +126,9 @@ async function claimRow(
 
 /**
  * The row is saved before the bytes, because a file without a row is never erased.
- * "replace" is only for a file whose receipt doesn't exist yet.
+ * "replace" is only for a file whose receipt doesn't exist yet. Calls with it for one ID must not
+ * overlap, or the row of one file could end up with the bytes of the other. After a thrown error
+ * the file has to be sent again before its receipt is created, for the same reason.
  */
 export async function storeReceiptFile(
   env: Bindings,

@@ -299,7 +299,8 @@ export function registerReadTools(
         'undo stops waiting for them. ' +
         'With batch, returns the changes of that batch, also newest first: before is null ' +
         'for something added and after is null for something deleted, and a change shows only the ' +
-        'fields that differ. Category and panel names are the ones from the time of the change. ' +
+        'fields that differ. Names of categories, panels and a receipt’s expense are the ones from ' +
+        'the time of the change. A receipt without expense_id was in the tray. ' +
         'version is always null here; search_expenses has it. The first page shows whether ' +
         `the last call was saved. Batches are erased after ${UNDO_DAYS} days. Returns ` +
         `${DEFAULT_LIMIT} at a time unless limit says otherwise; when next_cursor isn’t null there ` +
