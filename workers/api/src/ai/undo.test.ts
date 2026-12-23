@@ -772,6 +772,58 @@ describe('undoing a deletion', () => {
       await everywhere()
     })
 
+    it('restores it before the category that its series was moved to goes', async () => {
+      // #given
+      const { batch } = await aiDeletes(october)
+      const { id } = await aiAddsCategory({ batch })
+      await aiChanges(first, { category_id: id }, { batch })
+      await personDeletes(first)
+
+      // #when
+      const result = await ledger.undo(PERSON, batch)
+
+      // #then
+      expect(result).toEqual({ ...keeps('Gym', 'It was deleted later'), undone: 2 })
+      expect(await onPhone(october)).toMatchObject({ deleted: 0, category_id: place.categoryId })
+      expect(await categoryOnPhone(id)).toEqual([])
+      expect(await undoneValues(batch)).toEqual([1, 1, 0])
+      await everywhere()
+    })
+
+    it('keeps that category while the series is stopped, and restores it once the series goes on', async () => {
+      // #given
+      const { batch } = await aiDeletes(october)
+      const { id } = await aiAddsCategory({ batch })
+      await aiChanges(first, { category_id: id }, { batch })
+      await aiAdds(coffee(), { batch })
+      await syncDevice(d1, phone)
+      await personStopsAt(september)
+      await personDeletes(first)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual({
+        undone: 1,
+        kept: [
+          expect.objectContaining({ id: first, reason: 'It was deleted later' }),
+          expect.objectContaining({
+            id: october,
+            reason: 'It can’t be restored, because its series was stopped',
+          }),
+          expect.objectContaining({
+            id,
+            reason: 'It has deleted expenses that can still be restored',
+          }),
+        ],
+        receipts_erased: 0,
+      })
+      await phoneBringsBack(first, {})
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 3 })
+      expect(await onPhone(october)).toMatchObject({ deleted: 0 })
+      expect(await onPhone(first)).toMatchObject({ deleted: 0, category_id: place.categoryId })
+      expect(await categoryOnPhone(id)).toEqual([])
+      await everywhere()
+    })
+
     it('restores one from before the series was stopped', async () => {
       // #given
       const { batch } = await aiDeletes(september)

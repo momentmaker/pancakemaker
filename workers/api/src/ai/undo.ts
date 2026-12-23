@@ -61,8 +61,9 @@ export interface UndoContext {
   restorable: ReadonlySet<string>
 }
 
-interface Undoing extends UndoContext {
+interface Undoing extends Omit<UndoContext, 'restorable'> {
   tx: Database
+  restorable: Set<string>
   userId: string
   now: Date
   erasedReceipts: Set<string>
@@ -239,7 +240,11 @@ async function undoDeletion(
   if (isChangedByLaterBatch(undoing, change) || !hasSameValues(row, before)) {
     return { kept: DELETED_LATER }
   }
-  if (row.is_past_end) return { kept: SERIES_STOPPED }
+  if (row.is_past_end) {
+    // When the series goes on again after all, undoing this batch once more restores it.
+    undoing.restorable.add(id)
+    return { kept: SERIES_STOPPED }
+  }
   return { undo: () => restore(undoing, id, before) }
 }
 
@@ -270,7 +275,7 @@ function nextStep(undoing: Undoing, change: StoredChange): Promise<Step> {
   return undoDeletion(undoing, change, before!)
 }
 
-/** Works out how to put back what the changes did, from the last to the first. */
+/** Works out how to put back what the changes did, in the order of changesToUndo. */
 export async function planUndo(
   db: Database,
   person: Person,
@@ -281,6 +286,7 @@ export async function planUndo(
   const { result: plan, entries } = await planChanges(db, async (tx) => {
     const undoing: Undoing = {
       ...context,
+      restorable: new Set(context.restorable),
       tx,
       userId: person.id,
       now,

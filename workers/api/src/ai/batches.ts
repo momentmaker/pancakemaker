@@ -315,14 +315,20 @@ export async function listChanges(
   }
 }
 
-/** What is left of a batch, in the order to undo it. */
+/**
+ * What is left of a batch, in the order to undo it. Added categories go last, because deleting
+ * one removes deleted expenses for good that another change of the batch still restores.
+ */
 export async function changesToUndo(
   db: D1Database,
   userId: string,
   batch: string,
 ): Promise<StoredChange[]> {
   const { results } = await db
-    .prepare(`${CHANGES_OF_BATCH} AND c.undone = 0 ORDER BY c.id DESC`)
+    .prepare(
+      `${CHANGES_OF_BATCH} AND c.undone = 0
+       ORDER BY c.table_name = 'categories', c.id DESC`,
+    )
     .bind(batch, userId)
     .all<ChangeRow>()
   return results.map(storedChange)
