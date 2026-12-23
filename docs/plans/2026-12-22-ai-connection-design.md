@@ -65,19 +65,21 @@ Amounts are decimal strings with a currency. Lists are paged. Each tool acts onl
 | `search_expenses` | Expenses by date, text, amount, currency, category, panel, route, tag, and with or without a receipt |
 | `get_totals`      | Totals and counts for a date range, by month, category, panel, tag or route, kept apart by currency  |
 | `get_receipt`     | A receipt's details, with the image itself, or a link that works for 15 minutes for a PDF            |
+| `list_receipts`   | Receipts in the tray that aren't on an expense yet, with any details already read from them          |
 | `list_activity`   | Recent batches and what each changed                                                                 |
 
 ### Edit
 
-| Tool                   | Does                                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------------- |
-| `add_expenses`         | Adds up to 100                                                                           |
-| `update_expenses`      | Changes amount, date, description, category, panel or tags on up to 100                  |
-| `delete_expenses`      | Deletes up to 100, with their receipts                                                   |
-| `create_category`      | Adds a category to a route                                                               |
-| `start_receipt_upload` | Gives up to 50 upload links, each for one expense and one file, that work for 15 minutes |
-| `remove_receipt`       | Removes a receipt from its expense                                                       |
-| `undo_batch`           | Undoes a batch the AI made                                                               |
+| Tool              | Does                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------- |
+| `add_expenses`    | Adds up to 100                                                                                     |
+| `update_expenses` | Changes amount, date, description, category, panel or tags on up to 100                            |
+| `delete_expenses` | Deletes up to 100, with their receipts                                                             |
+| `create_category` | Adds a category to a route                                                                         |
+| `expect_receipts` | Records which file belongs to which expense, up to 50 at a time, and returns the ways to send them |
+| `link_receipt`    | Puts a receipt from the tray on an expense, or moves it to another one                             |
+| `remove_receipt`  | Removes a receipt from its expense                                                                 |
+| `undo_batch`      | Undoes a batch the AI made                                                                         |
 
 Every edit tool takes:
 
@@ -100,12 +102,25 @@ A call saves everything or nothing. If one item is wrong, the answer says which 
 
 ## Receipts
 
-MCP isn't suited to sending files, so `start_receipt_upload` returns links that the AI's own tools send files to. An AI app that can't send files, such as one in a browser without file access, can still do everything else.
+When an AI goes through a receipt, it knows which expense that receipt belongs to. The file itself can't travel through MCP, so the AI records the pair, and the file follows by one of three ways.
 
-- A link accepts one file for one expense, checks type and size like the app does, and works once.
+1. **The AI sends it.** `expect_receipts` takes an expense and a file name for each receipt, and returns an upload link for each one. An AI with access to the files, such as Claude Code, sends them itself.
+2. **The person drops the files in once.** The same call also returns one page in Pancakemaker, "Add the receipts your AI read". It lists the expenses waiting for a file. The person drops all the files there, and each goes to its expense by file name. This is for an AI that read the receipts in a chat but can't send files.
+3. **The files are already in the tray.** The AI uses `list_receipts` and `get_receipt` to read them, then `link_receipt` to put each on its expense.
+
+On the page:
+
+- The person must be signed in to the account the AI is connected to.
+- Files are prepared by the app as usual, so photos are shrunk.
+- A file whose name matches nothing, or more than one expense, isn't guessed. The person picks from the expenses still waiting, or leaves it in the tray, where the AI can link it later. Phones often give every photo the same name, so this has to be easy.
+- The list stays for 30 days, and AI activity shows how many receipts a batch is still waiting for, with a link to the page.
+
+For all three:
+
+- An upload link accepts one file for one expense, checks type and size like the app does, works once, and lasts 15 minutes. Asking again gives new links for whatever is still missing.
 - Uploads count toward storage. The answer includes the space left.
-- The receipt is linked when the file arrives, as part of the same batch. It can include the vendor, date and total the AI read.
-- The server can't shrink photos as the app does, so the tool asks for a JPEG up to 2,000 pixels on the long side. Larger files are accepted up to the usual 5 MB.
+- The receipt is linked as part of the AI's batch, so Undo covers it, including files the person dropped in later. It can include the vendor, date and total the AI read.
+- The server can't shrink photos as the app does, so an AI that sends files is asked for a JPEG up to 2,000 pixels on the long side. Larger files are accepted up to the usual 5 MB.
 - An expense that already has a receipt is refused unless the AI marks it as an extra one.
 - `external_id` works here too, so an interrupted upload can be repeated safely.
 
@@ -180,12 +195,14 @@ These steps become a short guide in the repo, so anyone leaving Wave can give it
 - Undo keeps later edits by the person.
 - Repeated `external_id`, possible duplicates, stale versions, limits, and lists over 100 values.
 - The first charge of a series can't be deleted.
+- Dropped files reach the right expense by name. Repeated, unknown and identical names wait for the person's choice.
 
 **Safety**
 
 - One person can't read, change, undo or upload to anything of another's, including with guessed IDs and links.
 - A read-only connection can't edit. A disconnected one can't do anything.
 - Upload links expire, work once, and refuse wrong types and sizes.
+- The receipts page works only for the account it was made for.
 - The approval page rejects a wrong code, a reused form and an unknown app.
 
 **By hand:** connect Claude Code and one browser-based AI app to a local copy with invented data, then to the live site with a read-only connection, before any real edits.
@@ -195,7 +212,7 @@ These steps become a short guide in the repo, so anyone leaving Wave can give it
 1. Move the shared code to `packages/ledger`.
 2. The server copy, sign-in, read tools, and the Settings card.
 3. Edit tools, batches, undo, and AI activity.
-4. Receipt tools.
+4. Receipt tools and the page for dropping in files.
 5. Self-hosting, README and the guide for leaving Wave.
 
 Each is its own pull request. They're released together as 1.15.0. Then the Wave move.
