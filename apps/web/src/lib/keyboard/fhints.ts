@@ -1,5 +1,5 @@
 // Pure, DOM-free core the FHintProvider builds on — kept here for testability,
-// mirroring lib/keyboard/capture.ts.
+// mirroring capture.ts in packages/ledger.
 
 // Home-row letters first (fastest to reach), then the rest of the alphabet.
 export const HINT_LABELS: string[] = [...'asdfghjkl', ...'qwertyuiopzxcvbnm']

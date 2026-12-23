@@ -1,10 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { editExpense, getEditableExpense, removeExpense } from '../db/expense-actions.js'
-import { deleteGroup } from '../db/group-deletes.js'
-import { tagExpense } from '../db/lenses.js'
-import { createCategory, logSyncEntry, type ExpenseRow } from '../db/queries.js'
-import { generateRecurringExpenses } from '../db/recurring-generator.js'
-import { saveNewExpense } from '../db/save-expense.js'
+import {
+  editExpense,
+  getEditableExpense,
+  removeExpense,
+} from '@pancakemaker/ledger/expense-actions'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
+import { tagExpense } from '@pancakemaker/ledger/lenses'
+import { createCategory, logSyncEntry, type ExpenseRow } from '@pancakemaker/ledger/queries'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import {
   changeOccurrence,
   deviceWithSeries,

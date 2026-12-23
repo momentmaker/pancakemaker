@@ -1,4 +1,4 @@
-import type { ExpenseReviewPatch } from '../db/expense-reviews.js'
+import type { ExpenseReviewPatch } from '@pancakemaker/ledger/expense-reviews'
 
 export interface DemoExpense {
   description: string

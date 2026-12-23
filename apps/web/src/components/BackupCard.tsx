@@ -4,7 +4,7 @@ import { useAppState } from '../hooks/useAppState'
 import { useSync } from '../sync/SyncContext'
 import { createBackup, parseBackup, restoreBackup, InvalidBackupError } from '../db/backup'
 import { downloadFile } from '../lib/export'
-import { localDateString } from '../lib/month'
+import { localDateString } from '@pancakemaker/ledger/month'
 import { Card } from './Card'
 import { Button } from './Button'
 

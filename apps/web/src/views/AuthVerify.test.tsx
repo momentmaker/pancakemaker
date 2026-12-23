@@ -2,7 +2,7 @@ import { screen, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { AuthVerify } from './AuthVerify.js'
 import { getStoredToken, getStoredUserEmail, storeUserEmail } from '../sync/api-client.js'
-import { logSyncEntry } from '../db/queries.js'
+import { logSyncEntry } from '@pancakemaker/ledger/queries'
 import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
 
 beforeEach(async () => {

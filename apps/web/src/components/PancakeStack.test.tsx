@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { DashboardExpenseRow } from '../db/queries'
+import type { DashboardExpenseRow } from '@pancakemaker/ledger/queries'
 import type { CategorySpend } from '../hooks/useDashboardStats'
 import PancakeStack from './PancakeStack'
 

@@ -1,4 +1,4 @@
-import type { Database } from './interface'
+import type { Database } from './interface.js'
 import {
   createExpense,
   logSyncEntry,
@@ -9,18 +9,18 @@ import {
   EXPENSE_REVIEW_JOIN,
   type ExpenseRow,
   type ReviewedExpense,
-} from './queries'
-import { getTagsForExpenses, tagExpense, untagExpense } from './lenses'
-import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from './receipts'
-import { splitTags } from '../lib/keyboard/capture'
-import { localDateString } from '../lib/month'
-import { deletedMessage, stoppedMessage } from '../lib/undo-messages'
+} from './queries.js'
+import { getTagsForExpenses, tagExpense, untagExpense } from './lenses.js'
+import { removeReceiptsWithExpenses, restoreReceiptsWithExpenses } from './receipts.js'
+import { splitTags } from './capture.js'
+import { localDateString } from './month.js'
+import { deletedMessage, stoppedMessage } from './undo-messages.js'
 import {
   stopRecurringFrom,
   undoStopRecurring,
   type StopRecurringResult,
-} from './recurring-generator'
-import type { UndoEntry } from '../hooks/useUndo'
+} from './recurring-generator.js'
+import type { UndoEntry } from './undo-entry.js'
 
 export interface EditableExpense extends ReviewedExpense {
   route_id: string
@@ -37,7 +37,11 @@ export interface ExpenseEdit {
   categoryId: string
 }
 
-export async function getEditableExpense(db: Database, userId: string, id: string) {
+export async function getEditableExpense(
+  db: Database,
+  userId: string,
+  id: string,
+): Promise<EditableExpense | null> {
   const [row] = await db.query<EditableExpense>(
     `SELECT e.*, r.id AS route_id, p.name AS panel_name, p.recurrence_type AS panel_recurrence_type,
             c.name AS category_name, ${EXPENSE_REVIEW_FIELDS}
@@ -60,7 +64,7 @@ export function startsSeries(
   return Boolean(panelRecurrence) && !expense.source_expense_id && !expense.recurrence_end_date
 }
 
-export function belongsToSeries(expense: EditableExpense) {
+export function belongsToSeries(expense: EditableExpense): boolean {
   return Boolean(
     expense.source_expense_id ||
     expense.is_recurring ||

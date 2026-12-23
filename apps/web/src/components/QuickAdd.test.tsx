@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { QuickAdd } from './QuickAdd.js'
-import type { CategoryRow, PanelRow } from '../db/queries'
+import type { CategoryRow, PanelRow } from '@pancakemaker/ledger/queries'
 
 afterEach(() => {
   cleanup()

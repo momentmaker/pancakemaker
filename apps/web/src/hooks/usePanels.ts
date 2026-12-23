@@ -6,8 +6,8 @@ import {
   updatePanel,
   logSyncEntry,
   type PanelRow,
-} from '../db/queries.js'
-import { deleteGroup } from '../db/group-deletes.js'
+} from '@pancakemaker/ledger/queries'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import { useAppState } from './useAppState.js'
 import { useSync } from '../sync/SyncContext.js'
 

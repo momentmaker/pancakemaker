@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useDatabase } from '../db/DatabaseContext.js'
-import { getExchangeRates, upsertExchangeRates } from '../db/queries.js'
+import { getExchangeRates, upsertExchangeRates } from '@pancakemaker/ledger/queries'
 import { convertAmount } from '../lib/currency.js'
 
 const FRANKFURTER_API = 'https://api.frankfurter.dev/v1'

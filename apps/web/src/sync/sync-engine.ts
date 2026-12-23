@@ -1,6 +1,10 @@
 import { MAX_PUSH_ENTRIES } from '@pancakemaker/shared'
-import type { Database } from '../db/interface.js'
-import { getUnsyncedEntries, markEntriesSynced, pruneOldSyncEntries } from '../db/queries.js'
+import type { Database } from '@pancakemaker/ledger/interface'
+import {
+  getUnsyncedEntries,
+  markEntriesSynced,
+  pruneOldSyncEntries,
+} from '@pancakemaker/ledger/queries'
 import {
   canSync,
   pushEntries,
@@ -22,7 +26,7 @@ import {
   type RecoveredTable,
   type SyncPullEntry,
 } from './api-client.js'
-import { applyEntries, applyRemoteEntry, yieldToMain } from './apply-entries.js'
+import { applyEntries, applyRemoteEntry, yieldToMain } from '@pancakemaker/ledger/apply-entries'
 
 export type SyncStatus = 'synced' | 'pending' | 'offline' | 'local' | 'error' | 'signed-out'
 

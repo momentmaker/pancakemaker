@@ -19,10 +19,10 @@ The goal is to make Pancakemaker good enough at expenses that Wave isn't needed 
 Each part gets its own spec, plan and release. This spec covers part 1 only.
 
 1. **Receipts** (this document).
-2. **Move from Wave.** Match Wave's expenses against the ones already in Pancakemaker, add only what's missing, attach the receipt files, then compare totals. See "Wave parity" below.
-3. **Tax Pack.** Export for any date range, refunds, business-use percentage and a monthly close.
-4. **Receipt inbox.** Email forwarding and phone sharing, landing in the tray built here.
-5. **MCP access.** Read first, then edits the user approves and can undo.
+2. **AI connection.** Let a person's own AI read and edit their expenses over MCP, with undo. See `2026-12-22-ai-connection-design.md`.
+3. **Move from Wave.** Done by the connected AI instead of a screen in the app: match Wave's expenses against the ones already in Pancakemaker, add only what's missing, attach the receipt files, then compare totals.
+4. **Tax Pack.** Export for any date range, refunds, business-use percentage and a monthly close.
+5. **Receipt inbox.** Email forwarding and phone sharing, landing in the tray built here.
 
 ## Accuracy test first
 
@@ -194,7 +194,7 @@ R2 includes 10 GB a month free. Extra storage costs $0.0185 per GB-month from 20
 
 ## Wave parity
 
-Planned as part 2, and noted here because it shapes this work.
+Written when this was planned as a screen in the app. The connected AI now does it, as described in `2026-12-22-ai-connection-design.md`. The findings below still apply.
 
 A real export confirmed the format:
 

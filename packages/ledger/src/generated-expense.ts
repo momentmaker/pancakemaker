@@ -1,5 +1,5 @@
-import type { Database } from '../db/interface.js'
-import type { ExpenseRow } from '../db/queries.js'
+import type { Database } from './interface.js'
+import type { ExpenseRow } from './queries.js'
 
 function isUntouched(row: ExpenseRow): boolean {
   return row.updated_at === row.created_at && row.deleted_at === null

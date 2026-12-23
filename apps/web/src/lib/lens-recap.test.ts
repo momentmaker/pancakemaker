@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { LensExpenseRow } from '../db/lenses'
+import type { LensExpenseRow } from '@pancakemaker/ledger/lenses'
 import { formatLensRecap } from './lens-recap'
 
 const rows = [

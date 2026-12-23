@@ -1,5 +1,10 @@
-import type { Database } from '../db/interface.js'
-import { changeReceipt, createReceipt, getReceipt, type ReceiptChange } from '../db/receipts.js'
+import type { Database } from '@pancakemaker/ledger/interface'
+import {
+  changeReceipt,
+  createReceipt,
+  getReceipt,
+  type ReceiptChange,
+} from '@pancakemaker/ledger/receipts'
 import { uploadReceiptFile } from './receipt-api.js'
 import { waitingReceipts, type WaitingReceipt } from './waiting-receipts.js'
 

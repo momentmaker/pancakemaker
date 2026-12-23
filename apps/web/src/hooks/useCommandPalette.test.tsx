@@ -5,7 +5,7 @@ import { CommandPaletteProvider, useCommandPalette } from './useCommandPalette.j
 import { CaptureProvider } from './useCapture.js'
 import { KeyboardCursorProvider } from './useKeyboardCursor.js'
 import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
-import { getCategoriesByRoute, getPanelsByRoute, createExpense } from '../db/queries.js'
+import { getCategoriesByRoute, getPanelsByRoute, createExpense } from '@pancakemaker/ledger/queries'
 
 afterEach(cleanup)
 

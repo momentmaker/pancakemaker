@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findImportMatches, saveExpenseImport, undoExpenseImport } from './expense-import'
-import { runMigrations } from './migrations'
-import { createExpense, getCategoriesByRoute, getPanelsByRoute } from './queries'
-import { seedDefaultData } from './seed'
-import { createTestDatabase } from './test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '@pancakemaker/ledger/queries'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
 import type { DraftTransaction } from '../lib/expense-import'
 
 const row: DraftTransaction = {

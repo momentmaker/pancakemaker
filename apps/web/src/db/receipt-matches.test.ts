@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getTestDb, setupTestDb } from '../test-utils.js'
 import { findReceiptMatches, getVendorHistory } from './receipt-matches.js'
-import { changeReceipt, createReceipt, getReceipt, type ReceiptRow } from './receipts.js'
-import { saveNewExpense } from './save-expense.js'
+import {
+  changeReceipt,
+  createReceipt,
+  getReceipt,
+  type ReceiptRow,
+} from '@pancakemaker/ledger/receipts'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 
 const NO_RATES = new Map<string, number>()
 let receipt: ReceiptRow

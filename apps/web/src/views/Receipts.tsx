@@ -2,12 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AddReceiptButton } from '../components/AddReceiptButton'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
-import type { ReceiptRow } from '../db/receipts'
+import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
 import { useReceiptCapture } from '../hooks/useReceiptCapture'
 import { useReceipts } from '../hooks/useReceipts'
 import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
 import { focusHeadingIfLost } from '../lib/focus'
-import { formatAdded, formatCurrency } from '../lib/format'
+import { formatAdded, formatCurrency } from '@pancakemaker/ledger/format'
 
 function describe(row: ReceiptRow): string {
   const total = row.total !== null && row.currency ? formatCurrency(row.total, row.currency) : null

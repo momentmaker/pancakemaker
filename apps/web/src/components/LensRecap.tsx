@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { LensExpenseRow } from '../db/lenses'
+import type { LensExpenseRow } from '@pancakemaker/ledger/lenses'
 import { downloadFile } from '../lib/export'
 import { formatLensRecap, makeRecapCard } from '../lib/lens-recap'
 import { Button } from './Button'

@@ -1,3 +1,5 @@
+import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
+
 const TOKEN_KEY = 'pancakemaker_jwt'
 const TOKEN_STORED_AT_KEY = 'pancakemaker_jwt_stored_at'
 const TOKEN_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000
@@ -106,15 +108,7 @@ export interface SyncPushEntry {
   local_timestamp: string
 }
 
-export interface SyncPullEntry {
-  id: string
-  table_name: string
-  record_id: string
-  action: string
-  payload: string
-  local_timestamp: string
-  server_timestamp: string
-}
+export type { SyncPullEntry }
 
 interface PushResult {
   ok: true

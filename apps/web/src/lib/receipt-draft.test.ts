@@ -1,8 +1,8 @@
 import type { ReceiptScan } from '@pancakemaker/shared'
 import { describe, expect, it } from 'vitest'
-import type { CategoryRow } from '../db/queries.js'
-import type { ReceiptRow } from '../db/receipts.js'
-import { splitTags } from './keyboard/capture.js'
+import type { CategoryRow } from '@pancakemaker/ledger/queries'
+import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { splitTags } from '@pancakemaker/ledger/capture'
 import {
   confirmedDetails,
   readScan,

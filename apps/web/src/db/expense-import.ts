@@ -1,7 +1,7 @@
-import type { Database } from './interface'
-import { logSyncEntry, softDeleteExpense } from './queries'
-import { removeReceiptsWithExpenses } from './receipts'
-import { saveNewExpense } from './save-expense'
+import type { Database } from '@pancakemaker/ledger/interface'
+import { logSyncEntry, softDeleteExpense } from '@pancakemaker/ledger/queries'
+import { removeReceiptsWithExpenses } from '@pancakemaker/ledger/receipts'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { draftExpense, type DraftTransaction } from '../lib/expense-import'
 
 type ExpenseValues = NonNullable<ReturnType<typeof draftExpense>>

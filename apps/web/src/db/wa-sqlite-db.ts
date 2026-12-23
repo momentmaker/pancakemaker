@@ -1,6 +1,6 @@
 import SQLiteAsyncESMFactory from 'wa-sqlite/dist/wa-sqlite-async.mjs'
 import * as SQLite from 'wa-sqlite'
-import type { Database, DatabaseRow } from './interface.js'
+import type { Database, DatabaseRow } from '@pancakemaker/ledger/interface'
 
 type WaSqliteParams = (number | string | Uint8Array | number[] | bigint | null)[]
 type SqliteApi = ReturnType<typeof SQLite.Factory>

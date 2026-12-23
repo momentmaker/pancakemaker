@@ -3,7 +3,7 @@ import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { ExpenseRow, type ExpenseRowHandle } from './ExpenseRow.js'
-import type { ExpenseRow as ExpenseRowType } from '../db/queries'
+import type { ExpenseRow as ExpenseRowType } from '@pancakemaker/ledger/queries'
 
 afterEach(cleanup)
 

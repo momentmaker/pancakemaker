@@ -8,7 +8,7 @@ import {
   createPanel,
   getCategoriesByRoute,
   getPanelsByRoute,
-} from '../db/queries.js'
+} from '@pancakemaker/ledger/queries'
 
 afterEach(cleanup)
 

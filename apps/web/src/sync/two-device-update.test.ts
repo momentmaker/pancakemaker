@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runMigrations } from '../db/migrations.js'
-import type { ExpenseRow } from '../db/queries.js'
-import { generateRecurringExpenses } from '../db/recurring-generator.js'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import type { ExpenseRow } from '@pancakemaker/ledger/queries'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import {
   changeOccurrence,
   deviceWithSeries,

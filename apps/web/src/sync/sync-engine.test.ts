@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createTestDatabase } from '../db/test-db.js'
-import { runMigrations } from '../db/migrations.js'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
 import {
   createUser,
   createRoute,
@@ -10,8 +10,8 @@ import {
   getUnsyncedEntries,
   createPanel,
   createExpense,
-} from '../db/queries.js'
-import type { Database } from '../db/interface.js'
+} from '@pancakemaker/ledger/queries'
+import type { Database } from '@pancakemaker/ledger/interface'
 import { createSyncEngine, type SyncStatus } from './sync-engine.js'
 import { MAX_PUSH_ENTRIES } from '@pancakemaker/shared'
 import { installFakeSyncServer } from './test-sync-server.js'

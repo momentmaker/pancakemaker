@@ -6,10 +6,10 @@ import {
   softDeleteExpense,
   updateExpense,
   type ExpenseRow,
-} from '../db/queries.js'
-import { deleteGroup } from '../db/group-deletes.js'
-import { getExpenseReceipts, createReceipt } from '../db/receipts.js'
-import { saveNewExpense } from '../db/save-expense.js'
+} from '@pancakemaker/ledger/queries'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
+import { getExpenseReceipts, createReceipt } from '@pancakemaker/ledger/receipts'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createBackup, restoreBackup } from '../db/backup.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
 import {

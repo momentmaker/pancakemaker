@@ -1,4 +1,4 @@
-import type { PanelRow } from '../db/queries'
+import type { PanelRow } from './queries.js'
 
 function firstInOrder(panels: PanelRow[]): PanelRow | undefined {
   return [...panels].sort((a, b) => a.sort_order - b.sort_order)[0]

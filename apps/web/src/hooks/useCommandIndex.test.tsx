@@ -2,9 +2,9 @@ import { waitFor, cleanup } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useCommandIndex, type CommandActions } from './useCommandIndex.js'
 import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
-import { getCategoriesByRoute, getPanelsByRoute, createExpense } from '../db/queries.js'
+import { getCategoriesByRoute, getPanelsByRoute, createExpense } from '@pancakemaker/ledger/queries'
 import type { CommandItem } from '../lib/command-palette/types.js'
-import { tagExpense } from '../db/lenses.js'
+import { tagExpense } from '@pancakemaker/ledger/lenses'
 
 afterEach(cleanup)
 

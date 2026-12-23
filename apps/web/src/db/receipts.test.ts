@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyRemoteEntry } from '../sync/apply-entries.js'
+import { applyRemoteEntry } from '@pancakemaker/ledger/apply-entries'
 import { getTestDb, setupTestDb } from '../test-utils.js'
 import {
   duplicateExpense,
@@ -7,10 +7,15 @@ import {
   getEditableExpense,
   removeExpense,
   removeRecurringSeries,
-} from './expense-actions.js'
+} from '@pancakemaker/ledger/expense-actions'
 import { undoExpenseImport } from './expense-import.js'
-import { expenseOccurrenceKey } from './expense-key.js'
-import { createExpense, getUnsyncedEntries, softDeleteExpense, type ExpenseRow } from './queries.js'
+import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
+import {
+  createExpense,
+  getUnsyncedEntries,
+  softDeleteExpense,
+  type ExpenseRow,
+} from '@pancakemaker/ledger/queries'
 import {
   changeReceipt,
   createReceipt,
@@ -18,9 +23,9 @@ import {
   getReceipt,
   getUnlinkedReceipts,
   removeReceiptsIn,
-} from './receipts.js'
-import { generateRecurringExpenses } from './recurring-generator.js'
-import { saveNewExpense } from './save-expense.js'
+} from '@pancakemaker/ledger/receipts'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 
 const ID = '11111111-1111-4111-8111-111111111111'
 let expense: ExpenseRow

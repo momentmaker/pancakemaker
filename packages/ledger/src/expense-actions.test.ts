@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Database } from './interface'
-import { createTestDatabase } from './test-db'
-import { runMigrations } from './migrations'
-import { seedDefaultData } from './seed'
+import type { Database } from './interface.js'
+import { createTestDatabase } from './test-db.js'
+import { runMigrations } from './migrations.js'
+import { seedDefaultData } from './seed.js'
 import {
   createExpense,
   createPanel,
@@ -10,15 +10,15 @@ import {
   getPanelsByRoute,
   getRecentExpenses,
   searchExpenses,
-} from './queries'
-import { getTagsForExpenses, tagExpense } from './lenses'
+} from './queries.js'
+import { getTagsForExpenses, tagExpense } from './lenses.js'
 import {
   duplicateExpense,
   editExpense,
   getEditableExpense,
   removeExpense,
   removeRecurringSeries,
-} from './expense-actions'
+} from './expense-actions.js'
 
 let db: Database
 let userId: string

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createTestDatabase } from '../db/test-db.js'
-import { runMigrations } from '../db/migrations.js'
+import { createTestDatabase } from './test-db.js'
+import { runMigrations } from './migrations.js'
 import {
   createUser,
   createRoute,
@@ -9,9 +9,9 @@ import {
   createExpense,
   createTag,
   addTagToExpense,
-} from '../db/queries.js'
-import type { Database } from '../db/interface.js'
-import type { SyncPullEntry } from './api-client.js'
+} from './queries.js'
+import type { Database } from './interface.js'
+import type { SyncPullEntry } from './sync-entry.js'
 import { applyEntries, applyRemoteEntry } from './apply-entries.js'
 
 let db: Database

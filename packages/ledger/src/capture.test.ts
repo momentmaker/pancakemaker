@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parseCaptureLine, resolveCategory, decideCapture, splitTags } from './capture.js'
-import type { CategoryRow, PanelRow } from '../../db/queries'
+import type { CategoryRow, PanelRow } from './queries.js'
 
 function cat(id: string, name: string): CategoryRow {
   return { id, name } as unknown as CategoryRow

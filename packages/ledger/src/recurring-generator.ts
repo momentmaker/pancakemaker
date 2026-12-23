@@ -1,6 +1,6 @@
 import type { Database } from './interface.js'
 import { logSyncEntry, type ExpenseRow, type PanelRow } from './queries.js'
-import { localDateString } from '../lib/month.js'
+import { localDateString } from './month.js'
 import { unlinkReceiptsFromExpenses } from './receipts.js'
 
 const MAX_STORED_RECURRENCE_DAY = 28

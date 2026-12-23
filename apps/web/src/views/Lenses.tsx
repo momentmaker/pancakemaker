@@ -4,8 +4,8 @@ import { useDatabase } from '../db/DatabaseContext'
 import { useAppState } from '../hooks/useAppState'
 import { useSync } from '../sync/SyncContext'
 import { useRoutePrefix } from '../demo/demo-context'
-import { getLenses, type LensSummary } from '../db/lenses'
-import { formatCurrency } from '../lib/format'
+import { getLenses, type LensSummary } from '@pancakemaker/ledger/lenses'
+import { formatCurrency } from '@pancakemaker/ledger/format'
 import { EmptyState } from '../components/EmptyState'
 
 export function formatLensTotals(lens: Pick<LensSummary, 'totals'>): string {

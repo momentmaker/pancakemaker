@@ -13,9 +13,9 @@ import {
   getExpenseReceipts,
   getUnlinkedReceipts,
   type NewReceipt,
-} from '../db/receipts.js'
-import type { ExpenseRow } from '../db/queries.js'
-import { saveNewExpense } from '../db/save-expense.js'
+} from '@pancakemaker/ledger/receipts'
+import type { ExpenseRow } from '@pancakemaker/ledger/queries'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { getScanChoice, setScanChoice } from '../lib/receipt-consent.js'
 import { clearToken, storeToken } from '../sync/api-client.js'
 import { uploadWaitingReceipts } from '../sync/receipt-upload.js'

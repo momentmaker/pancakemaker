@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
-import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '../db/queries'
-import { currentMonth, formatMonth } from '../lib/month'
+import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '@pancakemaker/ledger/queries'
+import { currentMonth, formatMonth } from '@pancakemaker/ledger/month'
 import { renderWithProviders, setupTestDb } from '../test-utils'
 
 afterEach(() => {

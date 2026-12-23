@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { addMonths } from './month.js'
+import { addMonths } from '@pancakemaker/ledger/month'
 import { monthComparisonPeriod } from './reports.js'
 
 describe('addMonths', () => {

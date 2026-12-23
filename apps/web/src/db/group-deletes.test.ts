@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getTestDb, setupTestDb } from '../test-utils.js'
-import { getPanelForKeptExpenses, getPanelForMovedExpenses } from './group-deletes.js'
-import { createPanel, getPanelsByRoute, type PanelRow } from './queries.js'
+import {
+  getPanelForKeptExpenses,
+  getPanelForMovedExpenses,
+} from '@pancakemaker/ledger/group-deletes'
+import { createPanel, getPanelsByRoute, type PanelRow } from '@pancakemaker/ledger/queries'
 
 let daily: PanelRow
 

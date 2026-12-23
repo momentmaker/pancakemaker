@@ -1,4 +1,4 @@
-import type { LensExpenseRow } from '../db/lenses'
+import type { LensExpenseRow } from '@pancakemaker/ledger/lenses'
 
 function addAmount(totals: Map<string, number>, currency: string, amount: number) {
   totals.set(currency, (totals.get(currency) ?? 0) + amount)

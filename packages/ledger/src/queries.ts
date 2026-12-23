@@ -1,6 +1,6 @@
 import type { Database } from './interface.js'
-import type { HistoryEntry } from '../lib/usual.js'
-import type { ExpenseReview } from '../lib/expense-review.js'
+import type { HistoryEntry } from './usual.js'
+import type { ExpenseReview } from './expense-review.js'
 import { EXPENSE_KEY_SQL } from './expense-key.js'
 
 function uuid(): string {

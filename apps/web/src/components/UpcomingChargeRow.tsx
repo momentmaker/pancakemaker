@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { AmountDisplay } from './AmountDisplay'
 import { useRoutePrefix } from '../demo/demo-context'
-import { formatCurrency } from '../lib/format'
+import { formatCurrency } from '@pancakemaker/ledger/format'
 import type { UpcomingCharge } from '../db/renewals'
 
 function formatDueDate(date: string, daysUntil: number): string {

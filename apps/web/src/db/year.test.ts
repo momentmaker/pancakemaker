@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createTestDatabase } from './test-db.js'
-import { runMigrations } from './migrations.js'
-import { seedDefaultData } from './seed.js'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
 import {
   createExpense,
   getCategoriesByRoute,
   getPanelsByRoute,
   softDeleteExpense,
-} from './queries.js'
+} from '@pancakemaker/ledger/queries'
 import { getYearDailyTotals, getYearCategoryTotals, getYearExpensePeaks } from './year.js'
-import type { Database } from './interface.js'
+import type { Database } from '@pancakemaker/ledger/interface'
 
 let db: Database
 let personalRouteId: string

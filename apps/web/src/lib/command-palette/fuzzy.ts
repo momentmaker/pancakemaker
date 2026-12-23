@@ -1,5 +1,5 @@
 // Pure, DOM-free fuzzy match + rank for the command palette. No dependency —
-// the testable core the palette filters with, in the spirit of lib/keyboard/capture.ts.
+// the testable core the palette filters with, in the spirit of capture.ts in packages/ledger.
 
 const CONTIGUOUS_BONUS = 5
 const WORD_START_BONUS = 10

@@ -1,4 +1,4 @@
-import { formatCurrency } from './format'
+import { formatCurrency } from './format.js'
 
 export const buyAgainChoices = ['yes', 'maybe', 'no'] as const
 export type BuyAgain = (typeof buyAgainChoices)[number]
@@ -25,10 +25,17 @@ export function formatCostPerUse(amount: number, currency: string, uses: number)
   return `${formatCurrency(amount / uses, currency)} per use`
 }
 
+export interface ExpenseReviewSummary {
+  groups: Record<BuyAgain, { amount: number; count: number }>
+  total: number
+  reviewed: number
+  count: number
+}
+
 export function summarizeExpenseReviews(
   expenses: readonly { amount: number; currency: string; buy_again: BuyAgain | null }[],
   convert: (amount: number, currency: string) => number,
-) {
+): ExpenseReviewSummary {
   const groups = {
     yes: { amount: 0, count: 0 },
     maybe: { amount: 0, count: 0 },

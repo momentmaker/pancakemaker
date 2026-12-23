@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useDatabase } from '../db/DatabaseContext'
-import { getUnlinkedReceipts, type ReceiptRow } from '../db/receipts'
+import { getUnlinkedReceipts, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 import { useSync } from '../sync/SyncContext'
 import type { WaitingReceipt } from '../sync/waiting-receipts'
 

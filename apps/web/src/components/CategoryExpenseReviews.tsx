@@ -3,8 +3,8 @@ import {
   buyAgainLabels,
   type BuyAgain,
   type summarizeExpenseReviews,
-} from '../lib/expense-review'
-import { formatCurrency } from '../lib/format'
+} from '@pancakemaker/ledger/expense-review'
+import { formatCurrency } from '@pancakemaker/ledger/format'
 import type { UnconvertedSummary } from '../lib/currency'
 import { buyAgainTone } from './ExpenseReviewControls'
 import { UnconvertedNote } from './UnconvertedNote'

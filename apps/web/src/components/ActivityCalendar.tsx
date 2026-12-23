@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Card } from './Card'
-import { formatCurrency } from '../lib/format'
-import { daysInMonth } from '../lib/month'
+import { formatCurrency } from '@pancakemaker/ledger/format'
+import { daysInMonth } from '@pancakemaker/ledger/month'
 import { reportMonthName } from '../lib/reports'
 import { intensityLevel } from '../lib/year'
 

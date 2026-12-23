@@ -90,6 +90,7 @@ Run the tests with `npm run test`, or one workspace at a time:
 npm run test -w @pancakemaker/web
 npm run test -w @pancakemaker/api
 npm run test -w @pancakemaker/shared
+npm run test -w @pancakemaker/ledger
 npm run test -w @pancakemaker/selfhost
 ```
 
@@ -101,10 +102,10 @@ pancakemaker/
 │   └── web/                  # React PWA frontend
 │       └── src/
 │           ├── components/   # Reusable UI
-│           ├── db/           # SQLite queries, migrations, database interface
+│           ├── db/           # Browser database, backups, imports, renewals
 │           ├── demo/         # Demo personas and sample data
 │           ├── hooks/        # React hooks
-│           ├── lib/          # Utilities (export, import, formatting)
+│           ├── lib/          # Utilities (export, import, keyboard)
 │           ├── sync/         # Sync engine, API client, SyncContext
 │           └── views/        # Page components
 ├── workers/
@@ -116,6 +117,7 @@ pancakemaker/
 │           ├── lib/          # JWT, email, sign-in codes
 │           └── middleware/   # JWT auth middleware
 ├── packages/
+│   ├── ledger/               # SQLite queries, migrations and rules for expenses
 │   ├── shared/               # Shared types, Zod schemas, constants, sign-in codes
 │   └── selfhost/             # npm run setup, doctor and sign-in-link
 ├── SELF_HOSTING.md

@@ -1,4 +1,4 @@
-import { buyAgainChoices, type ExpenseReview } from '../lib/expense-review.js'
+import { buyAgainChoices, type ExpenseReview } from './expense-review.js'
 import { expenseOccurrenceKey, type ExpenseOccurrence } from './expense-key.js'
 import type { Database } from './interface.js'
 import { logSyncEntry } from './queries.js'

@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createTestDatabase } from './test-db.js'
-import { deleteGroup } from './group-deletes.js'
-import { runMigrations } from './migrations.js'
-import { seedDefaultData } from './seed.js'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { seedDefaultData } from '@pancakemaker/ledger/seed'
 import {
   createCategory,
   createExpense,
@@ -13,11 +13,16 @@ import {
   softDeleteExpense,
   updateExpense,
   type ExpenseRow,
-} from './queries.js'
-import { generateRecurringExpenses } from './recurring-generator.js'
+} from '@pancakemaker/ledger/queries'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { createBackup, parseBackup, restoreBackup, type PancakeBackup } from './backup.js'
-import type { Database } from './interface.js'
-import { changeReceipt, createReceipt, getExpenseReceipts, getReceipt } from './receipts.js'
+import type { Database } from '@pancakemaker/ledger/interface'
+import {
+  changeReceipt,
+  createReceipt,
+  getExpenseReceipts,
+  getReceipt,
+} from '@pancakemaker/ledger/receipts'
 
 interface Device {
   db: Database

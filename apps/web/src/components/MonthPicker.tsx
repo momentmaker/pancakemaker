@@ -1,4 +1,4 @@
-import { addMonths, currentMonth, formatMonth } from '../lib/month'
+import { addMonths, currentMonth, formatMonth } from '@pancakemaker/ledger/month'
 import { PeriodPicker } from './PeriodPicker'
 
 interface MonthPickerProps {

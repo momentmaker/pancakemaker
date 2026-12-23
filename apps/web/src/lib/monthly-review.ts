@@ -1,4 +1,4 @@
-import type { DashboardExpenseRow } from '../db/queries'
+import type { DashboardExpenseRow } from '@pancakemaker/ledger/queries'
 
 interface ReviewSide {
   total: number

@@ -1,4 +1,4 @@
-import { addMonths, currentMonth, daysInMonth } from './month'
+import { addMonths, currentMonth, daysInMonth } from '@pancakemaker/ledger/month'
 
 export const REPORT_SCOPES = ['all', 'personal', 'business'] as const
 export type ReportScope = (typeof REPORT_SCOPES)[number]

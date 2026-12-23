@@ -1,13 +1,13 @@
-import type { Database } from './interface.js'
-import { logTagLink } from './lenses.js'
-import { logSyncEntry, type ExpenseRow } from './queries.js'
+import type { Database } from '@pancakemaker/ledger/interface'
+import { logTagLink } from '@pancakemaker/ledger/lenses'
+import { logSyncEntry, type ExpenseRow } from '@pancakemaker/ledger/queries'
 import {
   applyExpenseReview,
   logExpenseReview,
   type ExpenseReviewRecord,
-} from './expense-reviews.js'
-import { expenseOccurrenceKey, type ExpenseOccurrence } from './expense-key.js'
-import type { ReceiptRow } from './receipts.js'
+} from '@pancakemaker/ledger/expense-reviews'
+import { expenseOccurrenceKey, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
+import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
 
 export const BACKUP_FORMAT = 'pancakemaker-backup'
 export const BACKUP_VERSION = 1
