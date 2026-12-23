@@ -40,9 +40,10 @@ export const FIELDS = [
 
 export type Field = (typeof FIELDS)[number]
 
-// A deleted expense can still move with its series or its category, which nobody sees.
+// A deleted expense can still move with its series or its category, which nobody sees. Receipts are
+// looked at by themselves, in trackLastReceiptWriter.
 export const comparedFields = (expense: SeenExpense): readonly Field[] =>
-  expense.deleted ? FIELDS_OF_DELETED : FIELDS
+  expense.deleted ? FIELDS_OF_DELETED : FIELDS.filter((field) => field !== 'receipts')
 
 export const isSame = (
   a: SeenExpense,

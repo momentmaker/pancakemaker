@@ -1,34 +1,21 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useReducer,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AiBatchCard, type LoadedBatch } from '../components/AiBatchCard'
 import { EmptyState } from '../components/EmptyState'
 import { LoadButton } from '../components/LoadButton'
-import { useFocusOnAdded } from '../hooks/useFocusOnAdded'
+import { useAskAi } from '../hooks/useAskAi'
+import { useFocusItem } from '../hooks/useFocusItem'
+import { useLoadOnReturn } from '../hooks/useLoadOnReturn'
+import { useSignedInEmail } from '../hooks/useSignedInEmail'
 import { focusHeadingIfLost } from '../lib/focus'
 import {
-  AI_OFF,
   getAiBatches,
   getAiChanges,
   whatToDo,
   type AiBatchPage,
   type AiChangePage,
-  type AskAi,
 } from '../sync/ai-api'
-import {
-  getStoredToken,
-  getStoredUserEmail,
-  isSignedInAs,
-  type ApiResult,
-} from '../sync/api-client'
-import { useSync } from '../sync/SyncContext'
+import type { ApiResult } from '../sync/api-client'
 
 interface LoadedPage {
   batches: LoadedBatch[]
@@ -61,36 +48,15 @@ interface SignedInAiActivityProps {
 }
 
 function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps): ReactNode {
-  const { forceSync } = useSync()
+  const { ask, isOff } = useAskAi(email, onAccountChanged)
   const [loaded, setLoaded] = useState<LoadedPage | null>(null)
-  const [isOff, setIsOff] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [moreProblem, setMoreProblem] = useState<string | null>(null)
   const isRetrying = useRef(false)
-  const { list, focusItem } = useFocusOnAdded(loaded?.batches.length ?? 0)
+  const { list, focusItem } = useFocusItem(loaded?.batches.length ?? 0)
   // An answer is for the moment it was asked for, so an older one must not replace a newer one.
   const asked = useRef(0)
   const outdated = useRef(0)
-
-  const ask = useCallback<AskAi>(
-    async (call) => {
-      const isCurrent = (): boolean => {
-        if (isSignedInAs(email)) return true
-        onAccountChanged()
-        return false
-      }
-      if (!isCurrent()) return null
-      const result = await call()
-      if (!isCurrent()) return null
-      if (!result.success && result.code === AI_OFF) {
-        setIsOff(true)
-        return null
-      }
-      if (!result.success && result.status === 401) void forceSync()
-      return result
-    },
-    [email, forceSync, onAccountChanged],
-  )
 
   const load = useCallback(async (): Promise<void> => {
     const request = ++asked.current
@@ -101,24 +67,11 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
       return
     }
     outdated.current = request
-    setIsOff(false)
     setProblem(null)
     setLoaded((current) => withNewestPage(current, loadedBy(request, result.data)))
   }, [ask])
 
-  useEffect(() => {
-    const reload = (): void => void load()
-    const reloadWhenVisible = (): void => {
-      if (document.visibilityState === 'visible') reload()
-    }
-    reload()
-    document.addEventListener('visibilitychange', reloadWhenVisible)
-    window.addEventListener('online', reload)
-    return () => {
-      document.removeEventListener('visibilitychange', reloadWhenVisible)
-      window.removeEventListener('online', reload)
-    }
-  }, [load])
+  useLoadOnReturn(load)
 
   // The button that had focus is gone by now.
   useLayoutEffect(() => {
@@ -201,7 +154,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
       </div>
     )
   }
-  const newestToUndo = batches.findIndex((batch) => batch.can_undo)
+  const newestToUndo = batches.findIndex((batch) => batch.can_undo && batch.not_undone > 0)
   return (
     <>
       <ul ref={list} aria-label="AI activity" className="mt-6 space-y-3">
@@ -209,7 +162,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
           <li key={batch.id} tabIndex={-1} className="rounded-lg focus-visible:outline-neon-cyan">
             <AiBatchCard
               batch={batch}
-              hasNewerToUndo={newestToUndo < index}
+              hasNewerToUndo={newestToUndo !== -1 && newestToUndo < index}
               ask={ask}
               onUndoAnswered={dropEarlierLists}
               onReload={reloadBatch}
@@ -227,16 +180,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
 }
 
 export function AiActivity(): ReactNode {
-  // Signing in and out changes the sync status, which renders this again.
-  useSync()
-  const [, renderAgain] = useReducer((count: number) => count + 1, 0)
-  const email = getStoredToken() === null ? null : getStoredUserEmail()
-  const wasSignedIn = useRef(false)
-
-  useLayoutEffect(() => {
-    if (wasSignedIn.current && !email) focusHeadingIfLost()
-    wasSignedIn.current = email !== null
-  }, [email])
+  const { email, checkAgain } = useSignedInEmail()
 
   return (
     <div>
@@ -252,7 +196,7 @@ export function AiActivity(): ReactNode {
           <p className="mt-1 text-sm text-text-secondary">
             What your AI apps changed, newest first. You can undo it for 90 days.
           </p>
-          <SignedInAiActivity key={email} email={email} onAccountChanged={renderAgain} />
+          <SignedInAiActivity key={email} email={email} onAccountChanged={checkAgain} />
         </>
       ) : (
         <p className="mt-6 text-sm text-text-secondary">

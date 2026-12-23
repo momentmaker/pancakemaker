@@ -4,13 +4,13 @@ import { MAX_RECEIPT_BYTES, type ReceiptsConfig } from '@pancakemaker/shared'
 import type { AppEnv } from '../types.js'
 import { requireAuth } from '../middleware/auth.js'
 import {
-  detectContentType,
   findFile,
   receiptFileResponse,
   receiptKey,
   receiptLimits,
   storageUsed,
 } from '../lib/receipt-files.js'
+import { readReceiptBody, storeReceiptFile } from '../lib/receipt-store.js'
 import { scanReceipt } from '../lib/scan-receipt.js'
 import { giveScanBack, scansThisMonth, takeScan } from '../lib/scan-usage.js'
 
@@ -18,10 +18,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_CATEGORIES = 200
 const MAX_CATEGORY_LENGTH = 120
 const SCAN_TIMEOUT_MS = 60_000
-
-function megabytes(bytes: number): string {
-  return `${Math.round(bytes / 1024 / 1024).toLocaleString('en-US')} MB`
-}
 
 function categoryNames(body: unknown): string[] {
   const list = (body as { categories?: unknown } | null)?.categories
@@ -64,82 +60,11 @@ receiptRoutes.use('/:id/*', async (c, next) => {
 })
 
 receiptRoutes.put('/:id', async (c) => {
-  const bucket = c.env.RECEIPTS!
-  const db = c.env.DB
-  const id = c.req.param('id')
-  const userId = c.get('userId')
-
-  if (Number(c.req.header('Content-Length') ?? 0) > MAX_RECEIPT_BYTES) {
-    return c.json({ error: 'Files can be up to 5 MB', code: 'too_large' }, 413)
-  }
-  const bytes = await c.req.arrayBuffer()
-  if (bytes.byteLength > MAX_RECEIPT_BYTES) {
-    return c.json({ error: 'Files can be up to 5 MB', code: 'too_large' }, 413)
-  }
-  const contentType = detectContentType(new Uint8Array(bytes))
-  if (!contentType || contentType !== c.req.header('Content-Type')) {
-    return c.json({ error: 'Use a JPEG, PNG, WebP or PDF file', code: 'wrong_type' }, 415)
-  }
-
-  let file = await findFile(db, id)
-  if (!file) {
-    const { storageBytes } = receiptLimits(c.env)
-    // Undo is never refused, so removed files are capped here too, at twice the limit.
-    await db
-      .prepare(
-        `INSERT INTO receipt_files (id, user_id, content_type, byte_size, created_at)
-         SELECT ?, ?, ?, ?, ?
-         WHERE (SELECT COALESCE(SUM(byte_size), 0) FROM receipt_files
-                WHERE user_id = ? AND deleted_at IS NULL) + ? <= ?
-           AND (SELECT COALESCE(SUM(byte_size), 0) FROM receipt_files
-                WHERE user_id = ?) + ? <= ?
-         ON CONFLICT(id) DO NOTHING`,
-      )
-      .bind(
-        id,
-        userId,
-        contentType,
-        bytes.byteLength,
-        new Date().toISOString(),
-        userId,
-        bytes.byteLength,
-        storageBytes,
-        userId,
-        bytes.byteLength,
-        2 * storageBytes,
-      )
-      .run()
-    file = await findFile(db, id)
-    if (!file) {
-      const used = await storageUsed(db, userId)
-      const error =
-        used + bytes.byteLength > storageBytes
-          ? `Receipt storage is full. ${megabytes(used)} of ${megabytes(storageBytes)} is used`
-          : 'Receipt storage is full for now. Removed files count until they’re erased after 30 days'
-      return c.json(
-        {
-          error,
-          code: 'storage_full',
-          used,
-          limit: storageBytes,
-        },
-        413,
-      )
-    }
-  }
-
-  if (
-    file.user_id !== userId ||
-    file.content_type !== contentType ||
-    file.byte_size !== bytes.byteLength
-  ) {
-    return c.json({ error: 'This receipt ID is already used', code: 'id_taken' }, 409)
-  }
-
-  const key = receiptKey(userId, id)
-  if (await bucket.head(key)) return c.json({ ok: true })
-  await bucket.put(key, bytes, { httpMetadata: { contentType } })
-  return c.json({ ok: true })
+  const read = await readReceiptBody(c.req.raw, c.req.header('Content-Type'))
+  if ('status' in read) return c.json(read.body, read.status)
+  const file = { ...read, userId: c.get('userId'), id: c.req.param('id') }
+  const refusal = await storeReceiptFile(c.env, file)
+  return refusal ? c.json(refusal.body, refusal.status) : c.json({ ok: true })
 })
 
 receiptRoutes.get('/:id/file', async (c) => {

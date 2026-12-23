@@ -119,14 +119,16 @@ export interface EditPlan extends Pick<EditResult, 'skipped' | 'possible_duplica
   changes: { item: number; change: Change; version: string | null }[]
 }
 
-type Outcome =
+export type Outcome =
   | { change: Change; version: string | null }
   | { skipped: EditResult['skipped'][number]['reason']; id: string }
   | { existing: SimilarExpense[] }
   | null // it has problems
 
-const UNKNOWN_EXPENSE = 'No expense has this ID. It may have been deleted'
-const CHANGED_EXPENSE = 'This expense changed since you read it'
+export const UNKNOWN_EXPENSE =
+  'No expense has this ID. It may have been deleted. Use search_expenses to find it'
+const CHANGED_EXPENSE =
+  'This expense changed since you read it. Look at current, and use its version if the change is still right'
 const REPEATED_EXPENSE = 'This expense is in the call more than once'
 const REPEATED_EXTERNAL_ID = 'external_id is used more than once in this call'
 const FIRST_CHARGE =
@@ -154,7 +156,7 @@ export function editResult(
 }
 
 // Every item is checked, also after one has a problem, so that one answer lists them all.
-async function planItems<T>(
+export async function planItems<T>(
   items: T[],
   work: (item: T, problems: Problem[]) => Promise<Outcome>,
 ): Promise<EditPlan> {
@@ -192,7 +194,10 @@ const externalExpenseId = (userId: string, externalId: string): Promise<string> 
   derivedId(`ai:${userId}:${externalId}`)
 
 /** The IDs that additions with an external_id get. */
-export function externalExpenseIds(userId: string, items: NewExpense[]): Promise<string[]> {
+export function externalExpenseIds(
+  userId: string,
+  items: Pick<NewExpense, 'external_id'>[],
+): Promise<string[]> {
   const externalIds = items.flatMap((item) => item.external_id?.trim() || [])
   return Promise.all(externalIds.map((externalId) => externalExpenseId(userId, externalId)))
 }
@@ -256,7 +261,7 @@ async function bringBack(
   return id
 }
 
-const ifGiven = <T, R>(value: T | undefined, read: (given: T) => R): R | undefined =>
+export const ifGiven = <T, R>(value: T | undefined, read: (given: T) => R): R | undefined =>
   value === undefined ? undefined : read(value)
 
 export async function planAdditions(
@@ -308,8 +313,8 @@ export async function planAdditions(
   })
 }
 
-// Finds the expense an item is about, when it's still the one the AI read.
-function currentExpenses(
+/** Finds the expense an item is about, when it's still the one the AI read. */
+export function currentExpenses(
   tx: Database,
   userId: string,
 ): (ref: ExpenseRef, problems: Problem[]) => Promise<EditableExpense | null> {
@@ -363,10 +368,10 @@ export async function planUpdates(
     const date = ifGiven(input.date, (value) => readDate(value, problems))
     const amount = ifGiven(input.amount, (value) => readAmount(value, problems))
     const description = ifGiven(input.description, (value) => readDescription(value, problems))
-    const tags = ifGiven(input.tags, (values) => readTags(values, problems))
+    const before = await readExpense(tx, input.id)
+    const tags = ifGiven(input.tags, (values) => readTags(values, problems, before?.tags))
     const live = await findCurrent(input, problems)
     const place = live && (await choosePlace(tx, live, input, problems))
-    const before = await readExpense(tx, input.id)
     if (!live || !before) return null
 
     const target: ExpenseSnapshot = {

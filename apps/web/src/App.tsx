@@ -14,6 +14,7 @@ import { Lens } from './views/Lens'
 import { YearView } from './views/YearView'
 import { MonthlyReview } from './views/MonthlyReview'
 import { Receipts } from './views/Receipts'
+import { ExpectedReceipts } from './views/ExpectedReceipts'
 import { Login } from './views/Login'
 import { AuthVerify } from './views/AuthVerify'
 import { DemoLayout } from './demo/demo-layout'
@@ -105,6 +106,7 @@ export function App() {
             }
           />
           <Route path="/receipts" element={<Receipts />} />
+          <Route path="/receipts/from-ai/:batch" element={<ExpectedReceipts />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/settings/ai-activity" element={<AiActivity />} />
         </Route>

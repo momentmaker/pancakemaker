@@ -7,7 +7,11 @@ import {
   type EditableExpense,
   type ExpenseEdit,
 } from '@pancakemaker/ledger/expense-actions'
-import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
+import {
+  EXPENSE_KEY_SQL,
+  expenseOccurrenceKey,
+  type ExpenseOccurrence,
+} from '@pancakemaker/ledger/expense-key'
 import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { deleteGroup, type GroupTable } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
@@ -24,6 +28,7 @@ import type { AiLedger } from './ai-ledger.js'
 import type { EditOptions, EditResult } from './edits.js'
 import type { Person } from './ledger-copy.js'
 import type { TestDevice } from './test-device.js'
+import type { ExpenseView } from './reads.js'
 import { hasSeries, isRefusedUndo, needsCategory } from './test-known-differences.js'
 import type { Random } from './test-random.js'
 
@@ -39,6 +44,7 @@ export interface PersonDevice extends TestDevice {
 
 export interface PersonDevices {
   all: PersonDevice[]
+  alwaysOnline: TestDevice // has what the others will get
   syncAll: () => Promise<void>
 }
 
@@ -156,22 +162,99 @@ const undoLast: Action = async (device) => {
   }
 }
 
-const attach = onExpense(async (expense, { db, userId }) => {
+async function attachTo(
+  expense: ExpenseOccurrence,
+  { db, userId }: PersonDevice,
+): Promise<{ text: string }> {
   const id = crypto.randomUUID()
   const expenseKey = expenseOccurrenceKey(expense)
   await createReceipt(db, userId, { id, expenseKey, contentType: 'image/jpeg', byteSize: 100 })
   return { text: `attaches ${short(id)} to ${short(expense.id)}` }
-})
+}
+
+const attach = onExpense(attachTo)
+
+// In a category that an AI added, so that an undo can delete it.
+const removeWhileAttaching: Action = async (device, random, { all }) => {
+  const other = all.find((another) => another !== device)!
+  const inAiCategory = (db: Database): Promise<{ id: string }[]> =>
+    db.query(
+      `SELECT e.id FROM expenses e JOIN categories c ON c.id = e.category_id
+       WHERE e.deleted_at IS NULL AND c.name LIKE 'Ai %' ORDER BY e.id`,
+    )
+  const there = new Set((await inAiCategory(other.db)).map(({ id }) => id))
+  const onBoth = (await inAiCategory(device.db)).filter(({ id }) => there.has(id))
+  if (onBoth.length === 0) return null
+  const { id } = random.pick(onBoth)
+  const expense = (await getEditableExpense(device.db, device.userId, id))!
+  const { undo } = await removeExpense(device.db, device.userId, expense)
+  const { text } = await attachTo(expense, other)
+  return { text: `deletes ${short(id)} while the ${other.name} ${text}`, undo }
+}
+
+const receiptsOf = (db: Database, where: string): Promise<{ id: string }[]> =>
+  db.query(
+    `SELECT id FROM receipts WHERE deleted_at IS NULL AND ${where} ORDER BY updated_at DESC, id`,
+  )
 
 const detach: Action = async (device, random, devices) => {
   const { db, userId } = device
-  const receipts = await db.query<{ id: string }>(
-    'SELECT id FROM receipts WHERE deleted_at IS NULL ORDER BY id',
-  )
+  const receipts = await receiptsOf(db, 'true')
   if (receipts.length === 0) return attach(device, random, devices)
-  const { id } = random.pick(receipts)
+  const { id } = random.pick(newestOrAll(random, receipts))
   await changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() })
-  return { text: `removes the receipt ${short(id)}` }
+  return {
+    text: `removes the receipt ${short(id)}`,
+    undo: () => changeReceipt(db, userId, id, { deleted_at: null }),
+  }
+}
+
+// Also one that the AI removed, when its expense is still there.
+const bringBack: Action = async ({ db, userId }, random) => {
+  const removed = await db.query<{ id: string }>(
+    `SELECT id FROM receipts WHERE deleted_at IS NOT NULL AND (
+       expense_key IS NULL
+       OR expense_key IN (SELECT ${EXPENSE_KEY_SQL} FROM expenses e WHERE e.deleted_at IS NULL)
+     ) ORDER BY updated_at DESC, id LIMIT 2`,
+  )
+  if (removed.length === 0) return null
+  const { id } = random.pick(removed)
+  await changeReceipt(db, userId, id, { deleted_at: null })
+  return {
+    text: `brings back the receipt ${short(id)}`,
+    undo: () => changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() }),
+  }
+}
+
+const photograph: Action = async ({ db, userId }) => {
+  const id = crypto.randomUUID()
+  await createReceipt(db, userId, {
+    id,
+    expenseKey: null,
+    contentType: 'image/jpeg',
+    byteSize: 100,
+  })
+  return { text: `adds ${short(id)} to the tray` }
+}
+
+const attachFromTray = onExpense(async (expense, { db, userId }, random) => {
+  const tray = await receiptsOf(db, 'expense_key IS NULL')
+  if (tray.length === 0) return null
+  const { id } = random.pick(tray)
+  await changeReceipt(db, userId, id, { expense_key: expenseOccurrenceKey(expense) })
+  return {
+    text: `attaches ${short(id)} from the tray to ${short(expense.id)}`,
+    undo: () => changeReceipt(db, userId, id, { expense_key: null }),
+  }
+})
+
+const scan: Action = async ({ db, userId }, random) => {
+  const receipts = await receiptsOf(db, 'true')
+  if (receipts.length === 0) return null
+  const { id } = random.pick(newestOrAll(random, receipts))
+  const details = { vendor: random.pick(DESCRIPTIONS), total: randomCents(random), currency: 'USD' }
+  await changeReceipt(db, userId, id, { ...details, unclear: '["total"]', scan_status: 'done' })
+  return { text: `scans the receipt ${short(id)}: ${JSON.stringify(details)}` }
 }
 
 const review = onExpense(async (expense, { db, userId }, random) => {
@@ -206,7 +289,7 @@ const removeGroup: Action = async ({ db, userId }, random, devices) => {
   const table = categoriesOrPanels(random)
   const groupsOf = table === 'panels' ? panelsOf : categoriesOf
   const { id } = random.pick(await groupsOf(db))
-  const mustBeOnline = await hasSeries(devices.all, table, id)
+  const mustBeOnline = await hasSeries([...devices.all, devices.alwaysOnline], table, id)
   if (mustBeOnline) await devices.syncAll()
 
   const [group] = await db.query<Group & { is_default?: number }>(
@@ -254,7 +337,12 @@ const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [2, tag],
   [3, remove],
   [1, attach],
+  [4, removeWhileAttaching],
   [4, detach],
+  [3, bringBack],
+  [2, photograph],
+  [2, attachFromTray],
+  [1, scan],
   [2, review],
   [2, addGroup],
   [2, rename],
@@ -279,14 +367,71 @@ export async function personActs(
   return done.text
 }
 
+interface AiTurn {
+  ledger: AiLedger
+  person: Person
+  connectionId: string
+  options: EditOptions
+  random: Random
+  lastReceipt: { id: string; from: unknown } | null // that an AI changed, and where it was before
+}
+
+/** Lets the AI link, move, correct or remove a receipt. Null when there is none. */
+async function aiChangesReceipt(
+  { ledger, person, connectionId, options, random, lastReceipt }: AiTurn,
+  expenses: ExpenseView[],
+): Promise<EditResult | null> {
+  const allAttached = expenses.flatMap(({ id, version, receipts }) =>
+    receipts.map((receipt_id) => ({ receipt_id, expense_id: id, version })),
+  )
+  // Half of the time the same one again, so that two batches often change one receipt.
+  const again = allAttached.filter(({ receipt_id }) => receipt_id === lastReceipt?.id)
+  const attached = again.length > 0 && random.isOneIn(2) ? again : allAttached
+  if (attached.length > 0 && random.isOneIn(3)) {
+    return ledger.removeReceipt(person, connectionId, random.pick(attached), options)
+  }
+  const tray = (await ledger.trayReceipts(person)).receipts.map(({ id }) => ({
+    receipt_id: id,
+    expense_id: undefined,
+  }))
+  const choices = tray.length > 0 && random.isOneIn(2) ? tray : [...attached, ...tray]
+  if (choices.length === 0) return null
+  const { receipt_id, expense_id: from_expense_id } = random.pick(choices)
+  const isBefore = expenses.filter(
+    ({ id }) => receipt_id === lastReceipt?.id && id === lastReceipt.from,
+  )
+  const goesBack = isBefore.length > 0 && random.isOneIn(2)
+  const { id, version } = random.pick(goesBack ? isBefore : newestOrAll(random, expenses))
+  const details = random.isOneIn(2)
+    ? { vendor: random.pick(DESCRIPTIONS), total: `${1 + random.below(5)}`, currency: 'USD' }
+    : {}
+  const item = { receipt_id, expense_id: id, version, from_expense_id, ...details }
+  return ledger.linkReceipt(person, connectionId, { ...item, extra: !random.isOneIn(4) }, options)
+}
+
+/** Lets the AI say that a file for an expense will follow. Null when it can't. */
+export async function aiExpectsFile({
+  ledger,
+  person,
+  connectionId,
+  options,
+  random,
+}: AiTurn): Promise<{ id: string; batch: string } | null> {
+  const { expenses } = await ledger.search(person, { limit: 100 })
+  if (expenses.length === 0) return null
+  const item = {
+    expense_id: random.pick(newestOrAll(random, expenses)).id,
+    file_name: `${random.below(3)}.jpg`,
+    vendor: random.isOneIn(2) ? random.pick(DESCRIPTIONS) : undefined,
+    extra: random.isOneIn(2),
+  }
+  const { batch, receipts } = await ledger.expectReceipts(person, connectionId, [item], options)
+  return batch === null ? null : { id: receipts[0].id!, batch }
+}
+
 /** Lets the AI save something at random. Nothing is saved when one of its items is refused. */
-export async function aiActs(
-  ledger: AiLedger,
-  person: Person,
-  connectionId: string,
-  options: EditOptions,
-  random: Random,
-): Promise<EditResult> {
+export async function aiActs(turn: AiTurn): Promise<EditResult> {
+  const { ledger, person, connectionId, options, random } = turn
   const { expenses } = await ledger.search(person, { limit: 100 })
   const { routes } = await ledger.overview(person)
   const categories = routes.flatMap((route) => route.categories.slice(-4))
@@ -299,6 +444,10 @@ export async function aiActs(
       version,
     }))
 
+  if (expenses.length > 0 && random.isOneIn(3)) {
+    const result = await aiChangesReceipt(turn, expenses)
+    if (result) return result
+  }
   const kind = random.below(9)
   if (kind === 0) {
     const category = { route: 'personal' as const, name: `Ai ${random.below(1000)}` }

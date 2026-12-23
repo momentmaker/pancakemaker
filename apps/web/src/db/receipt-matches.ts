@@ -62,3 +62,22 @@ export async function getVendorHistory(db: Database): Promise<VendorHistory[]> {
      WHERE x.deleted_at IS NULL AND e.deleted_at IS NULL AND x.vendor IS NOT NULL`,
   )
 }
+
+/** The live expense of each receipt, by receipt ID. */
+export async function getExpensesOf(
+  db: Database,
+  userId: string,
+  receiptIds: string[],
+): Promise<Map<string, string>> {
+  const rows = await db.query<{ receipt_id: string; expense_id: string }>(
+    `SELECT x.id AS receipt_id, e.id AS expense_id
+     FROM receipts x
+     JOIN expenses e ON x.expense_key = ${EXPENSE_KEY_SQL}
+     JOIN categories c ON c.id = e.category_id
+     JOIN routes r ON r.id = c.route_id
+     WHERE r.user_id = ? AND e.deleted_at IS NULL
+       AND x.id IN (${receiptIds.map(() => '?').join(', ')})`,
+    [userId, ...receiptIds],
+  )
+  return new Map(rows.map((row) => [row.receipt_id, row.expense_id]))
+}

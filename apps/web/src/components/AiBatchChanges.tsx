@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { parseAmount } from '@pancakemaker/ledger/amount'
-import { formatCurrency } from '@pancakemaker/ledger/format'
-import { useFocusOnAdded } from '../hooks/useFocusOnAdded'
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useFocusItem } from '../hooks/useFocusItem'
+import { formatAmount, formatDate, type Money } from '../lib/ai-values'
 import {
   getAiChanges,
   whatToDo,
@@ -9,37 +8,22 @@ import {
   type AiChange,
   type AiChangePage,
   type AiExpenseValues,
+  type AiReceiptChange,
+  type AiReceiptValues,
   type AskAi,
 } from '../sync/ai-api'
 import { LoadButton } from './LoadButton'
 
 const KIND_LABELS = { added: 'Added', changed: 'Changed', deleted: 'Deleted' } as const
+const RECEIPT_LABELS = { added: 'Added', changed: 'Changed', deleted: 'Removed' } as const
 const ROUTE_LABELS = { personal: 'Personal', business: 'Business' } as const
 
-function formatDate(date: string): string {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-}
-
-function formatAmount({ amount, currency }: AiExpenseValues): string {
-  const isNegative = amount.startsWith('-')
-  const cents = parseAmount(isNegative ? amount.slice(1) : amount)
-  if (cents === null) return `${amount} ${currency}`
-  return formatCurrency(isNegative ? -cents : cents, currency)
-}
-
 // Some currencies are shown without decimals, which can hide a small change.
-function changedAmount(
-  before: AiExpenseValues,
-  after: AiExpenseValues,
-): Omit<ChangedField, 'name'> {
+function changedAmount(before: Money, after: Money): Omit<ChangedField, 'name'> {
   const formatted = { before: formatAmount(before), after: formatAmount(after) }
   if (formatted.before !== formatted.after) return formatted
-  const exact = ({ amount, currency }: AiExpenseValues): string => `${amount} ${currency}`
+  const exact = ({ amount, currency }: Money): string =>
+    currency === null ? amount : `${amount} ${currency}`
   return { before: exact(before), after: exact(after) }
 }
 
@@ -51,6 +35,8 @@ const isSameSet = (a: string[], b: string[]): boolean =>
 
 const NONE = <span className="italic">none</span>
 
+const textOrNone = (text: string | null): ReactNode => (text ? <bdi>{text}</bdi> : NONE)
+
 function Tags({ tags }: { tags: string[] }): ReactNode {
   return tags.map((tag, index) => (
     <span key={tag}>
@@ -60,7 +46,7 @@ function Tags({ tags }: { tags: string[] }): ReactNode {
   ))
 }
 
-type BeforeAndAfter = Record<'before' | 'after', AiExpenseValues>
+type ExpenseValuesPair = Record<'before' | 'after', AiExpenseValues>
 
 interface ChangedField {
   name: string
@@ -102,12 +88,10 @@ function changedFields(before: AiExpenseValues, after: AiExpenseValues): Changed
     fields.push({ name: 'Date', before: formatDate(before.date), after: formatDate(after.date) })
   }
   if (before.description !== after.description) {
-    const description = (values: AiExpenseValues): ReactNode =>
-      values.description ? <bdi>{values.description}</bdi> : NONE
     fields.push({
       name: 'Description',
-      before: description(before),
-      after: description(after),
+      before: textOrNone(before.description),
+      after: textOrNone(after.description),
     })
   }
   if (before.category_id !== after.category_id) {
@@ -139,23 +123,40 @@ function changedFields(before: AiExpenseValues, after: AiExpenseValues): Changed
   return fields
 }
 
-const hasSameAmount = (before: AiExpenseValues, after: AiExpenseValues): boolean =>
+const hasSameAmount = (before: Money, after: Money): boolean =>
   before.amount === after.amount && before.currency === after.currency
 
-// Tells expenses with the same name apart. What changed is listed below it.
-function UnchangedDetails({ before, after }: BeforeAndAfter): ReactNode {
-  const details = [
-    before.date === after.date && formatDate(after.date),
-    hasSameAmount(before, after) && formatAmount(after),
-  ].filter(Boolean)
-  if (details.length === 0) return null
-  return <p className="mt-1 text-xs text-text-secondary">{details.join(' · ')}</p>
+function DetailLine({ details }: { details: ReactNode[] }): ReactNode {
+  const shown = details.filter(Boolean)
+  if (shown.length === 0) return null
+  return (
+    <p className="mt-1 text-xs text-text-secondary">
+      {shown.map((detail, index) => (
+        <Fragment key={index}>
+          {index > 0 && ' · '}
+          {detail}
+        </Fragment>
+      ))}
+    </p>
+  )
 }
 
-function ChangedFields({ before, after }: BeforeAndAfter): ReactNode {
+// Tells expenses with the same name apart. What changed is listed below it.
+function UnchangedDetails({ before, after }: ExpenseValuesPair): ReactNode {
+  return (
+    <DetailLine
+      details={[
+        before.date === after.date && formatDate(after.date),
+        hasSameAmount(before, after) && formatAmount(after),
+      ]}
+    />
+  )
+}
+
+function ChangedFields({ fields }: { fields: ChangedField[] }): ReactNode {
   return (
     <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-      {changedFields(before, after).map((field) => (
+      {fields.map((field) => (
         <div key={field.name} className="contents">
           <dt className="text-text-secondary">{field.name}</dt>
           <dd className="min-w-0 text-text-secondary">
@@ -198,18 +199,144 @@ function CategoryDetails({ values }: { values: AiCategoryValues }): ReactNode {
   )
 }
 
+const totalOf = ({ total, currency }: AiReceiptValues): Money | null =>
+  total === null ? null : { amount: total, currency }
+
+const hasSameTotal = (before: AiReceiptValues, after: AiReceiptValues): boolean =>
+  before.total === after.total && before.currency === after.currency
+
+const isMoved = (before: AiReceiptValues, after: AiReceiptValues): boolean =>
+  before.expense_id !== after.expense_id
+
+const isOnExpense = ({ expense_id: id }: AiReceiptValues): boolean => id !== null
+
+// Says "expense" before a description, which could read like the other two answers.
+function receiptPlace(values: AiReceiptValues): ReactNode {
+  if (!isOnExpense(values)) return 'Receipts to review'
+  if (!values.expense) return 'an expense without a description'
+  return (
+    <>
+      expense <bdi>{values.expense}</bdi>
+    </>
+  )
+}
+
+function changedReceiptPlace(before: AiReceiptValues, after: AiReceiptValues): ChangedField {
+  const isAnotherOne = isOnExpense(before) && isOnExpense(after) && before.expense === after.expense
+  return {
+    name: 'Where',
+    before: receiptPlace(before),
+    after: (
+      <>
+        {receiptPlace(after)}
+        {isAnotherOne && ' (a different one)'}
+      </>
+    ),
+  }
+}
+
+function changedTotal(before: AiReceiptValues, after: AiReceiptValues): ChangedField {
+  const [earlier, later] = [totalOf(before), totalOf(after)]
+  if (earlier && later) return { name: 'Total', ...changedAmount(earlier, later) }
+  if (!earlier && !later) {
+    return { name: 'Currency', before: before.currency ?? NONE, after: after.currency ?? NONE }
+  }
+  return {
+    name: 'Total',
+    before: earlier ? formatAmount(earlier) : NONE,
+    after: later ? formatAmount(later) : NONE,
+  }
+}
+
+function changedReceiptFields(before: AiReceiptValues, after: AiReceiptValues): ChangedField[] {
+  const fields: ChangedField[] = []
+  if (isMoved(before, after)) fields.push(changedReceiptPlace(before, after))
+  if (before.vendor !== after.vendor) {
+    fields.push({
+      name: 'Vendor',
+      before: textOrNone(before.vendor),
+      after: textOrNone(after.vendor),
+    })
+  }
+  if (before.date !== after.date) {
+    const date = (values: AiReceiptValues): ReactNode =>
+      values.date ? formatDate(values.date) : NONE
+    fields.push({ name: 'Date', before: date(before), after: date(after) })
+  }
+  if (!hasSameTotal(before, after)) fields.push(changedTotal(before, after))
+  return fields
+}
+
+function ReceiptPlaceDetail({
+  values,
+  isRemoved = false,
+}: {
+  values: AiReceiptValues
+  isRemoved?: boolean
+}): ReactNode {
+  const lead = isRemoved ? 'From' : isOnExpense(values) ? 'On' : 'In'
+  return (
+    <>
+      {lead} {receiptPlace(values)}
+    </>
+  )
+}
+
+function ReceiptDetails({ change }: { change: AiReceiptChange }): ReactNode {
+  if (change.kind !== 'changed') {
+    const values = change.after ?? change.before
+    return (
+      <DetailLine
+        details={[
+          values.date && formatDate(values.date),
+          <ReceiptPlaceDetail values={values} isRemoved={change.kind === 'deleted'} />,
+        ]}
+      />
+    )
+  }
+  const { before, after } = change
+  const total = totalOf(after)
+  return (
+    <>
+      <DetailLine
+        details={[
+          before.date === after.date && after.date && formatDate(after.date),
+          hasSameTotal(before, after) && total && formatAmount(total),
+          !isMoved(before, after) && <ReceiptPlaceDetail values={after} />,
+        ]}
+      />
+      <ChangedFields fields={changedReceiptFields(before, after)} />
+    </>
+  )
+}
+
 function nameOf(change: AiChange): string | null {
   if (change.type === 'category') return change.after.name
+  if (change.type === 'receipt') return change.after?.vendor || change.before?.vendor || null
   return change.after?.description || change.before?.description || null
+}
+
+function labelOf(change: AiChange): string {
+  if (change.type !== 'receipt') return `${KIND_LABELS[change.kind]} ${change.type}`
+  if (change.kind === 'changed' && isMoved(change.before, change.after)) return 'Moved receipt'
+  return `${RECEIPT_LABELS[change.kind]} receipt`
+}
+
+// A change shows its amount among its details instead.
+function amountOf(change: AiChange): Money | null {
+  if (change.type === 'category' || change.kind === 'changed') return null
+  if (change.type === 'receipt') return totalOf(change.after ?? change.before)
+  return change.after ?? change.before
 }
 
 function ChangeDetails({ change }: { change: AiChange }): ReactNode {
   if (change.type === 'category') return <CategoryDetails values={change.after} />
+  if (change.type === 'receipt') return <ReceiptDetails change={change} />
   if (change.kind === 'changed') {
     return (
       <>
         <UnchangedDetails before={change.before} after={change.after} />
-        <ChangedFields before={change.before} after={change.after} />
+        <ChangedFields fields={changedFields(change.before, change.after)} />
       </>
     )
   }
@@ -224,16 +351,13 @@ function ChangeRow({
   isPartOfUndo: boolean
 }): ReactNode {
   const name = nameOf(change)
-  const values =
-    change.type === 'expense' && change.kind !== 'changed' && (change.after ?? change.before)
+  const amount = amountOf(change)
   const outcome = change.undone ? 'Undone' : isPartOfUndo ? 'Kept' : null
   return (
     <li tabIndex={-1} className="py-3 [overflow-wrap:anywhere] focus-visible:outline-neon-cyan">
       <div className="flex items-baseline justify-between gap-3">
         <p className="min-w-0 text-sm text-text-primary">
-          <span className="text-text-secondary">
-            {KIND_LABELS[change.kind]} {change.type}
-          </span>
+          <span className="text-text-secondary">{labelOf(change)}</span>
           {name && (
             <>
               {' '}
@@ -241,9 +365,9 @@ function ChangeRow({
             </>
           )}
         </p>
-        {values && (
+        {amount && (
           <span className="shrink-0 font-mono text-sm text-text-primary">
-            {formatAmount(values)}
+            {formatAmount(amount)}
           </span>
         )}
       </div>
@@ -262,7 +386,7 @@ export function AiBatchChanges({ batchId, ask }: AiBatchChangesProps): ReactNode
   const [loaded, setLoaded] = useState<AiChangePage | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [isGone, setIsGone] = useState(false)
-  const { list, focusItem } = useFocusOnAdded(loaded?.changes.length ?? 0)
+  const { list, focusItem } = useFocusItem(loaded?.changes.length ?? 0)
 
   const load = useCallback(
     async (cursor?: string): Promise<void> => {

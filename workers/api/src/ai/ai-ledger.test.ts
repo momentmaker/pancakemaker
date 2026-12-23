@@ -655,7 +655,8 @@ describe('editing', () => {
       expect(refused.problems).toEqual([
         {
           item: 0,
-          message: 'This expense changed since you read it',
+          message:
+            'This expense changed since you read it. Look at current, and use its version if the change is still right',
           current: await found(old.id),
         },
       ])
@@ -862,10 +863,14 @@ describe('editing', () => {
 
   describe('the number of log entries', () => {
     const WHAT_COUNTS =
-      'An expense counts as one, each tag put on it or taken off as one, and a new tag as one more.'
+      'An expense counts as one, each tag put on it or taken off as one, a new tag as one more, and each receipt attached, changed or removed as one.'
     const batchLimit = {
       name: 'InvalidEditError',
       message: `This batch would hold more than 5,000 log entries. Nothing was saved. ${WHAT_COUNTS} Use fewer tags or items, or start a new batch with a summary.`,
+    }
+    const callLimit = {
+      name: 'InvalidEditError',
+      message: `This batch would hold more than 5,000 log entries. Nothing was saved. ${WHAT_COUNTS} Use fewer tags or items.`,
     }
     const entriesOf = (table: 'ai_batches' | 'ai_usage'): Promise<{ entries: number } | null> =>
       d1.prepare(`SELECT entries FROM ${table}`).bind().first<{ entries: number }>()
@@ -899,11 +904,11 @@ describe('editing', () => {
       expect(await entriesOf('ai_batches')).toEqual({ entries: 5000 })
     })
 
-    it('is at most 5,000 in one call', async () => {
+    it('is at most 5,000 in one call, which a new batch wouldn’t change', async () => {
       // #given
       const tags = (name: string, item: number): string[] =>
         Array.from({ length: 20 }, (_, tag) => `${name}-${item}-${tag}`)
-      const { changes } = await add(
+      const { batch, changes } = await add(
         Array.from({ length: 100 }, (_, item) => coffee({ tags: tags('old', item) })),
       )
       const items = changes.map(({ id, version }, item) => ({
@@ -914,9 +919,11 @@ describe('editing', () => {
       const before = await savedInD1()
 
       // #then
-      await expect(ledger.updateExpenses(PERSON, CONNECTION, items, SUMMARY)).rejects.toMatchObject(
-        batchLimit,
-      )
+      for (const options of [SUMMARY, { preview: true }, { batch: batch! }]) {
+        await expect(
+          ledger.updateExpenses(PERSON, CONNECTION, items, options),
+        ).rejects.toMatchObject(callLimit)
+      }
       expect(await savedInD1()).toEqual(before)
     })
 

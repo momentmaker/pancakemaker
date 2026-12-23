@@ -74,6 +74,9 @@ beforeEach(async () => {
 const AMOUNT_PROBLEM =
   'amount must be more than 0, in digits without commas, with a point before any decimals and at most two of them, like 12 or 12.50'
 
+const REFUSED_CHARACTER =
+  'A tag you add to an expense can’t contain ( ) " = | or !, because a spreadsheet could read an exported tag as a formula'
+
 const coffee = (overrides: Partial<NewExpense> = {}): NewExpense => ({
   date: '2026-10-05',
   amount: '4.50',
@@ -329,7 +332,7 @@ describe('planAdditions', () => {
   it.each(['(', ')', '"', '=', '|', '!'])('refuses a tag with %s', async (character) => {
     // #then
     expect(messages(await adding([coffee({ tags: ['work', `a${character}b`] })]))).toEqual([
-      'A tag can’t contain ( ) " = | or !, because a spreadsheet could read an exported tag as a formula',
+      REFUSED_CHARACTER,
     ])
   })
 
@@ -803,6 +806,30 @@ describe('planUpdates', () => {
     expect(kept ?? []).toEqual(expected)
   })
 
+  it.each(['(', ')', '"', '=', '|', '!'])(
+    'keeps a tag with %s that the expense has, but adds no new one',
+    async (character) => {
+      // #given
+      const [has, other] = [`a${character}b`, `c${character}d`]
+      const expense = await stored({}, [has])
+      const without = await stored()
+
+      // #when
+      const kept = await updating([change(expense, { tags: [`+${has.toUpperCase()}`, 'trip'] })])
+      const refused = await updating([
+        change(expense, { tags: [has, other] }),
+        change(without, { tags: [has] }),
+      ])
+
+      // #then
+      expect(kept.changes[0].after).toEqual({ tags: [has, 'trip'] })
+      expect(refused.problems).toEqual([
+        { item: 0, message: REFUSED_CHARACTER },
+        { item: 1, message: REFUSED_CHARACTER },
+      ])
+    },
+  )
+
   it('keeps a + in the description and removes one that is empty', async () => {
     // #given
     const [first, second] = [await stored(), await stored()]
@@ -854,7 +881,12 @@ describe('planUpdates', () => {
 
     // #then
     expect(result.problems).toEqual([
-      { item: 0, message: 'This expense changed since you read it', current: expense },
+      {
+        item: 0,
+        message:
+          'This expense changed since you read it. Look at current, and use its version if the change is still right',
+        current: expense,
+      },
     ])
   })
 
@@ -910,8 +942,14 @@ describe('planUpdates', () => {
 
     // #then
     expect(result.problems).toEqual([
-      { item: 0, message: 'No expense has this ID. It may have been deleted' },
-      { item: 1, message: 'No expense has this ID. It may have been deleted' },
+      {
+        item: 0,
+        message: 'No expense has this ID. It may have been deleted. Use search_expenses to find it',
+      },
+      {
+        item: 1,
+        message: 'No expense has this ID. It may have been deleted. Use search_expenses to find it',
+      },
       { item: 3, message: 'This expense is in the call more than once' },
     ])
   })
@@ -1052,8 +1090,8 @@ describe('planDeletions', () => {
 
     // #then
     expect(messages(result)).toEqual([
-      'This expense changed since you read it',
-      'No expense has this ID. It may have been deleted',
+      'This expense changed since you read it. Look at current, and use its version if the change is still right',
+      'No expense has this ID. It may have been deleted. Use search_expenses to find it',
       'This expense is in the call more than once',
     ])
   })

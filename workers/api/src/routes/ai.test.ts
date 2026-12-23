@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GrantSummary } from '@cloudflare/workers-oauth-provider'
 import app from '../index.js'
+import type { AiLedger } from '../ai/ai-ledger.js'
 import { disconnect, listConnections, startCall } from '../ai/connections.js'
-import { makeReceiptLink } from '../ai/receipt-links.js'
+import { makeReceiptLink, makeUploadLink } from '../ai/receipt-links.js'
 import { firstDevice, syncDevice, testPerson, type TestDevice } from '../ai/test-device.js'
 import {
   addFile,
@@ -16,6 +17,7 @@ import {
   useRealCopies,
   type TestAi,
 } from '../ai/test-mcp.js'
+import { MAX_RECEIPT_BYTES } from '@pancakemaker/shared'
 import { createToken } from '../lib/jwt.js'
 
 const ID = '11111111-1111-4111-8111-111111111111'
@@ -74,6 +76,9 @@ describe('a server without the AI connection', () => {
     ['AI_LEDGER', 'GET', '/ai/activity'],
     ['OAUTH_KV', 'GET', '/ai/activity/batch-1'],
     ['API_URL', 'POST', '/ai/activity/batch-1/undo'],
+    ['AI_LEDGER', 'PUT', '/ai/uploads/token'],
+    ['OAUTH_KV', 'GET', '/ai/expected/batch-1'],
+    ['API_URL', 'PUT', '/ai/expected/expected-1/file'],
   ])('without %s answers ai_off to %s %s', async (missing, method, path) => {
     // #when
     const res = await app.request(path, { method }, { ...ai.env, [missing]: undefined })
@@ -196,6 +201,7 @@ describe('the activity', () => {
     undone_at: null,
     changes: 1,
     not_undone: 1,
+    waiting_receipts: 0,
     can_undo: true,
   })
   const undo = (id: string, user = 'user-1') =>
@@ -327,7 +333,7 @@ describe('the activity', () => {
 
   it('undoes a batch for the person of the session', async () => {
     // #given
-    const result = { undone: 1, kept: [], receipts_erased: 0, later_charges: 0 }
+    const result = { undone: 1, kept: [], receipts_erased: 0, later_charges: 0, stopped_waiting: 0 }
     ai.copyOf('user-1').undo.mockResolvedValue(result)
 
     // #when
@@ -344,8 +350,8 @@ describe('the activity', () => {
     ['UnknownBatchError', 'No batch has this ID', NOT_FOUND],
     [
       'InvalidEditError',
-      'Everything in this batch was already undone',
-      [409, { error: 'Everything in this batch was already undone', code: 'cannot_undo' }],
+      'Nothing in this batch is left to undo',
+      [409, { error: 'Nothing in this batch is left to undo', code: 'cannot_undo' }],
     ],
   ])('answers a %s of the copy', async (name, message, answer) => {
     // #given
@@ -428,7 +434,7 @@ describe('undoing when no app is connected any more', () => {
     // #then
     expect([res.status, await res.json()]).toEqual([
       200,
-      { undone: 1, kept: [], receipts_erased: 0, later_charges: 0 },
+      { undone: 1, kept: [], receipts_erased: 0, later_charges: 0, stopped_waiting: 0 },
     ])
     expect(await descriptions()).toEqual([])
   })
@@ -509,5 +515,404 @@ describe('GET /ai/files/:token', () => {
     expect(await plain404(await open(path, { RECEIPTS: undefined }))).toEqual(NOT_FOUND)
     ai.r2.objects.clear()
     expect(await plain404(await open(path))).toEqual(NOT_FOUND)
+  })
+})
+
+describe('sending an expected file', () => {
+  const FILE = { bytes: PDF.buffer, contentType: 'application/pdf' }
+  const ATTACHED = {
+    status: 'attached',
+    receipt_id: ID,
+    expense: { id: 'expense-1', version: 'version-1' },
+  }
+  const LINK = { userId: 'user-1', connectionId: 'connection-1', expectedId: ID }
+  const statusAndBody = async (res: Response) => [res.status, await res.json()]
+
+  const linkFor = async (claims = LINK): Promise<string> =>
+    (await makeUploadLink(ai.env, claims)).slice(API_URL.length)
+
+  // What curl -T sends: no sign-in and no type.
+  const upload = (path: string, body: Uint8Array = PDF, env = {}) =>
+    app.request(path, { method: 'PUT', body: body as BodyInit }, { ...ai.env, ...env })
+
+  const add = async (body: Uint8Array = PDF, type = 'application/pdf', env = {}) =>
+    app.request(
+      `/ai/expected/${ID}/file`,
+      {
+        method: 'PUT',
+        body: body as BodyInit,
+        headers: {
+          Authorization: `Bearer ${await createToken('user-1', JWT_SECRET)}`,
+          'Content-Type': type,
+        },
+      },
+      { ...ai.env, ...env },
+    )
+
+  const receive = () => ai.copyOf('user-1').receiveReceipt
+
+  const named = (name: string, message: string): Error =>
+    Object.assign(new Error(message), { name })
+
+  beforeEach(async () => {
+    await addPerson(ai.db, 'user-1')
+    receive().mockResolvedValue(ATTACHED)
+  })
+
+  it('by a link passes it on for its connection and says how much space is left', async () => {
+    // #given
+    ai.env.RECEIPT_STORAGE_MB = '1'
+    await addFile(ai, 'user-1', ID, 'application/pdf', PDF)
+
+    // #when
+    const res = await upload(await linkFor())
+
+    // #then
+    const used_bytes = PDF.byteLength
+    expect(await statusAndBody(res)).toEqual([
+      200,
+      { ...ATTACHED, receipt_storage: { used_bytes, left_bytes: 1024 * 1024 - used_bytes } },
+    ])
+    expect(receive().mock.calls).toEqual([
+      [expect.objectContaining({ id: 'user-1' }), 'connection-1', ID, FILE],
+    ])
+  })
+
+  it('by the person passes it on without a connection', async () => {
+    expect(await statusAndBody(await add())).toEqual([200, ATTACHED])
+    expect(receive().mock.calls).toEqual([
+      [expect.objectContaining({ id: 'user-1' }), null, ID, FILE],
+    ])
+  })
+
+  it('by the person needs a sign-in', async () => {
+    const res = await upload(`/ai/expected/${ID}/file`)
+    expect(res.status).toBe(401)
+    expect(receive()).not.toHaveBeenCalled()
+  })
+
+  describe('by a link that isn’t valid', () => {
+    const BAD_LINK = [
+      404,
+      { error: expect.stringContaining('Call expect_receipts again'), code: 'bad_link' },
+    ]
+
+    it.each<[string, () => Promise<string>]>([
+      ['no token', async () => '/ai/uploads/token'],
+      ['a sign-in token', async () => `/ai/uploads/${await createToken('user-1', JWT_SECRET)}`],
+      [
+        'a download link',
+        async () =>
+          (await makeReceiptLink(ai.env, { userId: 'user-1', receiptId: ID }))
+            .slice(API_URL.length)
+            .replace('/files/', '/uploads/'),
+      ],
+    ])('is refused with %s', async (_name, path) => {
+      expect(await statusAndBody(await upload(await path()))).toEqual(BAD_LINK)
+      expect(receive()).not.toHaveBeenCalled()
+    })
+
+    it('is refused after 15 minutes, before the file is read', async () => {
+      // #given
+      const path = await linkFor()
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 15 * 60 * 1000 })
+      const request = new Request(`${API_URL}${path}`, { method: 'PUT', body: PDF as BodyInit })
+
+      // #then
+      expect(await statusAndBody(await app.fetch(request, ai.env))).toEqual(BAD_LINK)
+      expect(request.bodyUsed).toBe(false)
+    })
+  })
+
+  const TOO_LARGE = new Uint8Array(MAX_RECEIPT_BYTES + 1)
+  TOO_LARGE.set(PDF)
+  const TEXT = new TextEncoder().encode('Corner Cafe')
+
+  it.each<[string, Uint8Array, number, object]>([
+    [
+      'over 5 MB',
+      TOO_LARGE,
+      413,
+      {
+        error: 'Files can be up to 5 MB. Send a smaller file to the same link.',
+        code: 'too_large',
+      },
+    ],
+    [
+      'of another type',
+      TEXT,
+      415,
+      {
+        error: 'Use a JPEG, PNG, WebP or PDF file. Send one of those to the same link.',
+        code: 'wrong_type',
+      },
+    ],
+  ])('refuses a file %s, and the link still works', async (_name, body, status, answer) => {
+    // #given
+    const path = await linkFor()
+
+    // #then
+    expect(await statusAndBody(await upload(path, body))).toEqual([status, answer])
+    expect(receive()).not.toHaveBeenCalled()
+    expect((await upload(path)).status).toBe(200)
+  })
+
+  it.each<[string, Uint8Array, string, number, object]>([
+    [
+      'over 5 MB',
+      TOO_LARGE,
+      'application/pdf',
+      413,
+      { error: 'Files can be up to 5 MB', code: 'too_large' },
+    ],
+    [
+      'declared as another type',
+      PDF,
+      'image/jpeg',
+      415,
+      { error: 'Use a JPEG, PNG, WebP or PDF file', code: 'wrong_type' },
+    ],
+  ])('refuses the person’s file %s as PUT /receipts does', async (_name, body, type, ...answer) => {
+    expect(await statusAndBody(await add(body, type))).toEqual(answer)
+    expect(receive()).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, object, number, string, string]>([
+    ['not_expected', { code: 'not_expected' }, 404, 'call expect_receipts again', 'add the file'],
+    ['already_received', { code: 'already_received' }, 409, 'nothing left to do', 'nothing left'],
+    [
+      'storage_full',
+      { file: { status: 413, body: { error: 'It is full', code: 'storage_full', used: 1 } } },
+      413,
+      'It is full. Tell the person',
+      'It is full',
+    ],
+  ])('says what to do after %s', async (code, refusal, status, toAi, toPerson) => {
+    // #given
+    receive().mockResolvedValue({ status: 'refused', ...refusal })
+
+    // #then
+    for (const [res, words] of [
+      [await upload(await linkFor()), toAi],
+      [await add(), toPerson],
+    ] as const) {
+      expect(await statusAndBody(res)).toEqual([
+        status,
+        expect.objectContaining({ code, error: expect.stringContaining(words) }),
+      ])
+    }
+  })
+
+  it.each([
+    ['already_received', 'this one wasn’t saved'],
+    ['already_received', 'call expect_receipts with extra: true, and with another file_name'],
+    ['not_expected', 'another file was asked for in its place'],
+  ])('tells an AI after %s that %s', async (code, words) => {
+    // #given
+    receive().mockResolvedValue({ status: 'refused', code })
+
+    // #then
+    const [, body] = await statusAndBody(await upload(await linkFor()))
+    expect(body).toMatchObject({ code, error: expect.stringContaining(words) })
+  })
+
+  it('says how to go on when the connection of the link can’t edit any more', async () => {
+    // #given
+    useRealCopies(ai.env)
+    await addTestConnection(ai.db, 'user-1', 'connection-1', { access: 'edit' })
+    await disconnect(ai.db, 'user-1', 'connection-1', new Date())
+
+    // #then
+    expect(await statusAndBody(await upload(await linkFor()))).toEqual([
+      403,
+      {
+        error:
+          'This connection can’t edit any more, so the file wasn’t saved. The person can add it on ' +
+          'the page from expect_receipts, or connect the app again; then call expect_receipts for ' +
+          'a new link.',
+        code: 'cannot_edit',
+      },
+    ])
+  })
+
+  it('doesn’t take another error meant for an AI for devices that kept syncing', async () => {
+    // #given
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    receive().mockRejectedValue(named('NothingSyncedError', 'Sync first'))
+
+    // #when
+    const results = [await upload(await linkFor()), await add()]
+
+    // #then
+    expect(results.map((res) => [res.status, res.headers.get('Retry-After')])).toEqual([
+      [500, null],
+      [500, null],
+    ])
+    expect(log.mock.calls.map(([, details]) => details.error)).toEqual([
+      'NothingSyncedError',
+      'NothingSyncedError',
+    ])
+  })
+
+  it('asks to try again in a minute when devices kept syncing', async () => {
+    // #given
+    receive().mockRejectedValue(named('InvalidEditError', 'Try again in a minute.'))
+
+    // #then
+    for (const res of [await upload(await linkFor()), await add()]) {
+      expect(res.headers.get('Retry-After')).toBe('60')
+      expect(await statusAndBody(res)).toEqual([
+        503,
+        { error: 'Try again in a minute.', code: 'busy' },
+      ])
+    }
+  })
+
+  it('logs an unexpected error without the token, and says to send the file again', async () => {
+    // #given
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    receive().mockRejectedValue(new RangeError('cafe.jpg of a@example.com'))
+
+    // #when
+    const results = [await upload(await linkFor()), await add()]
+
+    // #then
+    expect(await Promise.all(results.map(statusAndBody))).toEqual([
+      [500, { error: 'Something went wrong. Send the file to the same link again.' }],
+      [500, { error: 'Something went wrong' }],
+    ])
+    expect(log.mock.calls).toEqual([
+      ['An AI route failed', { route: '/ai/uploads/:token', error: 'RangeError' }],
+      ['An AI route failed', { route: '/ai/expected/:id/file', error: 'RangeError' }],
+    ])
+  })
+
+  it('isn’t possible on a server without receipts', async () => {
+    // #given
+    const off = { RECEIPTS: undefined }
+
+    // #then
+    for (const res of [
+      await upload(await linkFor(), PDF, off),
+      await add(PDF, 'application/pdf', off),
+    ]) {
+      expect(await statusAndBody(res)).toEqual([
+        404,
+        { error: 'Receipts are not set up on this server', code: 'receipts_off' },
+      ])
+    }
+    expect(receive()).not.toHaveBeenCalled()
+  })
+
+  it('isn’t possible for an account that is gone', async () => {
+    // #given
+    await ai.db.prepare('DELETE FROM users').bind().run()
+
+    // #then
+    expect(await statusAndBody(await upload(await linkFor()))).toMatchObject([
+      404,
+      { code: 'not_expected' },
+    ])
+    expect(receive()).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /ai/expected/:batch', () => {
+  it('needs a sign-in', async () => {
+    expect((await app.request('/ai/expected/batch-1', {}, ai.env)).status).toBe(401)
+  })
+
+  it('returns what the batch of this person waits for', async () => {
+    // #given
+    await addPerson(ai.db, 'user-1')
+    const found = { batch: { id: 'batch-1' }, waiting: [{ id: ID }] }
+    ai.copyOf('user-1').waitingReceipts.mockResolvedValue(found)
+
+    // #when
+    const res = await request('/ai/expected/batch-1')
+
+    // #then
+    expect([res.status, await res.json()]).toEqual([200, found])
+    expect(ai.copyOf('user-1').waitingReceipts.mock.calls).toEqual([
+      [expect.objectContaining({ id: 'user-1' }), 'batch-1'],
+    ])
+  })
+
+  it('does not find an unknown batch', async () => {
+    // #given
+    await addPerson(ai.db, 'user-1')
+
+    // #when
+    const res = await request('/ai/expected/unknown')
+
+    // #then
+    expect([res.status, await res.json()]).toEqual([404, { error: 'No batch has this ID' }])
+  })
+})
+
+describe('an upload link and the copies of two people', () => {
+  const [ANNA, BEN] = [testPerson('a'), testPerson('b')]
+
+  const addAccount = async (person: typeof ANNA): Promise<TestDevice> => {
+    const { id, email, created_at } = person
+    await ai.db
+      .prepare(
+        'INSERT INTO users (id, email, base_currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind(id, email, 'USD', created_at, created_at)
+      .run()
+    await addTestConnection(ai.db, id, `connection-of-${id}`, { access: 'edit' })
+    return firstDevice(ai.db, person)
+  }
+
+  const uploadAs = async (userId: string, expectedId: string) => {
+    const connectionId = `connection-of-${userId}`
+    const link = await makeUploadLink(ai.env, { userId, connectionId, expectedId })
+    const res = await app.request(
+      link.slice(API_URL.length),
+      { method: 'PUT', body: PDF as BodyInit },
+      ai.env,
+    )
+    return [res.status, (await res.json()) as object]
+  }
+
+  it('works once, and only for its own person', async () => {
+    // #given
+    useRealCopies(ai.env)
+    const device = await addAccount(ANNA)
+    await addAccount(BEN)
+    const [{ id: category_id }] = await device.db.query<{ id: string }>(
+      'SELECT id FROM categories LIMIT 1',
+    )
+    const { AI_LEDGER } = ai.env
+    const copy = AI_LEDGER.get(AI_LEDGER.idFromName(ANNA.id)) as unknown as AiLedger
+    const by = `connection-of-${ANNA.id}`
+    const { batch, changes } = await copy.addExpenses(
+      ANNA,
+      by,
+      [{ date: '2026-10-05', amount: '4.50', currency: 'USD', category_id }],
+      { summary: 'Add October' },
+    )
+    const expense = changes[0].id!
+    const { receipts } = await copy.expectReceipts(
+      ANNA,
+      by,
+      [{ expense_id: expense, file_name: 'cafe.pdf' }],
+      { batch: batch! },
+    )
+    const id = receipts[0].id!
+
+    // #then
+    expect(await uploadAs(BEN.id, id)).toMatchObject([404, { code: 'not_expected' }])
+    expect(await uploadAs(ANNA.id, id)).toMatchObject([
+      200,
+      { status: 'attached', expense: { id: expense } },
+    ])
+    expect(await uploadAs(ANNA.id, id)).toMatchObject([409, { code: 'already_received' }])
+    await syncDevice(ai.db, device)
+    expect(await device.db.query('SELECT id, expense_key FROM receipts')).toEqual([
+      { id, expense_key: expense },
+    ])
+    expect([...ai.r2.objects.keys()]).toEqual([`${ANNA.id}/${id}`])
   })
 })

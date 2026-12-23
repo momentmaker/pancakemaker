@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CallToolResult, Client } from '@modelcontextprotocol/client'
 import { MAX_CALLS_PER_DAY } from './connections.js'
+import { putExpected } from './expected-receipts.js'
 import { readReceiptLink } from './receipt-links.js'
 import type { AiProps } from './mcp-handler.js'
 import type { ReceiptDetails } from './reads.js'
@@ -403,13 +404,66 @@ describe('list_activity', () => {
     const result = await call('list_activity')
 
     // #then
-    const batch = { app: 'Example AI', summary: 'Tidy October', undone_at: null, can_undo: true }
+    const batch = {
+      app: 'Example AI',
+      summary: 'Tidy October',
+      undone_at: null,
+      waiting_receipts: 0,
+      can_undo: false,
+    }
     expect(firstJson(result)).toEqual({
       batches: [
         { ...batch, id: 'batch-2', created_at: at(7).toISOString(), changes: 1, not_undone: 1 },
         { ...batch, id: 'batch-1', created_at: at(6).toISOString(), changes: 2, not_undone: 1 },
       ],
       next_cursor: null,
+    })
+  })
+
+  describe('can_undo', () => {
+    const HOUR_MS = 60 * 60 * 1000
+    const hoursAgo = (hours: number): Date => new Date(at(8).getTime() - hours * HOUR_MS)
+
+    async function canUndo(as: AiProps, args: Record<string, unknown> = {}): Promise<unknown> {
+      client = await connectClient(ai.env, as)
+      const { batches, batch } = firstJson(await call('list_activity', args)) as {
+        batches?: { can_undo: boolean }[]
+        batch?: { can_undo: boolean }
+      }
+      return batches ? batches.map(({ can_undo }) => can_undo) : batch?.can_undo
+    }
+
+    it('is true only for batches that this connection started in the last 24 hours', async () => {
+      // #given
+      const other = await addTestConnection(ai.db, 'user-1', 'connection-3', { access: 'edit' })
+      await addTestBatch(ai.db, editor, 'too-old', [added], new Date(hoursAgo(24).getTime() - 1))
+      await addTestBatch(ai.db, editor, 'own', [added], hoursAgo(24))
+      await addTestBatch(ai.db, other, 'of-another', [added], hoursAgo(1))
+
+      // #then
+      expect(await canUndo(editor)).toEqual([false, true, false])
+      expect(await canUndo(editor, { batch: 'of-another' })).toBe(false)
+      expect(await canUndo(editor, { batch: 'own' })).toBe(true)
+      expect(await canUndo(editor, { batch: 'too-old' })).toBe(false)
+    })
+
+    it('is false when nothing is left to undo', async () => {
+      // #given
+      await addTestBatch(ai.db, editor, 'own', [added], hoursAgo(1))
+      await ai.db.prepare('UPDATE ai_batch_changes SET undone = 1').bind().run()
+
+      // #then
+      expect(await canUndo(editor)).toEqual([false])
+    })
+
+    it('is false for a connection that can only read', async () => {
+      // #given
+      await addTestBatch(ai.db, editor, 'own', [added], hoursAgo(1))
+      await ai.db.prepare("UPDATE ai_connections SET access = 'read'").bind().run()
+
+      // #then
+      expect(await canUndo(editor)).toEqual([false])
+      expect(await canUndo(editor, { batch: 'own' })).toBe(false)
     })
   })
 
@@ -446,6 +500,113 @@ describe('list_activity', () => {
         },
       ],
       next_cursor: null,
+    })
+  })
+
+  describe('the files a batch waits for', () => {
+    const LUNCH = {
+      id: 'receipt-1',
+      file_name: 'image.jpg',
+      extra: false,
+      vendor: 'Corner Cafe',
+      date: '2026-10-05',
+      total: '4.50',
+      currency: 'USD',
+      expense: {
+        id: 'expense-1',
+        date: '2026-10-05',
+        amount: '4.50',
+        currency: 'USD',
+        description: 'Lunch',
+        category: 'Food',
+        receipts: 0,
+      },
+    }
+
+    async function waitFor(...waiting: object[]): Promise<void> {
+      await addTestBatch(ai.db, editor, 'batch-1', [added, changed], at(6))
+      const batch = { id: 'batch-1', userId: 'user-1', connectionId: 'connection-2' }
+      const rows = waiting.map((_, index) => ({
+        id: `receipt-${index}`,
+        batch_id: null,
+        expense_key: 'expense-1',
+        file_name: 'image.jpg',
+        vendor: null,
+        receipt_date: null,
+        total: null,
+        currency: null,
+        is_extra: 0 as const,
+        received_at: null,
+      }))
+      await putExpected(ai.db, batch, rows, at(6)).run()
+      copy.waitingReceipts.mockResolvedValue({ batch: { id: 'batch-1' }, waiting })
+    }
+
+    const waitingIn = async (args: Record<string, unknown> = {}): Promise<unknown> =>
+      (
+        firstJson(await call('list_activity', { batch: 'batch-1', ...args })) as {
+          waiting?: unknown
+        }
+      ).waiting
+
+    it('are listed with the expense of each, and extra only when it is set', async () => {
+      // #given
+      await waitFor(
+        LUNCH,
+        { ...LUNCH, extra: true, expense: { ...LUNCH.expense, id: 'expense-2' } },
+        { ...LUNCH, file_name: 'gone.jpg', expense: null },
+      )
+
+      // #then
+      expect(await waitingIn()).toEqual([
+        { file_name: 'image.jpg', expense_id: 'expense-1', expense: 'Lunch' },
+        { file_name: 'image.jpg', expense_id: 'expense-2', expense: 'Lunch', extra: true },
+        { file_name: 'gone.jpg', expense_id: null, expense: null },
+      ])
+      expect(copy.waitingReceipts.mock.calls).toEqual([
+        [expect.objectContaining({ id: 'user-1' }), 'batch-1'],
+      ])
+    })
+
+    it.each([
+      ['50', {}, 50],
+      ['limit', { limit: 2 }, 2],
+    ])('are at most %s', async (_name, args, length) => {
+      // #given
+      await waitFor(...Array(51).fill(LUNCH))
+
+      // #then
+      expect(await waitingIn(args)).toHaveLength(length)
+    })
+
+    it('are only on the first page', async () => {
+      // #given
+      await waitFor(LUNCH)
+      const first = firstJson(await call('list_activity', { batch: 'batch-1', limit: 1 }))
+
+      // #then
+      expect(await waitingIn({ cursor: (first as { next_cursor: string }).next_cursor })).toBe(
+        undefined,
+      )
+    })
+
+    it('are not read when it waits for none', async () => {
+      // #given
+      await addTestBatch(ai.db, editor, 'batch-1', [added], at(6))
+
+      // #then
+      expect(await waitingIn()).toBe(undefined)
+      expect(copy.waitingReceipts).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      'the first page also has waiting',
+      'up to limit',
+      'extra',
+      'More follow once these have arrived, or with a higher limit',
+    ])('are described with %j', async (words) => {
+      const { tools } = await client.listTools()
+      expect(tools.find(({ name }) => name === 'list_activity')?.description).toContain(words)
     })
   })
 

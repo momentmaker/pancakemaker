@@ -1,3 +1,4 @@
+import type { ReceiptContentType } from '@pancakemaker/shared'
 import { apiRequest, type ApiResult } from './api-client.js'
 
 export interface AiConnection {
@@ -33,6 +34,17 @@ export interface AiBatch {
   changes: number
   not_undone: number
   can_undo: boolean
+  /** An older server leaves it out. */
+  waiting_receipts?: number
+}
+
+/** The first undo sets the time, also when it kept every change and only ended the waiting. */
+export const onlyStoppedWaiting = (batch: AiBatch): boolean =>
+  batch.undone_at !== null && batch.not_undone === batch.changes
+
+export function whatWasUndone(batch: AiBatch): 'none' | 'some' | 'all' {
+  if (batch.undone_at === null || onlyStoppedWaiting(batch)) return 'none'
+  return batch.not_undone > 0 ? 'some' : 'all'
 }
 
 type RouteType = 'personal' | 'business'
@@ -57,6 +69,16 @@ export interface AiCategoryValues {
   route: RouteType
 }
 
+/** Without an expense ID, the receipt was in Receipts to review. */
+export interface AiReceiptValues {
+  expense_id: string | null
+  expense: string | null
+  vendor: string | null
+  date: string | null
+  total: string | null
+  currency: string | null
+}
+
 // An expense can be in a batch more than once, so the ID doesn't tell two changes apart.
 interface ChangedRecord {
   id: string
@@ -64,11 +86,14 @@ interface ChangedRecord {
   undone: boolean
 }
 
-export type AiExpenseChange = ChangedRecord & { type: 'expense' } & (
-    | { kind: 'added'; before: null; after: AiExpenseValues }
-    | { kind: 'changed'; before: AiExpenseValues; after: AiExpenseValues }
-    | { kind: 'deleted'; before: AiExpenseValues; after: null }
-  )
+type BeforeAndAfter<Values> =
+  | { kind: 'added'; before: null; after: Values }
+  | { kind: 'changed'; before: Values; after: Values }
+  | { kind: 'deleted'; before: Values; after: null }
+
+export type AiExpenseChange = ChangedRecord & { type: 'expense' } & BeforeAndAfter<AiExpenseValues>
+
+export type AiReceiptChange = ChangedRecord & { type: 'receipt' } & BeforeAndAfter<AiReceiptValues>
 
 export type AiCategoryChange = ChangedRecord & {
   type: 'category'
@@ -77,7 +102,7 @@ export type AiCategoryChange = ChangedRecord & {
   after: AiCategoryValues
 }
 
-export type AiChange = AiExpenseChange | AiCategoryChange
+export type AiChange = AiExpenseChange | AiCategoryChange | AiReceiptChange
 
 export interface AiBatchPage {
   batches: AiBatch[]
@@ -91,8 +116,9 @@ export interface AiChangePage {
 }
 
 export interface AiKeptRecord {
-  type: 'expense' | 'category'
+  type: 'expense' | 'category' | 'receipt'
   id: string
+  /** A receipt without a vendor is called `receipt`. */
   name: string
   reason: string
 }
@@ -102,6 +128,39 @@ export interface AiUndoResult {
   kept: AiKeptRecord[]
   receipts_erased: number
   later_charges: number
+  /** The files it no longer waits for. An older server leaves it out. */
+  stopped_waiting?: number
+}
+
+/**
+ * A receipt file that an AI said belongs to an expense. The vendor, date, total and currency are
+ * what the AI read on it.
+ */
+export interface ExpectedReceipt {
+  id: string
+  file_name: string
+  vendor: string | null
+  date: string | null
+  total: string | null
+  currency: string | null
+  /** Null when it was deleted. */
+  expense: {
+    date: string
+    amount: string
+    currency: string
+    description: string | null
+    category: string
+    receipts: number
+  } | null
+}
+
+export interface ExpectedReceipts {
+  batch: AiBatch
+  waiting: ExpectedReceipt[]
+}
+
+export interface ReceivedReceipt {
+  status: 'attached' | 'in_tray'
 }
 
 /** Asks the server for the account on screen. Null means that the answer isn't for this screen. */
@@ -122,6 +181,22 @@ export function getAiChanges(batchId: string, cursor?: string): Promise<ApiResul
 
 export function undoAiBatch(id: string): Promise<ApiResult<AiUndoResult>> {
   return apiRequest(`${batchPath(id)}/undo`, { method: 'POST' })
+}
+
+export function getExpectedReceipts(batchId: string): Promise<ApiResult<ExpectedReceipts>> {
+  return apiRequest(`/ai/expected/${encodeURIComponent(batchId)}`)
+}
+
+export function uploadExpectedFile(
+  id: string,
+  type: ReceiptContentType,
+  bytes: ArrayBuffer,
+): Promise<ApiResult<ReceivedReceipt>> {
+  return apiRequest(`/ai/expected/${encodeURIComponent(id)}/file`, {
+    method: 'PUT',
+    headers: { 'Content-Type': type },
+    body: bytes,
+  })
 }
 
 export function whatToDo({ status }: { status?: number }): string {

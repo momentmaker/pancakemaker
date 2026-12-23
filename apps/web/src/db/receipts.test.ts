@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyRemoteEntry } from '@pancakemaker/ledger/apply-entries'
+import { runMigrations } from '@pancakemaker/ledger/migrations'
 import { getTestDb, setupTestDb } from '../test-utils.js'
 import {
   duplicateExpense,
@@ -26,6 +27,7 @@ import {
 } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import { createTestDatabase } from '@pancakemaker/ledger/test-db'
 
 const ID = '11111111-1111-4111-8111-111111111111'
 let expense: ExpenseRow
@@ -73,6 +75,61 @@ describe('receipts', () => {
     const entry = (await getUnsyncedEntries(getTestDb().db)).at(-1)!
     expect(entry).toMatchObject({ table_name: 'receipts', record_id: ID, action: 'create' })
     expect(JSON.parse(entry.payload)).toMatchObject({ expense_key: expense.id, unclear: '[]' })
+  })
+
+  it('logs the details of a new receipt once, for every device', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const details = {
+      vendor: 'Corner Cafe',
+      receipt_date: '2026-01-05',
+      total: 1250,
+      currency: 'USD',
+      scan_status: 'done' as const,
+    }
+
+    // #when
+    await createReceipt(db, state.userId, {
+      id: ID,
+      expenseKey: expense.id,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+      details,
+    })
+
+    // #then
+    const entries = (await getUnsyncedEntries(db)).filter((e) => e.table_name === 'receipts')
+    expect(entries.map((entry) => entry.action)).toEqual(['create'])
+
+    const otherDevice = createTestDatabase()
+    await runMigrations(otherDevice)
+    await applyRemoteEntry(otherDevice, entries[0] as Parameters<typeof applyRemoteEntry>[1])
+    const received = await getReceipt(otherDevice, ID)
+    expect(received).toMatchObject({ ...details, expense_key: expense.id })
+    expect(received).toEqual(await getReceipt(db, ID))
+  })
+
+  it('leaves the details that were not given empty', async () => {
+    // #given
+    const { db, state } = getTestDb()
+
+    // #when
+    await createReceipt(db, state.userId, {
+      id: ID,
+      expenseKey: null,
+      contentType: 'image/jpeg',
+      byteSize: 100,
+      details: { vendor: 'Corner Cafe' },
+    })
+
+    // #then
+    expect(await getReceipt(db, ID)).toMatchObject({
+      vendor: 'Corner Cafe',
+      receipt_date: null,
+      total: null,
+      currency: null,
+      scan_status: 'none',
+    })
   })
 
   it('creates a receipt once when it is repeated', async () => {

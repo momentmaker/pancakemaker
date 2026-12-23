@@ -35,6 +35,7 @@ export interface NewReceipt {
   byteSize: number
   // When the person added the file, which can be long before it uploads.
   addedAt?: string
+  details?: Pick<ReceiptChange, 'vendor' | 'receipt_date' | 'total' | 'currency' | 'scan_status'>
 }
 
 export async function getReceipt(db: Database, id: string): Promise<ReceiptRow | null> {
@@ -74,14 +75,22 @@ export async function createReceipt(
     if (await getReceipt(tx, input.id)) return
     const linked = input.expenseKey !== null && (await hasLiveExpense(tx, userId, input.expenseKey))
     const now = new Date().toISOString()
+    const { details } = input
     await tx.execute(
-      `INSERT INTO receipts (id, expense_key, content_type, byte_size, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO receipts (
+         id, expense_key, content_type, byte_size, vendor, receipt_date, total, currency,
+         scan_status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         linked ? input.expenseKey : null,
         input.contentType,
         input.byteSize,
+        details?.vendor ?? null,
+        details?.receipt_date ?? null,
+        details?.total ?? null,
+        details?.currency ?? null,
+        details?.scan_status ?? 'none',
         input.addedAt ?? now,
         now,
       ],

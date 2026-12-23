@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getTestDb, setupTestDb } from '../test-utils.js'
-import { findReceiptMatches, getVendorHistory } from './receipt-matches.js'
+import { findReceiptMatches, getExpensesOf, getVendorHistory } from './receipt-matches.js'
 import {
   changeReceipt,
   createReceipt,
@@ -8,6 +8,7 @@ import {
   type ReceiptRow,
 } from '@pancakemaker/ledger/receipts'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
 
 const NO_RATES = new Map<string, number>()
 let receipt: ReceiptRow
@@ -126,4 +127,30 @@ it('remembers the category each vendor went to', async () => {
   expect(history).toEqual([
     { description: 'Corner Cafe', category_id: expect.any(String) as string },
   ])
+})
+
+describe('getExpensesOf', () => {
+  it('finds the expense of each receipt that has one', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const expense = await addExpense()
+    await addReceipt('receipt-2', expense)
+
+    // #then
+    expect(await getExpensesOf(db, state.userId, ['receipt-1', 'receipt-2', 'unknown'])).toEqual(
+      new Map([['receipt-2', expense]]),
+    )
+    expect(await getExpensesOf(db, state.userId, [])).toEqual(new Map())
+  })
+
+  it('leaves out a removed expense', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const expense = await addExpense()
+    await addReceipt('receipt-2', expense)
+    await removeExpense(db, state.userId, (await getEditableExpense(db, state.userId, expense))!)
+
+    // #then
+    expect(await getExpensesOf(db, state.userId, ['receipt-2'])).toEqual(new Map())
+  })
 })

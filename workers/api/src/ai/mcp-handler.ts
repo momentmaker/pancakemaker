@@ -10,6 +10,7 @@ import { registerEditTools, type EditLedger } from './edit-tools.js'
 import type { Person } from './ledger-copy.js'
 import { copyOf, findPerson } from './people.js'
 import { registerReadTools, type ReadLedger } from './read-tools.js'
+import { registerReceiptTools, type ReceiptLedger } from './receipt-tools.js'
 import type { AiBindings } from './setup.js'
 
 export interface AiProps {
@@ -31,15 +32,21 @@ Use one batch for one job: give summary on the first call, then pass the batch i
 The person can undo a batch for ${UNDO_DAYS} days in Pancakemaker under Settings, AI activity. You can undo only one that you started in the last ${OWN_BATCH_HOURS} hours.
 The app adds the charges of recurring series itself, so don't add those.`
 
-function readLedger(env: AiBindings, person: Person): ReadLedger {
+function readLedger(
+  env: AiBindings,
+  person: Person,
+  connection: Pick<ReadLedger, 'connectionId' | 'access'>,
+): ReadLedger {
   const copy = copyOf(env, person)
   return {
+    ...connection,
     userId: person.id,
     overview: () => copy.overview(person),
     search: (filter) => copy.search(person, filter),
     totals: (query) => copy.totals(person, query),
     trayReceipts: (query) => copy.trayReceipts(person, query),
     receipt: (id) => copy.receipt(person, id),
+    waitingReceipts: (batch) => copy.waitingReceipts(person, batch),
   }
 }
 
@@ -51,6 +58,17 @@ function editLedger(env: AiBindings, person: Person, connectionId: string): Edit
     deleteExpenses: (items, options) => copy.deleteExpenses(person, connectionId, items, options),
     createCategory: (item, options) => copy.createCategory(person, connectionId, item, options),
     undo: (batch) => copy.undoOwn(person, connectionId, batch),
+  }
+}
+
+function receiptLedger(env: AiBindings, person: Person, connectionId: string): ReceiptLedger {
+  const copy = copyOf(env, person)
+  return {
+    userId: person.id,
+    connectionId,
+    expect: (items, options) => copy.expectReceipts(person, connectionId, items, options),
+    link: (item, options) => copy.linkReceipt(person, connectionId, item, options),
+    remove: (item, options) => copy.removeReceipt(person, connectionId, item, options),
   }
 }
 
@@ -130,9 +148,15 @@ export async function serveMcp(
       { name: 'Pancakemaker', version: '1.0.0' },
       { instructions: canEdit ? EDIT_INSTRUCTIONS : INSTRUCTIONS },
     )
-    registerReadTools(server, isOverLimit ? null : readLedger(env, person), env)
+    const connection = { connectionId: props.connectionId, access }
+    registerReadTools(server, isOverLimit ? null : readLedger(env, person, connection), env)
     if (canEdit) {
-      registerEditTools(server, isOverLimit ? null : editLedger(env, person, props.connectionId))
+      const { connectionId } = props
+      registerEditTools(server, isOverLimit ? null : editLedger(env, person, connectionId))
+      if (env.RECEIPTS) {
+        const receipts = isOverLimit ? null : receiptLedger(env, person, connectionId)
+        registerReceiptTools(server, receipts, env)
+      }
     }
     return server
   }).fetch(message.request, { parsedBody: message.parsedBody })

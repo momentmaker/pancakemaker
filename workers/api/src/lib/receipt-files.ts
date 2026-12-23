@@ -77,6 +77,15 @@ export function detectContentType(bytes: Uint8Array): ReceiptContentType | null 
   return null
 }
 
+/** How full a person's receipt storage is, as an AI is told. */
+export async function receiptStorage(
+  env: Bindings,
+  userId: string,
+): Promise<{ used_bytes: number; left_bytes: number }> {
+  const used = await storageUsed(env.DB, userId)
+  return { used_bytes: used, left_bytes: Math.max(0, receiptLimits(env).storageBytes - used) }
+}
+
 export async function storageUsed(db: D1Database, userId: string): Promise<number> {
   const row = await db
     .prepare(

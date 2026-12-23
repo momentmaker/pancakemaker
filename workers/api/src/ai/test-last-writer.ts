@@ -10,6 +10,7 @@ import {
   type SeenExpense,
   type SeenRows,
 } from './test-seen-rows.js'
+import { trackLastReceiptWriter, type KeptAdditions } from './test-last-receipt-writer.js'
 import type { KeptChange } from './undo.js'
 
 type Writer = 'person' | 'ai'
@@ -39,8 +40,10 @@ interface Batch {
   addedCategories: Map<string, SeenCategory>
 }
 
-// The undo of an edit leaves the review alone, so it doesn't look at it.
-const FIELDS_COMPARED_BY_UNDO = FIELDS.filter((field) => field !== 'review')
+// The undo of an edit leaves the review and the receipts alone, so it doesn't look at them.
+const FIELDS_COMPARED_BY_UNDO = FIELDS.filter((field) => field !== 'review' && field !== 'receipts')
+
+const isAddition = ({ changes }: BatchedExpense): boolean => changes[0].before?.deleted !== 0
 
 /**
  * Keeps track of who wrote what last. It only looks at the rows of a device that gets every
@@ -50,6 +53,7 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
   let seen: SeenRows = { expenses: new Map(), categories: new Map(), panels: new Set() }
   const written = new Map<string, Values>()
   const batches = new Map<string, Batch>()
+  const receipts = await trackLastReceiptWriter(db)
 
   function batchOf(id: string): Batch {
     const batch = batches.get(id) ?? { expenses: new Map(), addedCategories: new Map() }
@@ -57,10 +61,13 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     return batch
   }
 
-  function touch(id: string, byBatch?: string): void {
+  // Only the undo of an addition looks at the receipts.
+  function touch(id: string, fields: readonly Field[], byBatch?: string): void {
+    const onlyReceipts = fields.every((field) => field === 'receipts')
     for (const [batchId, { expenses }] of batches) {
       const change = expenses.get(id)
-      if (change && batchId !== byBatch) change.isTouchedByOthers = true
+      if (!change || batchId === byBatch || (onlyReceipts && !isAddition(change))) continue
+      change.isTouchedByOthers = true
     }
   }
 
@@ -95,10 +102,11 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
         : (Object.fromEntries(FIELDS.map((field) => [field, []])) as unknown as Values)
       written.set(id, values)
       for (const field of changed) values[field].push({ value: expense[field], by })
-      touch(id, batch)
-      if (batch) addToBatch(batchOf(batch), id, expense, changed)
+      touch(id, changed, batch)
+      const isOnlyReceipts = changed.every((field) => field === 'receipts')
+      if (batch && !isOnlyReceipts) addToBatch(batchOf(batch), id, expense, changed)
     }
-    for (const id of seen.expenses.keys()) if (!now.expenses.has(id)) touch(id)
+    for (const id of seen.expenses.keys()) if (!now.expenses.has(id)) touch(id, FIELDS)
     if (batch) {
       for (const [id, category] of now.categories) {
         if (!seen.categories.has(id)) batchOf(batch).addedCategories.set(id, category)
@@ -116,11 +124,12 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     }
   }
 
-  // When the person set an expense back to exactly what the AI had, an undo can't tell.
+  // When the person set an expense back to exactly what the AI had, an undo can't tell. That it
+  // came back after the batch deleted it, it can.
   function isSetBack(was: SeenExpense, field: Field, change?: BatchedExpense): boolean {
     const left = change?.changes
       .map(({ after }) => after)
-      .filter(({ deleted }) => deleted === was.deleted)
+      .filter(({ deleted }) => field === 'deleted' || deleted === was.deleted)
       .at(-1)
     if (!change?.isTouchedByOthers || !change.fields.has(field)) return false
     if (!left || left[field] !== was[field]) return false
@@ -130,11 +139,6 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
 
   function isLost(field: Field, was: SeenExpense, now: SeenExpense | undefined): boolean {
     if (!now || now.deleted > was.deleted) return true
-    // Receipts that went with an expense can come back next to newer ones.
-    if (field === 'receipts') {
-      const receipts = now.receipts?.split(',') ?? []
-      return !(was.receipts?.split(',') ?? []).every((id) => receipts.includes(id))
-    }
     return now[field] !== was[field]
   }
 
@@ -190,8 +194,6 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     return [...expenses, ...categories]
   }
 
-  const isAddition = ({ changes }: BatchedExpense): boolean => changes[0].before?.deleted !== 0
-
   function isTrue({ id, reason }: KeptChange, batchId: string, now: SeenRows): boolean {
     const { expenses, addedCategories } = batchOf(batchId)
     const change = expenses.get(id)
@@ -205,7 +207,10 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
       case 'It was changed later': {
         const [added, category] = [addedCategories.get(id), now.categories.get(id)]
         if (added) return category !== undefined && !isSameCategory(added, category)
-        return isLive && change!.isTouchedByOthers
+        // A receipt of the same batch can be kept, and then the added expense it is on is too.
+        const addition = change!.changes.filter(({ before }) => before?.deleted !== 0).at(-1)
+        const hasOtherReceipts = isLive && current.receipts !== addition?.after.receipts
+        return isLive && (change!.isTouchedByOthers || (addition !== undefined && hasOtherReceipts))
       }
       case 'It has a review':
         return isLive && isAddition(change!) && current.review !== null
@@ -240,10 +245,26 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     }
   }
 
-  async function aiUndid(batchId: string, kept: KeptChange[]): Promise<UndoFaults> {
+  function keptAdditions(now: SeenRows, batch: Batch, keptIds: Set<string>): KeptAdditions {
+    const [surely, maybe] = [new Set<string>(), new Set<string>()]
+    for (const [id, change] of batch.expenses) {
+      const expense = now.expenses.get(id)
+      const added = change.changes.filter(({ before }) => before?.deleted !== 0).at(-1)?.after
+      if (!added || !keptIds.has(id) || expense?.deleted !== 0) continue
+      const isChanged = FIELDS.some((f) => f !== 'receipts' && added[f] !== expense[f])
+      if (isChanged) surely.add(id)
+      if (isChanged || change.isTouchedByOthers) maybe.add(id)
+    }
+    return { surely, maybe }
+  }
+
+  async function aiUndid(batchId: string, allKept: KeptChange[]): Promise<UndoFaults> {
+    const kept = allKept.filter(({ type }) => type !== 'receipt')
     const now = await readSeenRows(db)
     const batch = batchOf(batchId)
     const keptIds = new Set(kept.map(({ id }) => id))
+    const additions = keptAdditions(now, batch, keptIds)
+    const ofReceipts = await receipts.aiUndid(batchId, allKept, additions)
     const faults: UndoFaults = {
       lost: [
         ...[...seen.expenses.keys()].flatMap((id) =>
@@ -251,11 +272,15 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
         ),
         ...lostForGood(batchId, now),
         ...lostCategories(now, batch),
+        ...ofReceipts.lost,
       ],
-      leftBehind: findLeftBehind(now, batch, keptIds),
-      wronglyKept: kept
-        .filter((change) => !isTrue(change, batchId, now))
-        .map(({ id, reason }) => `${id}: ${reason}`),
+      leftBehind: [...findLeftBehind(now, batch, keptIds), ...ofReceipts.leftBehind],
+      wronglyKept: [
+        ...kept
+          .filter((change) => !isTrue(change, batchId, now))
+          .map(({ id, reason }) => `${id}: ${reason}`),
+        ...ofReceipts.wronglyKept,
+      ],
     }
 
     for (const id of batch.expenses.keys()) if (!keptIds.has(id)) batch.expenses.delete(id)
@@ -264,8 +289,9 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     }
     for (const [id, was] of seen.expenses) {
       const expense = now.expenses.get(id)
-      if (expense && FIELDS.every((field) => expense[field] === was[field])) continue
-      touch(id, batchId)
+      const changed = FIELDS.filter((field) => expense?.[field] !== was[field])
+      if (changed.length === 0) continue
+      touch(id, changed, batchId)
       if (!expense) continue
       goBack(written.get(id)!, expense)
       const changes = batch.expenses.get(id)?.changes ?? []
@@ -281,8 +307,14 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
 
   await wrote('person')
   return {
-    personWrote: () => wrote('person'),
-    aiWrote: (batch) => wrote('ai', batch),
+    personWrote: async () => {
+      await wrote('person')
+      await receipts.wrote()
+    },
+    aiWrote: async (batch) => {
+      await wrote('ai', batch)
+      await receipts.wrote(batch)
+    },
     aiUndid,
   }
 }

@@ -373,6 +373,35 @@ describe('the daily schedule', () => {
     expect([await filesLeft(), kv.size, await batchesLeft()]).toEqual([0, 0, ['recent']])
   })
 
+  const expectedLeft = async () =>
+    (
+      await ai.db.prepare('SELECT id FROM ai_expected_receipts').bind().all<{ id: string }>()
+    ).results.map((row) => row.id)
+
+  it.each<[string, Partial<Bindings>]>([
+    ['on', {}],
+    ['off', { AI_LEDGER: undefined }],
+  ])('stops waiting for old receipts, with the AI connection %s', async (_state, env) => {
+    // #given
+    const add = (id: string, days: number) =>
+      ai.db
+        .prepare(
+          `INSERT INTO ai_expected_receipts (
+             id, user_id, batch_id, expense_key, file_name, created_at
+           ) VALUES (?, 'user-1', 'recent', 'expense-1', 'a.jpg', ?)`,
+        )
+        .bind(id, new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString())
+        .run()
+    await add('old', 31)
+    await add('young', 29)
+
+    // #when
+    await run(env)
+
+    // #then
+    expect(await expectedLeft()).toEqual(['young'])
+  })
+
   it('erases old batches when both other clean-ups fail', async () => {
     // #when
     const result = run({

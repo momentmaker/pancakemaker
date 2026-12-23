@@ -18,7 +18,7 @@ export function AddReceiptButton({ iconOnly, onChosen }: AddReceiptButtonProps):
       // Not `disabled`: a closing dialog must be able to give focus back to this button.
       aria-disabled={capture.progress !== ''}
       onClick={() => capture.addReceipt(onChosen)}
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-3 text-sm text-text-secondary transition-colors hover:text-neon-cyan aria-disabled:opacity-50 ${
+      className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 text-sm text-text-secondary transition-colors hover:text-neon-cyan aria-disabled:opacity-50 ${
         iconOnly ? '' : 'border border-border-dim'
       }`}
     >
