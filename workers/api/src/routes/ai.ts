@@ -1,8 +1,14 @@
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
+import { routePath } from 'hono/route'
+import { readBatchActivity } from '../ai/activity.js'
+import { listBatches } from '../ai/batches.js'
 import { disconnect, listConnections } from '../ai/connections.js'
+import { InvalidFilterError, isForTheAi, UnknownBatchError } from '../ai/errors.js'
+import { copyOf, findPerson } from '../ai/people.js'
 import { readReceiptLink } from '../ai/receipt-links.js'
 import { aiIsSetUp, type AiBindings } from '../ai/setup.js'
+import { fullChangeView } from '../ai/snapshots.js'
 import { findKeptFile, receiptFileResponse, receiptKey } from '../lib/receipt-files.js'
 import { requireAuth } from '../middleware/auth.js'
 import type { AppEnv } from '../types.js'
@@ -31,6 +37,12 @@ aiRoutes.use('/*', async (c, next) => {
     return c.json({ error: 'The AI connection is not set up on this server', code: 'ai_off' }, 404)
   }
   await next()
+})
+
+aiRoutes.onError((error, c) => {
+  if (error instanceof InvalidFilterError) return c.json({ error: error.message }, 400)
+  console.error('An AI route failed', { route: routePath(c, -1), error: error.name })
+  return c.json({ error: 'Something went wrong' }, 500)
 })
 
 aiRoutes.get('/files/:token', async (c) => {
@@ -66,4 +78,37 @@ aiRoutes.delete('/connections/:id', requireAuth, async (c) => {
     console.error('Revoking a disconnected AI’s access failed', { error: name })
   }
   return c.json({ ok: true })
+})
+
+const batchNotFound = (c: Context<AiEnv>): Response =>
+  c.json({ error: new UnknownBatchError().message }, 404)
+
+aiRoutes.get('/activity', requireAuth, async (c) => {
+  const page = { cursor: c.req.query('cursor'), now: new Date() }
+  return c.json(await listBatches(c.env.DB, c.get('userId'), page))
+})
+
+aiRoutes.get('/activity/:id', requireAuth, async (c) => {
+  const page = { cursor: c.req.query('cursor'), now: new Date() }
+  const found = await readBatchActivity(
+    c.env.DB,
+    c.get('userId'),
+    c.req.param('id'),
+    page,
+    fullChangeView,
+  )
+  return found ? c.json(found) : batchNotFound(c)
+})
+
+aiRoutes.post('/activity/:id/undo', requireAuth, async (c) => {
+  const person = await findPerson(c.env.DB, c.get('userId'))
+  if (!person) return batchNotFound(c)
+  try {
+    return c.json(await copyOf(c.env, person).undo(person, c.req.param('id')))
+  } catch (error) {
+    if (!isForTheAi(error)) throw error
+    // By name, because an error from the Durable Object isn't an instance of its class here.
+    if (error.name === 'UnknownBatchError') return batchNotFound(c)
+    return c.json({ error: error.message, code: 'cannot_undo' }, 409)
+  }
 })

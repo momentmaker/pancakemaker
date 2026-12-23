@@ -1082,7 +1082,10 @@ describe('AiLedger.undo', () => {
 
     // #then
     for (const id of ['unknown', batch]) {
-      await expect(ledger.undo(PERSON, id)).rejects.toMatchObject(refusal('No batch has this ID'))
+      await expect(ledger.undo(PERSON, id)).rejects.toMatchObject({
+        name: 'UnknownBatchError',
+        message: 'No batch has this ID',
+      })
     }
     expect(await undoneValues(batch)).toEqual([0])
   })
@@ -1190,9 +1193,7 @@ describe('AiLedger.undo', () => {
 
       // #then
       await expect(ledger.undo(PERSON, batch)).rejects.toMatchObject(
-        refusal(
-          'The person’s devices are syncing right now, so nothing was saved. Try again in a minute.',
-        ),
+        refusal('Devices are syncing right now, so nothing was saved. Try again in a minute.'),
       )
       expect([saves, await undoneValues(batch)]).toEqual([3, [0]])
     })

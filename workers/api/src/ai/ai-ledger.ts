@@ -36,7 +36,7 @@ import {
   type NewCategory,
   type NewExpense,
 } from './edits.js'
-import { InvalidEditError, isForTheAi } from './errors.js'
+import { InvalidEditError, isForTheAi, UnknownBatchError } from './errors.js'
 import {
   CopyOutOfDateError,
   logReader,
@@ -126,7 +126,7 @@ async function checkCanUndo(
   now: Date,
 ): Promise<void> {
   const found = await getBatch(db, userId, batch, now)
-  if (!found) throw new InvalidEditError('No batch has this ID')
+  if (!found) throw new UnknownBatchError()
   if (found.not_undone === 0) {
     throw new InvalidEditError('Everything in this batch was already undone')
   }
@@ -237,14 +237,13 @@ export class AiLedger extends DurableObject<Bindings> {
       for (let tries = 1; tries <= MAX_TRIES; tries += 1) {
         try {
           const db = await this.refreshedCopy(person)
-          await requireSynced(db)
           return await work(db)
         } catch (error) {
           if (!(error instanceof LogMovedError)) throw error
         }
       }
       throw new InvalidEditError(
-        'The person’s devices are syncing right now, so nothing was saved. Try again in a minute.',
+        'Devices are syncing right now, so nothing was saved. Try again in a minute.',
       )
     })
   }
@@ -269,6 +268,7 @@ export class AiLedger extends DurableObject<Bindings> {
     work: PlanWork,
     additions: NewExpense[],
   ): Promise<EditResult> {
+    await requireSynced(db)
     const d1 = this.env.DB
     const userId = person.id
     const now = new Date()

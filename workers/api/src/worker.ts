@@ -3,6 +3,7 @@ import {
   OAuthProvider,
   type TokenExchangeCallbackOptions,
 } from '@cloudflare/workers-oauth-provider'
+import { eraseOldBatches } from './ai/batches.js'
 import { isConnected } from './ai/connections.js'
 import { serveMcp, type AiProps } from './ai/mcp-handler.js'
 import { aiIsSetUp, type AiBindings } from './ai/setup.js'
@@ -108,7 +109,7 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Bindings): Promise<void> {
-    const cleanUps = [app.scheduled(event, env)]
+    const cleanUps = [app.scheduled(event, env), eraseOldBatches(env.DB, new Date())]
     if (aiIsSetUp(env)) cleanUps.push(purgeOldAccess(env))
     const errors = (await Promise.allSettled(cleanUps)).flatMap((result) =>
       result.status === 'rejected' ? [result.reason as unknown] : [],

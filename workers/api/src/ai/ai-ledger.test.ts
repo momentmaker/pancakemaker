@@ -895,8 +895,7 @@ describe('editing', () => {
       // #then
       await expect(add([coffee()])).rejects.toMatchObject({
         name: 'InvalidEditError',
-        message:
-          'The person’s devices are syncing right now, so nothing was saved. Try again in a minute.',
+        message: 'Devices are syncing right now, so nothing was saved. Try again in a minute.',
       })
       expect(saves).toBe(3)
       expect((await listBatches(d1, PERSON.id, { now: new Date() })).batches).toEqual([])

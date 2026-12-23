@@ -139,10 +139,10 @@ export async function startCall(
   userId: string,
   connectionId: string,
   now: Date,
-): Promise<{ status: 'ok'; access: AiAccess } | { status: 'disconnected' | 'limit' }> {
+): Promise<{ status: 'ok' | 'limit'; access: AiAccess } | { status: 'disconnected' }> {
   const access = await liveAccess(db, userId, connectionId, now)
   if (!access) return { status: 'disconnected' }
-  if (!(await countCall(db, userId, now))) return { status: 'limit' }
+  if (!(await countCall(db, userId, now))) return { status: 'limit', access }
 
   await db
     .prepare('UPDATE ai_connections SET last_used_at = ? WHERE id = ?')

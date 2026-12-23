@@ -54,6 +54,25 @@ describe('serving a connected AI', () => {
     )
   })
 
+  it('tells an AI that can edit how changes are saved and undone', async () => {
+    // #given
+    const editor = await addTestConnection(ai.db, 'user-1', 'connection-2', { access: 'edit' })
+    const reading = (await connectClient(ai.env, props)).getInstructions()
+
+    // #when
+    const client = await connectClient(ai.env, editor)
+
+    // #then
+    expect(client.getInstructions()).toBe(
+      [
+        reading,
+        "Changes are saved right away and reach the person's devices when they sync. Before a large or unclear change, use preview and show the person.",
+        'Use one batch for one job: give summary on the first call, then pass the batch it returns.',
+        'The person can undo a batch in Pancakemaker under Settings, AI activity.',
+      ].join('\n'),
+    )
+  })
+
   it('answers 401 on the next call after a disconnect', async () => {
     // #given
     expect((await listTools()).status).toBe(200)

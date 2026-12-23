@@ -85,7 +85,7 @@ export interface ChangeView {
   type: 'expense' | 'category'
   kind: 'added' | 'changed' | 'deleted'
   id: string | null // null for an addition in a preview, whose ID isn't final
-  version: string | null // null in a preview, after a deletion, and for a category
+  version: string | null // null in a preview and the activity, after a deletion, and for a category
   before: Record<string, unknown> | null
   after: Record<string, unknown> | null
 }
@@ -113,21 +113,19 @@ function withoutNoReceipts(fields: Fields | null): Fields | null {
   return rest
 }
 
-/** A change as an AI sees it: for a changed expense, only the fields that differ. */
-export function changeView(change: Change, version: string | null): ChangeView {
-  const { id } = change
-  const type = change.table === 'expenses' ? 'expense' : 'category'
+/** A change with every field of the record before and after it. */
+export function fullChangeView(change: Change, version: string | null = null): ChangeView {
   const before = change.before && shownFields(change.before)
   const after = change.after && shownFields(change.after)
-  if (before && after) {
-    return { type, kind: 'changed', id, version, ...onlyDifferences(before, after) }
-  }
-  return {
-    type,
-    kind: after ? 'added' : 'deleted',
-    id,
-    version,
-    before: withoutNoReceipts(before),
-    after: withoutNoReceipts(after),
-  }
+  const kind = before && after ? 'changed' : after ? 'added' : 'deleted'
+  const type = change.table === 'expenses' ? 'expense' : 'category'
+  return { type, kind, id: change.id, version, before, after }
+}
+
+/** A change as an AI sees it: for a changed expense, only the fields that differ. */
+export function changeView(change: Change, version: string | null = null): ChangeView {
+  const full = fullChangeView(change, version)
+  const { before, after } = full
+  if (before && after) return { ...full, ...onlyDifferences(before, after) }
+  return { ...full, before: withoutNoReceipts(before), after: withoutNoReceipts(after) }
 }

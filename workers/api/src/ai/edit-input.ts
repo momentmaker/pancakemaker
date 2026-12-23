@@ -6,12 +6,12 @@ import { getPanelsByRoute, type CategoryRow, type PanelRow } from '@pancakemaker
 import { InvalidEditError } from './errors.js'
 import type { ExpenseView } from './reads.js'
 
-const MAX_DESCRIPTION_LENGTH = 500
-const MAX_TAGS = 20
+export const MAX_DESCRIPTION_LENGTH = 500
+export const MAX_TAGS = 20
 const MAX_TAG_LENGTH = 50
-const MAX_EXTERNAL_ID_LENGTH = 200
-const MAX_NAME_LENGTH = 50
-const MAX_SUMMARY_LENGTH = 200
+export const MAX_EXTERNAL_ID_LENGTH = 200
+export const MAX_NAME_LENGTH = 50
+export const MAX_SUMMARY_LENGTH = 200
 
 export interface Problem {
   message: string

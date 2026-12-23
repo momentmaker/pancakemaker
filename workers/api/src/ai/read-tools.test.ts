@@ -2,12 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CallToolResult, Client } from '@modelcontextprotocol/client'
 import { MAX_CALLS_PER_DAY } from './connections.js'
 import { readReceiptLink } from './receipt-links.js'
+import type { AiProps } from './mcp-handler.js'
 import type { ReceiptDetails } from './reads.js'
+import type { Change } from './snapshots.js'
 import {
   addFile,
   addPerson,
+  addTestBatch,
   addTestConnection,
   API_URL,
+  COFFEE,
   connectClient,
   createTestAi,
   JWT_SECRET,
@@ -50,13 +54,15 @@ const OVERVIEW = {
 
 let ai: TestAi
 let copy: FakeCopy
+let props: AiProps
 let client: Client
 
 beforeEach(async () => {
   ai = createTestAi()
   copy = ai.copyOf('user-1')
   await addPerson(ai.db, 'user-1')
-  client = await connectClient(ai.env, await addTestConnection(ai.db, 'user-1', 'connection-1'))
+  props = await addTestConnection(ai.db, 'user-1', 'connection-1')
+  client = await connectClient(ai.env, props)
 })
 
 afterEach(() => {
@@ -80,7 +86,7 @@ const remoteError = (name: string, message: string): Error =>
   Object.assign(new Error(message), { name })
 
 describe('the read tools', () => {
-  it('are five, all marked read-only', async () => {
+  it('are six, all marked read-only', async () => {
     // #when
     const { tools } = await client.listTools()
 
@@ -91,6 +97,7 @@ describe('the read tools', () => {
       ['get_totals', true],
       ['get_receipt', true],
       ['list_receipts', true],
+      ['list_activity', true],
     ])
   })
 
@@ -116,6 +123,7 @@ describe('the read tools', () => {
     ['get_totals', {}, 'group_by'],
     ['get_receipt', {}, 'id'],
     ['list_receipts', { limit: 0 }, 'limit'],
+    ['list_activity', { user_id: 'user-2' }, 'user_id'],
   ])('%s refuses %j and names %s', async (name, args, field) => {
     // #when
     const result = await call(name, args)
@@ -365,5 +373,112 @@ describe('get_receipt', () => {
     // #then
     expect(firstJson(result)).toMatchObject({ file_link: null, note })
     expect(images(result)).toEqual([])
+  })
+})
+
+describe('list_activity', () => {
+  const at = (day: number): Date => new Date(Date.UTC(2026, 9, day))
+  const added: Change = { table: 'expenses', id: 'expense-1', before: null, after: COFFEE }
+  const changed: Change = {
+    table: 'expenses',
+    id: 'expense-1',
+    before: COFFEE,
+    after: { ...COFFEE, amount: 500, category_id: 'category-2', category: 'Coffee' },
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: at(8) })
+  })
+
+  it('lists the batches, newest first, with how many changes are not undone', async () => {
+    // #given
+    await addTestBatch(ai.db, props, 'batch-1', [added, changed], at(6))
+    await addTestBatch(ai.db, props, 'batch-2', [changed], at(7))
+    await ai.db.prepare('UPDATE ai_batch_changes SET undone = 2 WHERE id = 2').bind().run()
+
+    // #when
+    const result = await call('list_activity')
+
+    // #then
+    const batch = { app: 'Example AI', summary: 'Tidy October', undone_at: null, can_undo: true }
+    expect(firstJson(result)).toEqual({
+      batches: [
+        { ...batch, id: 'batch-2', created_at: at(7).toISOString(), changes: 1, not_undone: 1 },
+        { ...batch, id: 'batch-1', created_at: at(6).toISOString(), changes: 2, not_undone: 1 },
+      ],
+      next_cursor: null,
+    })
+  })
+
+  it('lists the changes of a batch, with only the fields that differ', async () => {
+    // #given
+    await addTestBatch(ai.db, props, 'batch-1', [added, changed], at(6))
+    await ai.db.prepare('UPDATE ai_batch_changes SET undone = 2 WHERE id = 1').bind().run()
+
+    // #when
+    const result = await call('list_activity', { batch: 'batch-1' })
+
+    // #then
+    const { receipts: _none, ...values } = COFFEE
+    expect(firstJson(result)).toEqual({
+      batch: expect.objectContaining({ id: 'batch-1', changes: 2, not_undone: 1 }),
+      changes: [
+        {
+          type: 'expense',
+          kind: 'added',
+          id: 'expense-1',
+          version: null,
+          before: null,
+          after: { ...values, amount: '4.50' },
+          undone: true,
+        },
+        {
+          type: 'expense',
+          kind: 'changed',
+          id: 'expense-1',
+          version: null,
+          before: { amount: '4.50', category_id: 'category-1', category: 'Food' },
+          after: { amount: '5.00', category_id: 'category-2', category: 'Coffee' },
+          undone: false,
+        },
+      ],
+      next_cursor: null,
+    })
+  })
+
+  it.each([
+    ['batches', {}, 'batch-1'],
+    ['changes', { batch: 'batch-2' }, 'expense-2'],
+  ])('gives the next page of %s', async (field, args, last) => {
+    // #given
+    await addTestBatch(ai.db, props, 'batch-1', [added], at(6))
+    await addTestBatch(ai.db, props, 'batch-2', [added, { ...added, id: 'expense-2' }], at(7))
+    const page = async (cursor?: string): Promise<Record<string, unknown>> =>
+      firstJson(
+        await call('list_activity', { ...args, limit: 1, ...(cursor ? { cursor } : {}) }),
+      ) as Record<string, unknown>
+
+    // #when
+    const second = await page((await page()).next_cursor as string)
+
+    // #then
+    expect([second[field], second.next_cursor]).toEqual([
+      [expect.objectContaining({ id: last })],
+      null,
+    ])
+  })
+
+  it('refuses the cursor of another list', async () => {
+    // #given
+    await addTestBatch(ai.db, props, 'batch-1', [added], at(6))
+
+    // #when
+    const result = await call('list_activity', { batch: 'batch-1', cursor: '2026-10-06|batch-1' })
+
+    // #then
+    expect([result.isError, texts(result)]).toEqual([
+      true,
+      ['cursor must be a next_cursor from an earlier page'],
+    ])
   })
 })
