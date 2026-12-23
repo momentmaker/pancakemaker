@@ -345,8 +345,8 @@ describe('the activity', () => {
     ['UnknownBatchError', 'No batch has this ID', NOT_FOUND],
     [
       'InvalidEditError',
-      'Everything in this batch was already undone',
-      [409, { error: 'Everything in this batch was already undone', code: 'cannot_undo' }],
+      'Nothing in this batch is left to undo',
+      [409, { error: 'Nothing in this batch is left to undo', code: 'cannot_undo' }],
     ],
   ])('answers a %s of the copy', async (name, message, answer) => {
     // #given

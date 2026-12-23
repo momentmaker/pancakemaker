@@ -177,7 +177,7 @@ async function checkCanUndo(
   const found = await getBatch(db, userId, batch, now)
   if (!found) throw new UnknownBatchError()
   if (found.not_undone === 0 && found.waiting_receipts === 0) {
-    throw new InvalidEditError('Everything in this batch was already undone')
+    throw new InvalidEditError('Nothing in this batch is left to undo')
   }
   if (!found.can_undo) {
     throw new InvalidEditError(`This batch is older than ${UNDO_DAYS} days, so it can’t be undone`)

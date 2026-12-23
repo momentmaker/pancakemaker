@@ -36,9 +36,9 @@ export const FAILED =
 
 const count = (value: number): string => value.toLocaleString('en-US')
 
-export const ADD = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+const ADD = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 // By MCP's definition, everything that does more than add.
-const CHANGE = { ...ADD, destructiveHint: true }
+export const CHANGE = { ...ADD, destructiveHint: true }
 
 export const options = {
   summary: z
@@ -302,9 +302,9 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         `for a batch that this connection started in the last ${OWN_BATCH_HOURS} hours. The person ` +
         `can undo any batch for ${UNDO_DAYS} days in Pancakemaker under Settings, AI activity. ` +
         'Deletes what the batch added and puts back what it changed or deleted. What was changed ' +
-        'since then is kept and listed in kept with the reason; if that is everything, nothing is ' +
-        'saved. Receipt files the batch still waits for are refused from then on, and aren’t ' +
-        'counted. Returns how many changes are undone; list_activity says how many aren’t. To undo ' +
+        'since then is kept and listed in kept with the reason; if that is every change and the ' +
+        'batch waits for no receipt files, nothing is saved. Files it still waits for are refused ' +
+        'from then on, also when every change is kept, and aren’t counted. Returns how many changes are undone; list_activity says how many aren’t. To undo ' +
         'several batches, start with the newest. Receipt files are erased 30 days after they were ' +
         'removed, so those don’t come back; receipts_erased counts them. later_charges counts ' +
         'later charges of a recurring series that still have values from before the undo, because ' +

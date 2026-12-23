@@ -123,7 +123,10 @@ function readDetails(input: ReceiptToExpect, problems: Problem[]): Details {
   return details
 }
 
-const isSameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+// A Mac can write the é of a file name as two characters.
+const comparedName = (name: string): string => name.normalize('NFC').toLowerCase()
+
+const isSameName = (a: string, b: string): boolean => comparedName(a) === comparedName(b)
 
 function repeats({ expense, fileName, isExtra }: Request, earlier: Request[]): string | undefined {
   const forExpense = earlier.filter((other) => other.expense.key === expense.key)
@@ -160,17 +163,17 @@ type Match = { received: string } | { problem: string } | { waiting: ExpectedRec
 
 function matchRow({ expense, fileName, isExtra }: Request, rows: ExpectedReceipt[]): Match {
   const forExpense = rows.filter((row) => row.expense_key === expense.key)
-  const received = forExpense.find(
-    (row) =>
-      row.received_at !== null &&
-      expense.receipts.has(row.id) &&
-      isSameName(row.file_name, fileName),
+  const attached = forExpense.filter(
+    (row) => row.received_at !== null && expense.receipts.has(row.id),
   )
+  const received = attached.find((row) => isSameName(row.file_name, fileName))
   if (received) return { received: received.id }
-  if (!isExtra && expense.receipts.size > 0) return { problem: HAS_RECEIPT }
 
   const waiting = forExpense.filter((row) => row.received_at === null)
   const sameFile = waiting.find((row) => isSameName(row.file_name, fileName))
+  // An extra file can arrive before the main one, which then still waits.
+  const stillWaits = sameFile !== undefined && attached.length === expense.receipts.size
+  if (!isExtra && expense.receipts.size > 0 && !stillWaits) return { problem: HAS_RECEIPT }
   if (sameFile || isExtra) return { waiting: sameFile }
   return { waiting: waiting.find((row) => row.is_extra === 0) }
 }

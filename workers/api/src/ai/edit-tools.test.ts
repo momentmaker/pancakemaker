@@ -202,6 +202,13 @@ describe('the edit tools', () => {
     ])
   })
 
+  it('say that an undo stops waiting for files even when every change is kept', async () => {
+    const undo = (await editTools()).find(({ name }) => name === 'undo_batch')
+    expect(undo?.description).toContain(
+      'if that is every change and the batch waits for no receipt files, nothing is saved',
+    )
+  })
+
   it('leave out what was not given', async () => {
     // #given
     const { date, amount, currency, category_id } = NEW_COFFEE

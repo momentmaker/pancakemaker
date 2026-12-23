@@ -169,7 +169,7 @@ describe('expect_receipts', () => {
     expect([result.isError, textOf(result)]).toEqual([true, expect.stringContaining('receipt_id')])
   })
 
-  it('only adds, by its annotations, and describes every input', async () => {
+  it('says that it can replace what was asked before, and describes every input', async () => {
     // #given
     const { annotations, inputSchema } = (await tool())!
     type Schema = { description?: string; properties?: Record<string, Schema>; items?: Schema }
@@ -177,7 +177,7 @@ describe('expect_receipts', () => {
     const fields = { items, ...rest, ...items.items!.properties }
 
     // #then
-    expect(annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false })
+    expect(annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
     expect(Object.entries(fields).filter(([, field]) => !field.description)).toEqual([])
   })
 

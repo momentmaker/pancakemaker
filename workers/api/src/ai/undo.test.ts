@@ -352,8 +352,22 @@ describe('undoing a batch that waits for receipt files', () => {
     expect(await getBatch(d1, PERSON.id, batch, new Date())).toMatchObject({
       undone_at: expect.any(String),
     })
-    await expect(undo(batch)).rejects.toThrow('Everything in this batch was already undone')
+    await expect(undo(batch)).rejects.toThrow('Nothing in this batch is left to undo')
     await everywhere()
+  })
+
+  it('has nothing left to undo once its only file is expected in another batch', async () => {
+    // #given
+    const expense = await personAdds()
+    const { batch } = await aiExpects(expense)
+    await aiExpects(expense)
+
+    // #then
+    await expect(ledger.undo(PERSON, batch)).rejects.toMatchObject({
+      name: 'InvalidEditError',
+      message: 'Nothing in this batch is left to undo',
+    })
+    expect(await waiting()).toHaveLength(1)
   })
 
   it('stops waiting also when everything else is kept', async () => {
@@ -1680,7 +1694,7 @@ describe('AiLedger.undo', () => {
 
     // #then
     await expect(ledger.undo(PERSON, batch)).rejects.toMatchObject(
-      refusal('Everything in this batch was already undone'),
+      refusal('Nothing in this batch is left to undo'),
     )
   })
 

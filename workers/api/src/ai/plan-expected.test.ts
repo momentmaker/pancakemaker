@@ -469,6 +469,19 @@ describe('asking again', () => {
     expect(await names()).toEqual(['A.JPG', 'b.jpg'])
   })
 
+  it('takes the two ways to write an accent for the same name', async () => {
+    // #given
+    const [composed, decomposed] = ['café.jpg'.normalize('NFC'), 'café.jpg'.normalize('NFD')]
+    const first = await expectFiles([{ expense_id, file_name: composed }])
+
+    // #when
+    const second = await expectFiles([{ expense_id, file_name: decomposed, extra: true }])
+
+    // #then
+    expect(second.receipts[0].id).toBe(first.receipts[0].id)
+    expect(await names()).toEqual([decomposed])
+  })
+
   describe('without extra, for an expense that waits for several files', () => {
     beforeEach(() =>
       expectFiles([
@@ -615,6 +628,35 @@ describe('an expense that has a receipt', () => {
 
     it('is a problem with another file name', async () => {
       expect(await expectFiles([file({ file_name: 'b.jpg' })])).toEqual(problem(HAS_RECEIPT))
+    })
+
+    it('gives a new link for another file that still waits, unless the person attached one', async () => {
+      // #given
+      const other = await personAdds()
+      await personRemovesReceipt(id)
+      const call = [
+        file({ file_name: 'main.jpg' }),
+        file({ file_name: 'back.jpg', extra: true }),
+        { expense_id: other, file_name: 'b.jpg' },
+      ]
+      const first = await expectFiles(call)
+      const [main, back, third] = first.receipts
+      await receive(back.id!, expense_id)
+
+      // #then
+      expect(await expectFiles(call)).toMatchObject({
+        status: 'saved',
+        receipts: [main, third],
+        skipped: [{ item: 1, id: back.id }],
+        problems: [],
+      })
+      expect(await expectFiles([file({ file_name: 'front.jpg' })])).toEqual(problem(HAS_RECEIPT))
+
+      // #when
+      await personAttaches('receipt-1', expense_id)
+
+      // #then
+      expect((await expectFiles(call)).problems).toEqual([{ item: 0, message: HAS_RECEIPT }])
     })
 
     it('waits for a file again after the receipt was removed', async () => {

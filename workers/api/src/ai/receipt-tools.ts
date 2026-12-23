@@ -2,7 +2,7 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { receiptStorage } from '../lib/receipt-files.js'
 import { MAX_EXTERNAL_ID_LENGTH, MAX_FILE_NAME_LENGTH, MAX_VENDOR_LENGTH } from './edit-input.js'
-import { ADD, BATCH, FAILED, ITEMS, options, SKIPS } from './edit-tools.js'
+import { BATCH, CHANGE, FAILED, ITEMS, options, SKIPS } from './edit-tools.js'
 import type { EditOptions } from './edits.js'
 import { EXPECTED_DAYS } from './expected-receipts.js'
 import { AMOUNT_FORMAT } from './plain-amount.js'
@@ -120,7 +120,7 @@ export function registerReceiptTools(
         'you first ask for it, not when it arrives. receipt_storage, in bytes, is the space for ' +
         `receipts. ${ITEMS}${SKIPS}${BATCH}`,
       inputSchema: expectInput,
-      annotations: ADD,
+      annotations: CHANGE,
     },
     (input) => run('expect_receipts', (to) => expectReceipts(to, env, input)),
   )
