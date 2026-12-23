@@ -1,9 +1,9 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { optionText } from '../lib/expected-receipts'
+import { isPdf } from '../lib/receipt-image'
 import type { ExpectedReceipt } from '../sync/ai-api'
 import { Button } from './Button'
-
-const isPdf = ({ name, type }: File): boolean => type === 'application/pdf' || /\.pdf$/i.test(name)
+import { TakeOffButton } from './TakeOffButton'
 
 /** Shows nothing when the browser can’t, as most can’t show a HEIC. */
 function PhotoPreview({ file }: { file: File }): ReactNode {
@@ -46,20 +46,24 @@ export interface ExpenseChoice {
 
 interface UnpairedFileProps {
   file: File
+  pdfUrl: string | undefined
   problem: string | null
   choices: ExpenseChoice[]
   canLeave: boolean
   onChoose: (receipt: ExpectedReceipt) => void
   onLeave: () => void
+  onTakeOff: () => void
 }
 
 export function UnpairedFile({
   file,
+  pdfUrl,
   problem,
   choices,
   canLeave,
   onChoose,
   onLeave,
+  onTakeOff,
 }: UnpairedFileProps): ReactNode {
   const [picked, setPicked] = useState('')
   const nameId = useId()
@@ -79,6 +83,17 @@ export function UnpairedFile({
           <p id={nameId} className="text-sm text-text-primary">
             <bdi>{file.name}</bdi>
           </p>
+          {pdfUrl && (
+            <a
+              href={pdfUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open PDF: ${file.name}`}
+              className="inline-flex min-h-11 items-center text-sm text-neon-cyan hover:underline"
+            >
+              Open PDF
+            </a>
+          )}
           {problem && <p className="mt-1 text-xs text-neon-amber">{problem}</p>}
           {choices.length > 0 && (
             <>
@@ -126,6 +141,7 @@ export function UnpairedFile({
                 Leave in Receipts to review
               </Button>
             )}
+            <TakeOffButton fileName={file.name} onTakeOff={onTakeOff} />
           </div>
         </div>
       </div>

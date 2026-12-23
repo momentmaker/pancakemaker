@@ -4,6 +4,7 @@ import type { ChosenFile } from '../lib/receipt-queue'
 import type { ExpectedReceipt } from '../sync/ai-api'
 import { Button } from './Button'
 import { ExpenseName } from './ExpectedReceiptRow'
+import { TakeOffButton } from './TakeOffButton'
 import { UnpairedFile, type ExpenseChoice } from './UnpairedFile'
 
 const LIST = 'mt-2 divide-y divide-border-dim border-y border-border-dim'
@@ -28,18 +29,22 @@ function Section({ title, action, children }: SectionProps): ReactNode {
 
 interface UnpairedFilesProps {
   files: ChosenFile[]
+  pdfUrls: ReadonlyMap<number, string>
   choices: ExpenseChoice[]
   canLeave: boolean
   onChoose: (key: number, receipt: ExpectedReceipt) => void
   onLeave: (keys: number[]) => void
+  onTakeOff: (key: number) => void
 }
 
 export function UnpairedFiles({
   files,
+  pdfUrls,
   choices,
   canLeave,
   onChoose,
   onLeave,
+  onTakeOff,
 }: UnpairedFilesProps): ReactNode {
   const { list, focusItem } = useFocusItem(files.length, 'first')
   if (files.length === 0) return null
@@ -65,6 +70,7 @@ export function UnpairedFiles({
           <UnpairedFile
             key={key}
             file={file}
+            pdfUrl={pdfUrls.get(key)}
             problem={problem}
             choices={choices}
             canLeave={canLeave}
@@ -76,6 +82,10 @@ export function UnpairedFiles({
               focusItem(index)
               onLeave([key])
             }}
+            onTakeOff={() => {
+              focusItem(index)
+              onTakeOff(key)
+            }}
           />
         ))}
       </ul>
@@ -86,18 +96,19 @@ export function UnpairedFiles({
 interface FailedFileProps {
   item: ChosenFile
   onRetry: () => void
+  onTakeOff: () => void
 }
 
-function FailedFile({ item, onRetry }: FailedFileProps): ReactNode {
+function FailedFile({ item, onRetry, onTakeOff }: FailedFileProps): ReactNode {
   const nameId = useId()
   const { file, destination, problem } = item
   return (
     <li
       tabIndex={-1}
       aria-labelledby={nameId}
-      className="flex items-start justify-between gap-3 py-3 [overflow-wrap:anywhere] focus-visible:outline-neon-cyan"
+      className="flex flex-wrap items-start justify-between gap-3 py-3 [overflow-wrap:anywhere] focus-visible:outline-neon-cyan"
     >
-      <div className="min-w-0">
+      <div className="min-w-48 flex-1">
         <p id={nameId} className="text-sm text-text-primary">
           <bdi>{file.name}</bdi>
         </p>
@@ -111,14 +122,17 @@ function FailedFile({ item, onRetry }: FailedFileProps): ReactNode {
           )}
         </p>
       </div>
-      <Button
-        variant="secondary"
-        className="min-h-11 shrink-0"
-        aria-describedby={nameId}
-        onClick={onRetry}
-      >
-        Try again
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          className="min-h-11"
+          aria-describedby={nameId}
+          onClick={onRetry}
+        >
+          Try again
+        </Button>
+        <TakeOffButton fileName={file.name} onTakeOff={onTakeOff} />
+      </div>
     </li>
   )
 }
@@ -126,9 +140,10 @@ function FailedFile({ item, onRetry }: FailedFileProps): ReactNode {
 interface FailedFilesProps {
   files: ChosenFile[]
   onRetry: (keys: number[]) => void
+  onTakeOff: (key: number) => void
 }
 
-export function FailedFiles({ files, onRetry }: FailedFilesProps): ReactNode {
+export function FailedFiles({ files, onRetry, onTakeOff }: FailedFilesProps): ReactNode {
   const { list, focusItem } = useFocusItem(files.length, 'first')
   if (files.length === 0) return null
   return (
@@ -154,6 +169,10 @@ export function FailedFiles({ files, onRetry }: FailedFilesProps): ReactNode {
             onRetry={() => {
               focusItem(index)
               onRetry([item.key])
+            }}
+            onTakeOff={() => {
+              focusItem(index)
+              onTakeOff(item.key)
             }}
           />
         ))}

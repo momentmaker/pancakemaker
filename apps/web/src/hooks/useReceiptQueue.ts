@@ -11,6 +11,7 @@ import {
   sendAgain,
   settle,
   takenBy,
+  takeOff,
   type Destination,
   type QueueState,
 } from '../lib/receipt-queue.js'
@@ -19,10 +20,10 @@ import type { SendOutcome } from '../sync/send-expected-file.js'
 
 export type SendFile = (file: File, destination: Destination) => Promise<SendOutcome>
 
-export interface ReceiptQueue extends Pick<
-  QueueState,
-  'files' | 'finished' | 'added' | 'sentToTray' | 'leftInTray' | 'leftOut' | 'heldBy'
-> {
+export interface ReceiptQueue
+  extends
+    Pick<QueueState, 'files' | 'finished' | 'through' | 'leftOut' | 'heldBy'>,
+    ReturnType<typeof countThrough> {
   /** Null while nothing is on its way. */
   progress: { current: number; total: number } | null
   taken: ReadonlySet<string>
@@ -30,6 +31,7 @@ export interface ReceiptQueue extends Pick<
   add: (files: File[], waiting: ExpectedReceipt[]) => void
   choose: (key: number, expense: ExpectedReceipt) => void
   leave: (keys: number[]) => void
+  takeOff: (key: number) => void
   retry: (keys: number[]) => void
   resume: () => void
 }
@@ -79,7 +81,7 @@ export function useReceiptQueue(send: SendFile, onThrough: () => void): ReceiptQ
     // The run goes on after the person leaves the page, when the effect below has ended.
     const askWhileRunning = (event: BeforeUnloadEvent): void => askBeforeClosing(event)
     window.addEventListener('beforeunload', askWhileRunning)
-    const before = countThrough(newest.current)
+    const before = newest.current.through.length
     for (let item = nextToSend(newest.current); item; item = nextToSend(newest.current)) {
       const sending = item
       update((current) => markSending(current, sending))
@@ -90,7 +92,7 @@ export function useReceiptQueue(send: SendFile, onThrough: () => void): ReceiptQ
     isRunning.current = false
     window.removeEventListener('beforeunload', askWhileRunning)
     update((current) => ({ ...current, settled: 0 }))
-    if (countThrough(newest.current) > before) callbacks.current.onThrough()
+    if (newest.current.through.length > before) callbacks.current.onThrough()
   }, [trySending, update])
 
   const isBusy = state.files.some(isOnItsWay)
@@ -111,18 +113,18 @@ export function useReceiptQueue(send: SendFile, onThrough: () => void): ReceiptQ
       choose: (key: number, expense: ExpectedReceipt) =>
         change((current) => giveToExpense(current, key, expense)),
       leave: (keys: number[]) => change((current) => leaveInTray(current, keys)),
+      takeOff: (key: number) => update((current) => takeOff(current, key)),
       retry: (keys: number[]) => change((current) => sendAgain(current, keys)),
       resume: () => change((current) => ({ ...current, heldBy: null })),
     }
   }, [run, update])
 
-  const { files, finished, added, sentToTray, leftInTray, leftOut, heldBy } = state
+  const { files, finished, through, leftOut, heldBy } = state
   return {
     files,
     finished,
-    added,
-    sentToTray,
-    leftInTray,
+    through,
+    ...countThrough(state),
     leftOut,
     heldBy,
     progress: progressOf(state),

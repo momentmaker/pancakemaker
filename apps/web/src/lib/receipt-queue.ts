@@ -15,17 +15,23 @@ export interface ChosenFile {
   unanswered: string[]
 }
 
+export interface ThroughFile {
+  key: number
+  fileName: string
+  /** Where it was sent. */
+  destination: Destination
+  /** The server puts the file of a deleted expense in Receipts to review. */
+  place: 'expense' | 'tray'
+}
+
 export interface QueueState {
   files: ChosenFile[]
   /** The expected receipts that wait no more, which a list loaded earlier can still have. */
   finished: ReadonlySet<string>
   /** Files that went through, to know them when they’re chosen again. */
   sent: ReadonlySet<string>
-  added: number
-  /** Files of deleted expenses, which the server put in Receipts to review. */
-  sentToTray: number
-  /** Files that the person left there. */
-  leftInTray: number
+  /** In the order they went through. */
+  through: ThroughFile[]
   /** How many files of the last choice were here already. */
   leftOut: number
   /** Why files wait that would all fail now. */
@@ -39,9 +45,7 @@ export const EMPTY_QUEUE: QueueState = {
   files: [],
   finished: new Set(),
   sent: new Set(),
-  added: 0,
-  sentToTray: 0,
-  leftInTray: 0,
+  through: [],
   leftOut: 0,
   heldBy: null,
   settled: 0,
@@ -139,6 +143,14 @@ export function giveToExpense(
   }
 }
 
+/** Forgets a file without storing it. One that is on its way stays. */
+export function takeOff(state: QueueState, key: number): QueueState {
+  return {
+    ...state,
+    files: state.files.filter((item) => item.key !== key || !isUndecided(item)),
+  }
+}
+
 /** Works while the others are held, because the device keeps the file until it can send it. */
 export function leaveInTray(state: QueueState, keys: number[]): QueueState {
   return {
@@ -181,9 +193,19 @@ export function markSending(state: QueueState, item: ChosenFile): QueueState {
   return { ...state, files: replaceFile(state, { ...item, state: 'sending' }) }
 }
 
-/** How many files went through, wherever they ended up. */
-export const countThrough = ({ added, sentToTray, leftInTray }: QueueState): number =>
-  added + sentToTray + leftInTray
+interface ThroughCounts {
+  added: number
+  /** Files of deleted expenses, which the server put in Receipts to review. */
+  sentToTray: number
+  /** Files that the person left there. */
+  leftInTray: number
+}
+
+export function countThrough({ through }: QueueState): ThroughCounts {
+  const added = through.filter(({ place }) => place === 'expense').length
+  const leftInTray = through.filter(({ destination }) => destination === 'tray').length
+  return { added, leftInTray, sentToTray: through.length - added - leftInTray }
+}
 
 /** The file that the server has already can be this one, when its earlier answer got lost. */
 function readOutcome(item: ChosenFile, outcome: SendOutcome): SendOutcome {
@@ -212,9 +234,15 @@ export function settle(state: QueueState, sent: ChosenFile, answer: SendOutcome)
         files: state.files.filter(({ key }) => key !== item.key),
         finished,
         sent: new Set([...state.sent, toIdentity(item)]),
-        added: state.added + (outcome.place === 'expense' ? 1 : 0),
-        sentToTray: state.sentToTray + (outcome.place === 'tray' && expense ? 1 : 0),
-        leftInTray: state.leftInTray + (expense ? 0 : 1),
+        through: [
+          ...state.through,
+          {
+            key: item.key,
+            fileName: item.file.name,
+            destination: expense ?? 'tray',
+            place: outcome.place,
+          },
+        ],
         settled,
       }
     case 'failed':

@@ -628,6 +628,76 @@ describe('choosing for a file', () => {
   })
 })
 
+describe('what went through', () => {
+  it('names each file with where it went', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add(['tea.pdf', 'bread.pdf', 'photo.pdf'].map(file), ALL))
+    act(() => queue.current.leave([keyOf(queue, 'photo.pdf')]))
+
+    // #when
+    await sent[0].answer(ADDED)
+    await sent[1].answer(LEFT)
+    await sent[2].answer(LEFT)
+
+    // #then
+    expect(queue.current.through).toMatchObject([
+      { fileName: 'tea.pdf', destination: TEA, place: 'expense' },
+      { fileName: 'bread.pdf', destination: BREAD, place: 'tray' },
+      { fileName: 'photo.pdf', destination: 'tray', place: 'tray' },
+    ])
+  })
+})
+
+describe('taking a file off the page', () => {
+  it('forgets one without an expense and one that failed', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf'), file('photo.pdf')], ALL))
+    await sent[0].answer(FAILED)
+
+    // #when
+    act(() => queue.current.takeOff(keyOf(queue, 'tea.pdf')))
+    act(() => queue.current.takeOff(keyOf(queue, 'photo.pdf')))
+
+    // #then
+    expect(queue.current).toMatchObject({ files: [], through: [] })
+    expect(sentNames()).toEqual(['tea.pdf'])
+  })
+
+  it('leaves one that is sent, in line or held', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf'), file('bread.pdf')], ALL))
+    const takeOffAll = (): void =>
+      act(() => queue.current.files.forEach(({ key }) => queue.current.takeOff(key)))
+
+    // #when
+    takeOffAll()
+
+    // #then
+    expect(states(queue)).toEqual({ 'tea.pdf': 'sending', 'bread.pdf': 'waiting' })
+    await sent[0].answer(HELD)
+    takeOffAll()
+    expect(states(queue)).toEqual({ 'tea.pdf': 'waiting', 'bread.pdf': 'waiting' })
+  })
+
+  it('takes the same file again when it is chosen later', async () => {
+    // #given
+    const queue = startQueue()
+    const photo = file('photo.pdf')
+    act(() => queue.current.add([photo], ALL))
+    act(() => queue.current.takeOff(keyOf(queue, 'photo.pdf')))
+
+    // #when
+    act(() => queue.current.add([photo], ALL))
+
+    // #then
+    expect(states(queue)).toEqual({ 'photo.pdf': 'unpaired' })
+    expect(queue.current.leftOut).toBe(0)
+  })
+})
+
 describe('choosing the same files again', () => {
   it('leaves out those that were added or are here already', async () => {
     // #given

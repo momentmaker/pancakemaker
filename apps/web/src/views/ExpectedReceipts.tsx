@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { formatAdded } from '@pancakemaker/ledger/format'
+import { AddedFiles } from '../components/AddedFiles'
 import { FailedFiles, UnpairedFiles } from '../components/ChosenFiles'
 import { ExpectedReceiptRow } from '../components/ExpectedReceiptRow'
 import { LoadButton } from '../components/LoadButton'
@@ -9,6 +10,7 @@ import { ReceiptQueueStatus } from '../components/ReceiptQueueStatus'
 import { useAskAi } from '../hooks/useAskAi'
 import { useExpectedReceipts } from '../hooks/useExpectedReceipts'
 import { useKeepFocus } from '../hooks/useKeepFocus'
+import { usePdfUrls } from '../hooks/usePdfUrls'
 import { useReceiptQueue, type ReceiptQueue, type SendFile } from '../hooks/useReceiptQueue'
 import { useReceipts } from '../hooks/useReceipts'
 import { useSignedInEmail } from '../hooks/useSignedInEmail'
@@ -116,6 +118,7 @@ function SignedInExpectedReceipts({
   const { loaded, problem, load, isClosed } = useExpectedReceipts(batchId, ask)
   const storeFile = useReceipts()?.storeFile
   const queue = useReceiptQueue(sendFile, () => void forceSync())
+  const pdfUrls = usePdfUrls(queue.files)
   useKeepFocus()
 
   async function leaveInTray(file: File): Promise<SendOutcome> {
@@ -153,6 +156,12 @@ function SignedInExpectedReceipts({
   const listed = loaded === 'none' ? [] : loaded.waiting
   const waiting = listed.filter(({ id }) => !queue.finished.has(id))
   const lookalikes = findLookalikes(listed)
+  const undone = loaded === 'none' ? 'none' : whatWasUndone(loaded.batch)
+  // An undo doesn’t touch what the person left for review.
+  const stillAdded =
+    undone === 'none'
+      ? queue.through
+      : queue.through.filter(({ destination }) => destination === 'tray')
   const choices = waiting
     .filter(({ id }) => !queue.taken.has(id))
     .map((receipt) => ({ receipt, withReading: needsReading(receipt, lookalikes) }))
@@ -182,21 +191,22 @@ function SignedInExpectedReceipts({
       )}
       {loaded === 'none' && <NothingHere email={email} />}
       {loaded !== 'none' && waiting.length === 0 && <NoLongerWaiting batch={loaded.batch} />}
-      <ReceiptQueueStatus
-        queue={queue}
-        undone={loaded === 'none' ? 'none' : whatWasUndone(loaded.batch)}
-      />
+      <ReceiptQueueStatus queue={queue} undone={undone} />
       <UnpairedFiles
         files={queue.files.filter(({ state }) => state === 'unpaired')}
+        pdfUrls={pdfUrls}
         choices={choices}
         canLeave={storeFile !== undefined}
         onChoose={queue.choose}
         onLeave={queue.leave}
+        onTakeOff={queue.takeOff}
       />
       <FailedFiles
         files={queue.files.filter(({ state }) => state === 'failed')}
         onRetry={queue.retry}
+        onTakeOff={queue.takeOff}
       />
+      <AddedFiles files={stillAdded} />
       {waiting.length > 0 && (
         <WaitingList waiting={waiting} lookalikes={lookalikes} queue={queue} />
       )}

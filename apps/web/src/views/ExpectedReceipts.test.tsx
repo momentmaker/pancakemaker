@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import type { ReactNode } from 'react'
 import { Link, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import { ExpenseEditorProvider } from '../hooks/useExpenseEditor.js'
 import { ReceiptsProvider } from '../hooks/useReceipts.js'
 import type { AiBatch, ExpectedReceipt } from '../sync/ai-api.js'
 import { clearToken, clearUserEmail, storeToken, storeUserEmail } from '../sync/api-client.js'
@@ -159,7 +161,9 @@ function renderPage(options = {}): void {
           path="/receipts/from-ai/:batch"
           element={
             <ReceiptsProvider>
-              <ExpectedReceipts />
+              <ExpenseEditorProvider>
+                <ExpectedReceipts />
+              </ExpenseEditorProvider>
             </ReceiptsProvider>
           }
         />
@@ -203,6 +207,9 @@ const waitingList = (): HTMLElement => screen.getByRole('list', { name: 'Waiting
 const unpairedList = (): HTMLElement =>
   screen.getByRole('list', { name: 'Choose the expense for each file' })
 const failedList = (): HTMLElement => screen.getByRole('list', { name: 'Not added' })
+const addedList = (): HTMLElement => screen.getByRole('list', { name: 'Added on this visit' })
+const queryAddedList = (): HTMLElement | null =>
+  screen.queryByRole('list', { name: 'Added on this visit' })
 
 const pick = (name: string, id: string): void => {
   fireEvent.change(screen.getByRole('combobox', { name: `Expense for ${name}` }), {
@@ -649,6 +656,215 @@ describe('a file without a pair', () => {
   })
 })
 
+describe('where the files went', () => {
+  it('shows each file with the name, date and amount of its expense', async () => {
+    // #given
+    await openPage(
+      expected('tea', 'tea.pdf', { description: 'Green tea', amount: '6.20', date: '2026-12-14' }),
+      expected('bread', 'bread.pdf'),
+    )
+    expect(queryAddedList()).toBeNull()
+
+    // #when
+    await chooseFiles(pdf('TEA.pdf'))
+    await screen.findByText(/1 receipt was added/)
+
+    // #then
+    const row = within(addedList()).getByRole('listitem')
+    for (const text of ['TEA.pdf', 'Green tea', 'Dec 14, 2026', '$6.20']) {
+      expect(row).toHaveTextContent(text)
+    }
+  })
+
+  it('shows the files in Receipts to review too', async () => {
+    // #given
+    server.files = { gone: json({ status: 'in_tray' }) }
+    await openPage(expected('gone', 'gone.pdf', null), expected('tea', 'tea.pdf'))
+    await chooseFiles(pdf('gone.pdf'), pdf('scan.pdf'))
+    await screen.findByText(/1 file is in Receipts to review/)
+
+    // #when
+    await press('Leave in Receipts to review')
+    await screen.findByText(/2 files are in Receipts to review/)
+
+    // #then
+    const [gone, scan] = within(addedList()).getAllByRole('listitem')
+    expect(gone).toHaveTextContent('Receipts to review')
+    expect(gone).toHaveTextContent('gone.pdf')
+    expect(gone).toHaveTextContent('Its expense was deleted.')
+    expect(scan).toHaveTextContent('scan.pdf')
+    expect(scan).not.toHaveTextContent('Its expense was deleted.')
+  })
+
+  it('opens the expense once its receipt was synced, so that it can be put right', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const [panel] = await db.query<{ id: string }>('SELECT id FROM panels WHERE route_id = ?', [
+      state.personalRouteId,
+    ])
+    const [category] = await db.query<{ id: string }>(
+      'SELECT id FROM categories WHERE route_id = ?',
+      [state.personalRouteId],
+    )
+    const expense = await saveNewExpense(db, state.userId, {
+      panelId: panel.id,
+      categoryId: category.id,
+      amount: 450,
+      currency: 'USD',
+      date: '2026-12-10',
+      description: 'Green tea',
+    })
+    const now = new Date().toISOString()
+    const receipt = {
+      id: 'tea',
+      expense_key: expense.id,
+      content_type: 'application/pdf',
+      byte_size: 1,
+      created_at: now,
+      updated_at: now,
+    }
+    server.files.tea = () => {
+      server.sync.entries.push({
+        id: 'entry-1',
+        table_name: 'receipts',
+        record_id: 'tea',
+        action: 'create',
+        payload: JSON.stringify(receipt),
+        local_timestamp: now,
+        server_timestamp: new Date().toISOString(),
+      })
+      return received()
+    }
+    await openPage(expected('tea', 'tea.pdf', { description: 'Green tea' }))
+
+    // #when
+    await chooseFiles(pdf('tea.pdf'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Green tea' }))
+
+    // #then
+    // jsdom doesn’t show dialogs.
+    const remove = await screen.findByRole('button', { name: 'Remove receipt', hidden: true })
+    expect(remove.closest('dialog')).toBeInTheDocument()
+  })
+})
+
+describe('taking a file off the page', () => {
+  it('forgets a file without an expense, and says so with its name', async () => {
+    // #given
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('scan 1.pdf'), pdf('scan 2.pdf'))
+
+    // #when
+    await press('Take off without adding: scan 1.pdf')
+
+    // #then
+    expect(within(unpairedList()).getByRole('listitem')).toHaveTextContent('scan 2.pdf')
+    expect(within(unpairedList()).getByRole('listitem')).toHaveFocus()
+    expect(server).toMatchObject({ sent: [], stored: 0 })
+    expect(queryAddedList()).toBeNull()
+  })
+
+  it('forgets a file that failed, then moves focus to the heading', async () => {
+    // #given
+    server.files = { tea: refused('wrong_type', 415) }
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('tea.pdf'))
+    await screen.findByText('1 file wasn’t added.')
+
+    // #when
+    await press('Take off without adding: tea.pdf', failedList())
+
+    // #then
+    expect(screen.queryByRole('list', { name: 'Not added' })).toBeNull()
+    expect(sentTo()).toEqual(['tea'])
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
+  it('works when nothing is waiting any more', async () => {
+    // #given
+    await openPage(expected('tea', 'tea.pdf'))
+    await chooseFiles(pdf('tea.pdf'), pdf('scan.pdf'))
+    await screen.findByText('Nothing is waiting any more.')
+
+    // #when
+    await press('Take off without adding: scan.pdf')
+
+    // #then
+    expect(screen.queryByText('scan.pdf')).not.toBeInTheDocument()
+    expect(addedList()).toHaveTextContent('tea.pdf')
+  })
+})
+
+describe('a PDF without a pair', () => {
+  const pdfLink = (name: string): HTMLElement =>
+    screen.getByRole('link', { name: `Open PDF: ${name}` })
+  const revoked = (): string[] =>
+    vi.mocked(URL.revokeObjectURL).mock.calls.map(([url]) => url as string)
+
+  it('opens in a new tab, always as a PDF', async () => {
+    // #given
+    await openPage(...waitFor3)
+
+    // #when
+    await chooseFiles(file('scan.pdf', 'text/html'))
+
+    // #then
+    expect(pdfLink('scan.pdf')).toHaveAttribute('href', 'blob:photo-1')
+    expect(pdfLink('scan.pdf')).toHaveAttribute('target', '_blank')
+    expect(pdfLink('scan.pdf')).toHaveAttribute('rel', 'noopener noreferrer')
+    const [[blob]] = vi.mocked(URL.createObjectURL).mock.calls
+    expect(blob).toMatchObject({ type: 'application/pdf' })
+  })
+
+  it('stays open while its file is sent, and is released once it was added', async () => {
+    // #given
+    const answer = held()
+    server.files = { tea: answer.answer }
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('scan.pdf'))
+    const url = pdfLink('scan.pdf').getAttribute('href')
+
+    // #when
+    pick('scan.pdf', 'tea')
+    await press('Add')
+    expect(revoked()).toEqual([])
+    await answer.release()
+    await screen.findByText(/1 receipt was added/)
+
+    // #then
+    expect(revoked()).toEqual([url])
+  })
+
+  it('is released when its file is taken off', async () => {
+    // #given
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('scan 1.pdf'), pdf('scan 2.pdf'))
+    const url = pdfLink('scan 1.pdf').getAttribute('href')
+
+    // #when
+    await press('Take off without adding: scan 1.pdf')
+
+    // #then
+    expect(revoked()).toEqual([url])
+  })
+
+  it('is released when the person leaves the page', async () => {
+    // #given
+    server.list = listing(...waitFor3)
+    renderPage({ reactStrictMode: true })
+    await screen.findByRole('list', { name: 'Waiting for a file' })
+    await chooseFiles(pdf('scan.pdf'))
+
+    // #when
+    await follow('Leave this page')
+
+    // #then
+    const created = vi.mocked(URL.createObjectURL).mock.results.map(({ value }) => value as string)
+    expect(created.length).toBeGreaterThan(0)
+    expect(revoked()).toEqual(created)
+  })
+})
+
 describe('the picture of a photo', () => {
   const photo = (name: string): File => file(name, 'image/jpeg')
 
@@ -703,7 +919,7 @@ describe('the picture of a photo', () => {
 
     // #when
     await press('Leave in Receipts to review')
-    await waitFor(() => expect(screen.queryByText('image.jpg')).not.toBeInTheDocument())
+    await waitFor(() => expect(addedList()).toHaveTextContent('image.jpg'))
 
     // #then
     const created = vi.mocked(URL.createObjectURL).mock.results.map(({ value }) => value as string)
@@ -1115,6 +1331,7 @@ describe('when there is nothing to do here', () => {
 
     // #then
     expect(await screen.findByText(/This batch was undone/)).toBeInTheDocument()
+    expect(queryAddedList()).toBeNull()
     expect(screen.queryByText(/was added/)).not.toBeInTheDocument()
     expect(screen.queryByText(/in Receipts to review/)).not.toBeInTheDocument()
   })

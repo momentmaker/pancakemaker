@@ -28,6 +28,9 @@ export class ReceiptFileError extends Error {
   }
 }
 
+export const isPdf = ({ name, type }: File): boolean =>
+  type === 'application/pdf' || /\.pdf$/i.test(name)
+
 function readBytes(blob: Blob): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -98,8 +101,7 @@ export async function prepareReceiptFile(
   decode: DecodeImage = decodeInBrowser,
 ): Promise<PreparedReceipt> {
   if (file.size === 0) throw new ReceiptFileError('This file is empty')
-  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
-  if (!isPdf) return shrink(file, decode)
+  if (!isPdf(file)) return shrink(file, decode)
   if (file.size > MAX_RECEIPT_BYTES) throw new ReceiptFileError('PDFs can be up to 5 MB')
   return { bytes: await readBytes(file), contentType: 'application/pdf' }
 }
