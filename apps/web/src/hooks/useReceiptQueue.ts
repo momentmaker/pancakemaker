@@ -1,8 +1,10 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   addFiles,
+  countThrough,
   EMPTY_QUEUE,
   giveToExpense,
+  isOnItsWay,
   leaveInTray,
   markSending,
   nextToSend,
@@ -39,6 +41,9 @@ function progressOf({ files, heldBy, settled }: QueueState): ReceiptQueue['progr
   return { current: settled + 1, total: settled + files.filter(isLeft).length }
 }
 
+// Closing the tab forgets the files that are still to be sent.
+const askBeforeClosing = (event: BeforeUnloadEvent): void => event.preventDefault()
+
 /**
  * Sends the chosen files one at a time. `onThrough` runs once when no file is left to send, if
  * any was added.
@@ -71,19 +76,29 @@ export function useReceiptQueue(send: SendFile, onThrough: () => void): ReceiptQ
   const run = useCallback(async (): Promise<void> => {
     if (isRunning.current) return
     isRunning.current = true
-    let hasAdded = false
+    // The run goes on after the person leaves the page, when the effect below has ended.
+    const askWhileRunning = (event: BeforeUnloadEvent): void => askBeforeClosing(event)
+    window.addEventListener('beforeunload', askWhileRunning)
+    const before = countThrough(newest.current)
     for (let item = nextToSend(newest.current); item; item = nextToSend(newest.current)) {
       const sending = item
       update((current) => markSending(current, sending))
       const outcome = await trySending(sending.file, sending.destination)
       update((current) => settle(current, sending, outcome))
-      if (outcome.kind === 'added') hasAdded = true
       if (outcome.kind === 'stopped') break
     }
     isRunning.current = false
+    window.removeEventListener('beforeunload', askWhileRunning)
     update((current) => ({ ...current, settled: 0 }))
-    if (hasAdded) callbacks.current.onThrough()
+    if (countThrough(newest.current) > before) callbacks.current.onThrough()
   }, [trySending, update])
+
+  const isBusy = state.files.some(isOnItsWay)
+  useEffect(() => {
+    if (!isBusy) return
+    window.addEventListener('beforeunload', askBeforeClosing)
+    return () => window.removeEventListener('beforeunload', askBeforeClosing)
+  }, [isBusy])
 
   const actions = useMemo(() => {
     const change = (next: (current: QueueState) => QueueState): void => {

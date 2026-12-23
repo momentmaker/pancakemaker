@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExpectedReceipt } from '../sync/ai-api.js'
 import type { SendOutcome } from '../sync/send-expected-file.js'
 import { useReceiptQueue, type ReceiptQueue } from './useReceiptQueue.js'
@@ -11,7 +11,14 @@ const expected = (id: string, file_name = `${id}.pdf`): ExpectedReceipt => ({
   date: null,
   total: null,
   currency: null,
-  expense: null,
+  expense: {
+    date: '2026-12-10',
+    amount: '4.50',
+    currency: 'USD',
+    description: id,
+    category: 'Food',
+    receipts: 0,
+  },
 })
 
 let lastSize = 0
@@ -21,7 +28,13 @@ const file = (name: string): File => new File(['x'.repeat(++lastSize)], name)
 const ADDED: SendOutcome = { kind: 'added', place: 'expense' }
 const LEFT: SendOutcome = { kind: 'added', place: 'tray' }
 const FAILED: SendOutcome = { kind: 'failed', problem: 'Try again.' }
-const HELD: SendOutcome = { kind: 'held', problem: 'The connection was lost.' }
+const BROKEN: SendOutcome = { ...FAILED, mayHaveArrived: true }
+const RECEIVED_BEFORE: SendOutcome = { kind: 'already_received' }
+const HELD: SendOutcome = {
+  kind: 'held',
+  problem: 'The connection was lost.',
+  mayHaveArrived: true,
+}
 
 interface Sent {
   name: string
@@ -32,7 +45,7 @@ interface Sent {
 let sent: Sent[]
 const onThrough = vi.fn()
 
-function startQueue(): { current: ReceiptQueue } {
+function startQueue(options = {}): { current: ReceiptQueue } {
   const send = (sentFile: File, destination: ExpectedReceipt | 'tray'): Promise<SendOutcome> =>
     new Promise((resolve) => {
       sent.push({
@@ -41,8 +54,12 @@ function startQueue(): { current: ReceiptQueue } {
         answer: (outcome) => act(async () => resolve(outcome)),
       })
     })
-  return renderHook(() => useReceiptQueue(send, onThrough)).result
+  const { result, unmount } = renderHook(() => useReceiptQueue(send, onThrough), options)
+  leavePage = unmount
+  return result
 }
+
+let leavePage: () => void
 
 const sentNames = (): string[] => sent.map(({ name }) => name)
 
@@ -60,6 +77,11 @@ const ALL = [TEA, BREAD, BOOKS]
 beforeEach(() => {
   sent = []
   onThrough.mockClear()
+})
+
+// A run left without an answer would go on asking before the tab closes.
+afterEach(async () => {
+  for (const { answer } of sent) await answer({ kind: 'stopped' })
 })
 
 describe('useReceiptQueue', () => {
@@ -187,6 +209,134 @@ describe('useReceiptQueue', () => {
     // #then
     expect(states(queue)).toEqual({ 'tea.pdf': 'failed' })
     expect(queue.current.added).toBe(1)
+  })
+})
+
+describe('under StrictMode', () => {
+  it('sends, counts and reports each file once', async () => {
+    // #given
+    const queue = startQueue({ reactStrictMode: true })
+
+    // #when
+    act(() => queue.current.add([file('tea.pdf'), file('bread.pdf')], ALL))
+    await sent[0].answer(ADDED)
+    await sent[1].answer(ADDED)
+
+    // #then
+    expect(sentNames()).toEqual(['tea.pdf', 'bread.pdf'])
+    expect(queue.current).toMatchObject({ added: 2, files: [] })
+    expect(onThrough).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('closing the tab', () => {
+  const isAskedFirst = (): boolean =>
+    !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+  it('asks first while files are sent, in line or held', async () => {
+    // #given
+    const queue = startQueue()
+    expect(isAskedFirst()).toBe(false)
+
+    // #when
+    act(() => queue.current.add([file('tea.pdf'), file('bread.pdf')], ALL))
+
+    // #then
+    expect(isAskedFirst()).toBe(true)
+    await sent[0].answer(HELD)
+    expect(isAskedFirst()).toBe(true)
+  })
+
+  it('still asks after the person left the page, until the files are through', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf'), file('bread.pdf')], ALL))
+
+    // #when
+    leavePage()
+
+    // #then
+    expect(isAskedFirst()).toBe(true)
+    await sent[0].answer(ADDED)
+    await sent[1].answer(ADDED)
+    expect(isAskedFirst()).toBe(false)
+  })
+
+  it('doesn’t ask for files that are added, failed or without an expense', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf'), file('bread.pdf'), file('photo.pdf')], ALL))
+
+    // #when
+    await sent[0].answer(ADDED)
+    await sent[1].answer(FAILED)
+
+    // #then
+    expect(states(queue)).toEqual({ 'bread.pdf': 'failed', 'photo.pdf': 'unpaired' })
+    expect(isAskedFirst()).toBe(false)
+  })
+})
+
+describe('when the server has a file for the expense already', () => {
+  it.each([
+    ['the connection was lost', HELD],
+    ['the server broke', BROKEN],
+  ])('counts it as this file when it was sent before and %s', async (_, unclear) => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf')], ALL))
+    await sent[0].answer(unclear)
+
+    // #when
+    act(() => {
+      queue.current.retry([keyOf(queue, 'tea.pdf')])
+      queue.current.resume()
+    })
+    await sent[1].answer(RECEIVED_BEFORE)
+
+    // #then
+    expect(queue.current).toMatchObject({ added: 1, files: [] })
+    expect(onThrough).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['the first time', []],
+    ['after a clear refusal', [FAILED]],
+  ])('keeps the file on the page when it was sent %s', async (_, earlier) => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf')], ALL))
+    for (const outcome of earlier) {
+      await sent[0].answer(outcome)
+      act(() => queue.current.retry([keyOf(queue, 'tea.pdf')]))
+    }
+
+    // #when
+    await sent[earlier.length].answer(RECEIVED_BEFORE)
+
+    // #then
+    expect(queue.current.added).toBe(0)
+    expect(states(queue)).toEqual({ 'tea.pdf': 'unpaired' })
+    expect(queue.current.files[0].problem).toBe('Another file arrived for this expense already.')
+    expect(queue.current.finished).toEqual(new Set(['tea']))
+  })
+
+  it('doesn’t count a file that was sent to another expense before', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('tea.pdf')], ALL))
+    await sent[0].answer(BROKEN)
+    act(() => queue.current.add([file('TEA.pdf')], ALL))
+    act(() => queue.current.choose(keyOf(queue, 'TEA.pdf'), TEA))
+    await sent[1].answer(ADDED)
+
+    // #when
+    act(() => queue.current.choose(keyOf(queue, 'tea.pdf'), BREAD))
+    await sent[2].answer(RECEIVED_BEFORE)
+
+    // #then
+    expect(queue.current.added).toBe(1)
+    expect(states(queue)).toEqual({ 'tea.pdf': 'unpaired' })
   })
 })
 
@@ -332,9 +482,43 @@ describe('choosing for a file', () => {
 
     // #then
     expect(states(queue)).toEqual({ 'tea.pdf': 'unpaired', 'image.jpg': 'sending' })
+    expect(queue.current.files[0].problem).toBe('Its expense got another file.')
   })
 
-  it('replaces a failed file with a new one of the same name', async () => {
+  it('asks again about a failed file when one with the right name comes for its expense', async () => {
+    // #given
+    const queue = startQueue()
+    act(() => queue.current.add([file('image.jpg')], ALL))
+    act(() => queue.current.choose(keyOf(queue, 'image.jpg'), TEA))
+    await sent[0].answer(FAILED)
+
+    // #when
+    act(() => queue.current.add([file('tea.pdf')], ALL))
+
+    // #then
+    expect(states(queue)).toEqual({ 'image.jpg': 'unpaired', 'tea.pdf': 'sending' })
+    expect(queue.current.files[0].problem).toBe('Its expense got another file.')
+  })
+
+  it('leaves the choice to the person when a file without an expense has the same name', () => {
+    // #given
+    const queue = startQueue()
+    const photo = expected('photo', 'image.jpg')
+    act(() => queue.current.add([file('image.jpg'), file('image.jpg')], [photo]))
+
+    // #when
+    act(() => queue.current.add([file('image.jpg')], [photo]))
+
+    // #then
+    expect(queue.current.files.map(({ state }) => state)).toEqual([
+      'unpaired',
+      'unpaired',
+      'unpaired',
+    ])
+    expect(sent).toEqual([])
+  })
+
+  it('leaves the choice to the person when a failed file has the same name', async () => {
     // #given
     const queue = startQueue()
     const photo = expected('photo', 'IMG_1.heic')
@@ -345,7 +529,8 @@ describe('choosing for a file', () => {
     act(() => queue.current.add([file('IMG_1.jpg')], [photo]))
 
     // #then
-    expect(states(queue)).toEqual({ 'IMG_1.jpg': 'sending' })
+    expect(states(queue)).toEqual({ 'IMG_1.HEIC': 'failed', 'IMG_1.jpg': 'unpaired' })
+    expect(sentNames()).toEqual(['IMG_1.HEIC'])
   })
 
   it('asks about a file whose expense waits no more', async () => {
@@ -379,7 +564,7 @@ describe('choosing the same files again', () => {
     expect(queue.current.leftOut).toBe(2)
   })
 
-  it('tries a failed one again', async () => {
+  it('leaves out a failed one, which has its own way to try again', async () => {
     // #given
     const queue = startQueue()
     const tea = file('tea.pdf')
@@ -390,7 +575,27 @@ describe('choosing the same files again', () => {
     act(() => queue.current.add([tea], ALL))
 
     // #then
-    expect(states(queue)).toEqual({ 'tea.pdf': 'sending' })
-    expect(queue.current.leftOut).toBe(0)
+    expect(states(queue)).toEqual({ 'tea.pdf': 'failed' })
+    expect(queue.current.leftOut).toBe(1)
+  })
+
+  it('takes one file for two expenses', async () => {
+    // #given
+    const queue = startQueue()
+    const halves = [expected('one', 'shop.pdf'), expected('two', 'shop.pdf')]
+    const shop = file('shop.pdf')
+    act(() => queue.current.add([shop], halves))
+    act(() => queue.current.choose(keyOf(queue, 'shop.pdf'), halves[0]))
+    await sent[0].answer(ADDED)
+
+    // #when
+    act(() => queue.current.add([shop], halves))
+
+    // #then
+    expect(states(queue)).toEqual({ 'shop.pdf': 'unpaired' })
+    act(() => queue.current.choose(keyOf(queue, 'shop.pdf'), halves[1]))
+    await sent[1].answer(ADDED)
+    expect(sent.map(({ to }) => to)).toEqual(['one', 'two'])
+    expect(queue.current).toMatchObject({ added: 2, leftOut: 0 })
   })
 })

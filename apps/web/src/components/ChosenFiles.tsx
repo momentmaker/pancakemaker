@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react'
-import { useFocusNextFile } from '../hooks/useFocusNextFile'
+import { useId, type ReactNode } from 'react'
+import { useFocusItem } from '../hooks/useFocusItem'
 import type { ChosenFile } from '../lib/receipt-queue'
 import type { ExpectedReceipt } from '../sync/ai-api'
 import { Button } from './Button'
-import { FailedFile } from './FailedFile'
+import { ExpenseName } from './ExpectedReceiptRow'
 import { UnpairedFile, type ExpenseChoice } from './UnpairedFile'
 
 const LIST = 'mt-2 divide-y divide-border-dim border-y border-border-dim'
@@ -41,7 +41,7 @@ export function UnpairedFiles({
   onChoose,
   onLeave,
 }: UnpairedFilesProps): ReactNode {
-  const { list, focusAfter } = useFocusNextFile(files.length)
+  const { list, focusItem } = useFocusItem(files.length)
   if (files.length === 0) return null
   const title = choices.length > 0 ? 'Choose the expense for each file' : 'Files without an expense'
   return (
@@ -69,11 +69,11 @@ export function UnpairedFiles({
             choices={choices}
             canLeave={canLeave}
             onChoose={(receipt) => {
-              focusAfter(index)
+              focusItem(index)
               onChoose(key, receipt)
             }}
             onLeave={() => {
-              focusAfter(index)
+              focusItem(index)
               onLeave([key])
             }}
           />
@@ -83,13 +83,53 @@ export function UnpairedFiles({
   )
 }
 
+interface FailedFileProps {
+  item: ChosenFile
+  onRetry: () => void
+}
+
+function FailedFile({ item, onRetry }: FailedFileProps): ReactNode {
+  const nameId = useId()
+  const { file, destination, problem } = item
+  return (
+    <li
+      tabIndex={-1}
+      aria-labelledby={nameId}
+      className="flex items-start justify-between gap-3 py-3 [overflow-wrap:anywhere] focus-visible:outline-neon-cyan"
+    >
+      <div className="min-w-0">
+        <p id={nameId} className="text-sm text-text-primary">
+          <bdi>{file.name}</bdi>
+        </p>
+        <p className="mt-1 text-xs text-red-400">{problem}</p>
+        <p className="mt-1 text-xs text-text-secondary">
+          For{' '}
+          {destination && destination !== 'tray' ? (
+            <ExpenseName expense={destination.expense} />
+          ) : (
+            'Receipts to review'
+          )}
+        </p>
+      </div>
+      <Button
+        variant="secondary"
+        className="min-h-11 shrink-0"
+        aria-describedby={nameId}
+        onClick={onRetry}
+      >
+        Try again
+      </Button>
+    </li>
+  )
+}
+
 interface FailedFilesProps {
   files: ChosenFile[]
   onRetry: (keys: number[]) => void
 }
 
 export function FailedFiles({ files, onRetry }: FailedFilesProps): ReactNode {
-  const { list, focusAfter } = useFocusNextFile(files.length)
+  const { list, focusItem } = useFocusItem(files.length)
   if (files.length === 0) return null
   return (
     <Section
@@ -112,7 +152,7 @@ export function FailedFiles({ files, onRetry }: FailedFilesProps): ReactNode {
             key={item.key}
             item={item}
             onRetry={() => {
-              focusAfter(index)
+              focusItem(index)
               onRetry([item.key])
             }}
           />

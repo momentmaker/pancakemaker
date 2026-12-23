@@ -72,8 +72,8 @@ describe('sendExpectedFile', () => {
     expect(await sendExpectedFile(ask, 'expected-1', pdf)).toEqual({ kind: 'added', place })
   })
 
-  it('counts a file that was received before as added', async () => {
-    expect(await refusal('already_received', 409)).toEqual({ kind: 'added', place: 'expense' })
+  it('says when a file arrived before', async () => {
+    expect(await refusal('already_received', 409)).toEqual({ kind: 'already_received' })
   })
 
   it('says when the expense waits no more', async () => {
@@ -83,8 +83,7 @@ describe('sendExpectedFile', () => {
   it.each([
     ['too_large', 413, 'This file is too large'],
     ['wrong_type', 415, 'Use a JPEG, PNG, WebP or PDF file'],
-    [undefined, 503, 'Try again'],
-    [undefined, 500, 'Try again'],
+    [undefined, 400, 'The server couldn’t add this file. Try again.'],
   ])('fails only this file on %s %i', async (code, status, text) => {
     expect(await refusal(code, status)).toEqual({
       kind: 'failed',
@@ -93,6 +92,15 @@ describe('sendExpectedFile', () => {
   })
 
   it.each([
+    ['busy', 503, 'Your devices were syncing at the same time. Try again.'],
+    [undefined, 503, 'The server couldn’t add this file. Try again.'],
+    [undefined, 500, 'The server couldn’t add this file. Try again.'],
+  ])('can’t tell whether the file arrived on %s %i', async (code, status, problem) => {
+    expect(await refusal(code, status)).toEqual({ kind: 'failed', problem, mayHaveArrived: true })
+  })
+
+  it.each([
+    ['receipts_off', 404, 'This server doesn’t keep receipts.'],
     [undefined, 401, 'sign-in wasn’t accepted'],
     ['storage_full', 413, 'Receipt storage is full. 10 MB of 10 MB is used. Try again'],
   ])('holds the other files too on %s %i', async (code, status, text) => {
@@ -112,6 +120,7 @@ describe('sendExpectedFile', () => {
     expect(await sendExpectedFile(ask, 'expected-1', pdf)).toEqual({
       kind: 'held',
       problem: expect.stringContaining('Check your internet connection'),
+      mayHaveArrived: true,
     })
   })
 

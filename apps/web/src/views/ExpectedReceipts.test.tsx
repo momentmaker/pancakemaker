@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { Route, Routes } from 'react-router-dom'
+import { Link, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReceiptsProvider } from '../hooks/useReceipts.js'
 import type { AiBatch, ExpectedReceipt } from '../sync/ai-api.js'
@@ -93,6 +93,8 @@ interface FakeServer {
   files: Record<string, Answer>
   sent: { id: string; bytes: number; type: string }[]
   lists: number
+  /** The answer to a file for Receipts to review. */
+  store: Answer
   stored: number
   scans: number
   sync: FakeSyncServer
@@ -108,6 +110,7 @@ function installServer(): FakeServer {
     files: {},
     sent: [],
     lists: 0,
+    store: json({ ok: true }),
     stored: 0,
     scans: 0,
     sync,
@@ -129,7 +132,7 @@ function installServer(): FakeServer {
     if (pathname.endsWith('/scan')) fake.scans++
     if (pathname.startsWith('/receipts/') && init?.method === 'PUT') {
       fake.stored++
-      return new Response('{"ok":true}')
+      return fake.store()
     }
     return syncFetch(input, init)
   })
@@ -160,7 +163,10 @@ function renderPage(options = {}): void {
             </ReceiptsProvider>
           }
         />
+        <Route path="/elsewhere" element={<p>Another page</p>} />
       </Routes>
+      <Link to="/receipts/from-ai/batch-2">Another batch</Link>
+      <Link to="/elsewhere">Leave this page</Link>
       <SyncProbe />
     </>,
     '/receipts/from-ai/batch-1',
@@ -184,6 +190,12 @@ async function chooseFiles(...files: File[]): Promise<void> {
 }
 
 const settled = (ms = 0): Promise<void> => act(() => new Promise((done) => setTimeout(done, ms)))
+
+async function follow(name: string): Promise<void> {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('link', { name }))
+  })
+}
 
 const sentTo = (): string[] => server.sent.map(({ id }) => id)
 
@@ -301,6 +313,30 @@ describe('the list of what is waiting', () => {
 
     // #then
     expect(within(waitingList()).getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+})
+
+describe('loading the list again', () => {
+  it('says when the list on screen may be old, and loads it on request', async () => {
+    // #given
+    await openPage(...waitFor3)
+    server.list = offline
+    await act(async () => {
+      fireEvent(document, new Event('visibilitychange'))
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This list may be out of date. Check your internet connection, then try again.',
+    )
+    expect(within(waitingList()).getAllByRole('listitem')).toHaveLength(3)
+
+    // #when
+    server.list = listing(...waitFor3.slice(1))
+    await press('Try again')
+
+    // #then
+    expect(within(waitingList()).getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
   })
 })
@@ -428,6 +464,35 @@ describe('dropping files', () => {
     expect(fireEvent.dragOver(document.body, { dataTransfer: { types: ['text/plain'] } })).toBe(
       true,
     )
+  })
+
+  it('keeps the browser from opening a file dropped after the last one was added', async () => {
+    // #given
+    await openPage(expected('tea', 'tea.pdf'))
+    await chooseFiles(pdf('tea.pdf'), pdf('scan 1.pdf'))
+    await screen.findByText('Nothing is waiting any more.')
+    const dataTransfer = { types: ['Files'], files: [], items: [] }
+    expect(fireEvent.dragOver(document.body, { dataTransfer })).toBe(false)
+
+    // #when
+    await drop([pdf('scan 2.pdf')])
+
+    // #then
+    const left = screen.getByRole('list', { name: 'Files without an expense' })
+    expect(within(left).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('no longer speaks of a folder once files are chosen', async () => {
+    // #given
+    await openPage(...waitFor3)
+    await drop([file('receipts')], [folder])
+    expect(screen.getByText(/Open the folder/)).toBeInTheDocument()
+
+    // #when
+    await chooseFiles(pdf('tea.pdf'))
+
+    // #then
+    expect(screen.queryByText(/Open the folder/)).not.toBeInTheDocument()
   })
 
   it('explains that a folder can’t be dropped', async () => {
@@ -640,7 +705,7 @@ describe('a file that fails', () => {
 
   it('can be tried again', async () => {
     // #given
-    server.files = { tea: json({ error: 'Refused' }, 503) }
+    server.files = { tea: refused('busy', 503) }
     await openPage(...waitFor3)
     await chooseFiles(pdf('tea.pdf'))
     await screen.findByText(/Your devices were syncing/)
@@ -669,17 +734,52 @@ describe('a file that fails', () => {
     expect(await screen.findByText(/2 receipts were added/)).toBeInTheDocument()
   })
 
-  it('counts as added when the server has it already', async () => {
+  it('stays when another file arrived for its expense', async () => {
     // #given
-    server.files = { tea: refused('already_received', 409) }
     await openPage(...waitFor3)
+    const before = server.lists
+    server.files = { tea: refused('already_received', 409) }
 
     // #when
     await chooseFiles(pdf('tea.pdf'))
 
     // #then
+    await waitFor(() => expect(server.lists).toBe(before + 1))
+    expect(unpairedList()).toHaveTextContent('Another file arrived for this expense already.')
+    expect(optionTexts('tea.pdf')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Leave in Receipts to review' })).toBeEnabled()
+    expect(screen.queryByText(/was added/)).not.toBeInTheDocument()
+  })
+
+  it('counts as added when only the answer to its first try was lost', async () => {
+    // #given
+    server.files = { tea: offline }
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('tea.pdf'))
+    await screen.findByRole('alert')
+
+    // #when
+    server.files = { tea: refused('already_received', 409) }
+    await press('Try again')
+
+    // #then
     expect(await screen.findByText(/1 receipt was added/)).toBeInTheDocument()
-    expect(within(waitingList()).queryByText('Expense tea')).not.toBeInTheDocument()
+  })
+
+  it('says why it can’t stay in Receipts to review when this device can’t save it', async () => {
+    // #given
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(waitingReceipts, 'put').mockRejectedValue(new Error('no space'))
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('scan.pdf'))
+
+    // #when
+    await press('Leave in Receipts to review')
+
+    // #then
+    expect(await screen.findByText(/Couldn’t save this file on your device/)).toBeInTheDocument()
+    expect(failedList()).toHaveTextContent('scan.pdf')
+    expect(screen.queryByText(/is in Receipts to review/)).not.toBeInTheDocument()
   })
 
   it('loads the list again when its expense waits no more', async () => {
@@ -735,6 +835,34 @@ describe('when nothing more can be sent', () => {
     expect(sentTo()).toEqual(['tea'])
   })
 
+  it('stops when the server keeps no receipts', async () => {
+    // #given
+    server.files = { tea: refused('receipts_off', 404) }
+    await openPage(...waitFor3)
+
+    // #when
+    await chooseFiles(pdf('tea.pdf'), pdf('bread.pdf'))
+
+    // #then
+    expect(await screen.findByRole('alert')).toHaveTextContent('This server doesn’t keep receipts.')
+    expect(sentTo()).toEqual(['tea'])
+    expect(screen.queryByRole('list', { name: 'Not added' })).not.toBeInTheDocument()
+  })
+
+  it('stops when the AI connection was turned off', async () => {
+    // #given
+    server.files = { tea: refused('ai_off', 404) }
+    await openPage(...waitFor3)
+
+    // #when
+    await chooseFiles(pdf('tea.pdf'), pdf('bread.pdf'))
+
+    // #then
+    expect(await screen.findByText(/isn’t available on this server/)).toBeInTheDocument()
+    await settled(20)
+    expect(sentTo()).toEqual(['tea'])
+  })
+
   it('lets the rest wait after 401, and signs out when the sign-in is really gone', async () => {
     // #given
     server.files = { tea: json({ error: 'Invalid token' }, 401) }
@@ -768,6 +896,107 @@ describe('when nothing more can be sent', () => {
     )
     await settled(20)
     expect(sentTo()).toEqual(['tea'])
+  })
+})
+
+describe('when the account changes in between', () => {
+  const signInAsAnother = (): void => {
+    storeUserEmail('b@example.com')
+    server.list = json({ error: 'No batch has this ID' }, 404)
+  }
+
+  const signOut = (): void => {
+    clearToken()
+    clearUserEmail()
+  }
+
+  it.each([
+    ['another account signs in', signInAsAnother, /Nothing is waiting here for/],
+    ['the person signs out', signOut, /open the link again/],
+  ])('sends no file that is being prepared when %s', async (_, change, text) => {
+    // #given
+    let decode: () => void = () => {}
+    installCamera()
+    const bitmap = { width: 3000, height: 4000, close: () => {} }
+    vi.stubGlobal(
+      'createImageBitmap',
+      () => new Promise((resolve) => (decode = () => resolve(bitmap))),
+    )
+    await openPage(expected('tea', 'tea.jpg'), expected('bread', 'bread.pdf'))
+    await chooseFiles(file('tea.jpg', 'image/jpeg'), pdf('bread.pdf'))
+
+    // #when
+    change()
+    await act(async () => decode())
+
+    // #then
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    await settled(20)
+    expect(server.sent).toEqual([])
+  })
+
+  it.each([
+    ['another account signs in', signInAsAnother, /Nothing is waiting here for/],
+    ['the person signs out', signOut, /open the link again/],
+  ])('leaves no more files in Receipts to review when %s', async (_, change, text) => {
+    // #given
+    const first = held()
+    server.store = first.answer
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('scan 1.pdf'), pdf('scan 2.pdf'))
+    await press(/Leave all/)
+    await waitFor(() => expect(server.stored).toBe(1))
+
+    // #when
+    change()
+    await first.release(json({ ok: true }))
+
+    // #then
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    await settled(20)
+    expect(server.stored).toBe(1)
+    const { state } = getTestDb()
+    expect(await waitingReceipts.list(state.userId)).toEqual([])
+  })
+})
+
+describe('leaving with files in line', () => {
+  it.each([
+    ['another batch’s link', 'Another batch'],
+    ['another page', 'Leave this page'],
+  ])('still sends them after opening %s', async (_, link) => {
+    // #given
+    const first = held()
+    server.files = { tea: first.answer }
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('tea.pdf'), pdf('bread.pdf'), pdf('scan.pdf'))
+    server.list = listing(expected('taxi', 'taxi.pdf'))
+
+    // #when
+    await follow(link)
+    await first.release()
+
+    // #then
+    await waitFor(() => expect(sentTo()).toEqual(['tea', 'bread']))
+  })
+
+  it('starts empty on another batch’s page', async () => {
+    // #given
+    const first = held()
+    server.files = { tea: first.answer }
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('tea.pdf'), pdf('scan.pdf'))
+    server.list = listing(expected('taxi', 'taxi.pdf'))
+
+    // #when
+    await follow('Another batch')
+    await screen.findByText('Expense taxi')
+    await first.release()
+
+    // #then
+    expect(screen.queryByText('scan.pdf')).not.toBeInTheDocument()
+    expect(screen.queryByText(/added/)).not.toBeInTheDocument()
+    expect(within(waitingList()).getAllByRole('listitem')).toHaveLength(1)
   })
 })
 
@@ -861,6 +1090,37 @@ describe('when there is nothing to do here', () => {
     expect(await screen.findByText(/This batch was undone/)).toBeInTheDocument()
     expect(screen.queryByText(/was added/)).not.toBeInTheDocument()
     expect(screen.queryByText(/in Receipts to review/)).not.toBeInTheDocument()
+  })
+
+  const UNDONE_AT = '2026-12-23T07:00:00.000Z'
+
+  async function addTeaThenGetBatch(changes: Partial<AiBatch>): Promise<void> {
+    await openPage(...waitFor3)
+    await chooseFiles(pdf('tea.pdf'))
+    await screen.findByText(/1 receipt was added/)
+    server.list = json({ batch: batch({ undone_at: UNDONE_AT, ...changes }), waiting: [] })
+    fireEvent(document, new Event('visibilitychange'))
+  }
+
+  it('still counts what was added when only the waiting stopped', async () => {
+    // #when
+    await addTeaThenGetBatch({ changes: 1, not_undone: 1 })
+
+    // #then
+    expect(await screen.findByText(/Pancakemaker stopped waiting/)).toBeInTheDocument()
+    expect(screen.getByText('1 receipt was added to its expense.')).toBeInTheDocument()
+  })
+
+  it('says what was added before an undo that kept some changes', async () => {
+    // #when
+    await addTeaThenGetBatch({ changes: 3, not_undone: 1 })
+
+    // #then
+    expect(await screen.findByText(/This batch was undone/)).toBeInTheDocument()
+    expect(
+      screen.getByText('1 of its changes was kept. AI activity shows which.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('1 receipt was added before the undo.')).toBeInTheDocument()
   })
 
   it('says when the server has no AI connection', async () => {

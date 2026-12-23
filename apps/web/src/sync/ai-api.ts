@@ -42,6 +42,11 @@ export interface AiBatch {
 export const onlyStoppedWaiting = (batch: AiBatch): boolean =>
   batch.undone_at !== null && batch.not_undone === batch.changes
 
+export function whatWasUndone(batch: AiBatch): 'none' | 'some' | 'all' {
+  if (batch.undone_at === null || onlyStoppedWaiting(batch)) return 'none'
+  return batch.not_undone > 0 ? 'some' : 'all'
+}
+
 type RouteType = 'personal' | 'business'
 
 export interface AiExpenseValues {

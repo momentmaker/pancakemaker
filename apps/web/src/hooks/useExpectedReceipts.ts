@@ -7,6 +7,7 @@ type Loaded = ExpectedReceipts | 'none'
 
 interface ExpectedReceiptsState {
   loaded: Loaded | null
+  /** What to do about the newest request, which failed. */
   problem: string | null
   load: () => Promise<void>
   /** Whether the newest answer says that the batch takes no files, also before a render shows it. */
@@ -27,7 +28,7 @@ export function useExpectedReceipts(batchId: string, ask: AskAi): ExpectedReceip
     const result = await ask(() => getExpectedReceipts(batchId))
     if (!result || request !== asked.current) return
     if (!result.success && result.status !== 404) {
-      setProblem(`Couldn’t load what is waiting. ${whatToDo(result)}`)
+      setProblem(whatToDo(result))
       return
     }
     newest.current = result.success ? result.data : 'none'

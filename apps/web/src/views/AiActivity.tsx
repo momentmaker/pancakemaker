@@ -4,7 +4,7 @@ import { AiBatchCard, type LoadedBatch } from '../components/AiBatchCard'
 import { EmptyState } from '../components/EmptyState'
 import { LoadButton } from '../components/LoadButton'
 import { useAskAi } from '../hooks/useAskAi'
-import { useFocusOnAdded } from '../hooks/useFocusOnAdded'
+import { useFocusItem } from '../hooks/useFocusItem'
 import { useLoadOnReturn } from '../hooks/useLoadOnReturn'
 import { useSignedInEmail } from '../hooks/useSignedInEmail'
 import { focusHeadingIfLost } from '../lib/focus'
@@ -53,7 +53,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
   const [problem, setProblem] = useState<string | null>(null)
   const [moreProblem, setMoreProblem] = useState<string | null>(null)
   const isRetrying = useRef(false)
-  const { list, focusItem } = useFocusOnAdded(loaded?.batches.length ?? 0)
+  const { list, focusItem } = useFocusItem(loaded?.batches.length ?? 0)
   // An answer is for the moment it was asked for, so an older one must not replace a newer one.
   const asked = useRef(0)
   const outdated = useRef(0)

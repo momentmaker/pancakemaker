@@ -11,6 +11,8 @@ export interface ChosenFile {
   destination: Destination | null
   state: 'unpaired' | 'waiting' | 'sending' | 'failed'
   problem: string | null
+  /** The expected receipts it was sent for without a clear answer. */
+  unanswered: string[]
 }
 
 export interface QueueState {
@@ -47,14 +49,19 @@ export const EMPTY_QUEUE: QueueState = {
 }
 
 const NO_LONGER_WAITING = 'Its expense isn’t waiting for a receipt any more.'
+const GOT_ANOTHER_FILE = 'Its expense got another file.'
+const RECEIVED_ANOTHER = 'Another file arrived for this expense already.'
 
 // Phones give many photos the same name, so the name alone doesn’t tell.
 const identify = ({ name, size, lastModified }: File): string => `${size}/${lastModified}/${name}`
 
+const toIdentity = ({ file }: ChosenFile): string => identify(file)
+
 const expenseOf = ({ destination }: ChosenFile): ExpectedReceipt | null =>
   destination === 'tray' ? null : destination
 
-const isOnItsWay = ({ state }: ChosenFile): boolean => state === 'waiting' || state === 'sending'
+export const isOnItsWay = ({ state }: ChosenFile): boolean =>
+  state === 'waiting' || state === 'sending'
 
 const askAgain = (item: ChosenFile, problem: string | null): ChosenFile => ({
   ...item,
@@ -69,42 +76,51 @@ export function takenBy(files: ChosenFile[]): ReadonlySet<string> {
   return new Set(taken)
 }
 
+const isUndecided = ({ state }: ChosenFile): boolean => state === 'unpaired' || state === 'failed'
+
+/** A failed file doesn’t keep its expense. When another file gets it, the person decides again. */
+const releaseFailed = (files: ChosenFile[], given: ReadonlySet<string>): ChosenFile[] =>
+  files.map((item) => {
+    const expense = item.state === 'failed' ? expenseOf(item) : null
+    return expense && given.has(expense.id) ? askAgain(item, GOT_ANOTHER_FILE) : item
+  })
+
 export function addFiles(
   state: QueueState,
   chosen: File[],
   waiting: ExpectedReceipt[],
 ): QueueState {
-  const kept = state.files.filter(({ state }) => state !== 'failed').map(({ file }) => file)
-  const known = new Set([...state.sent, ...kept.map(identify)])
-  const files = chosen.filter((file) => !known.has(identify(file)))
-  const again = new Set(files.map(identify))
   const taken = takenBy(state.files)
   const free = waiting.filter(({ id }) => !taken.has(id) && !state.finished.has(id))
-  const { paired } = pairFiles(files, free)
-  const pairedIds = new Set(paired.values())
+  const undecided = state.files.filter(isUndecided).map(({ file }) => file)
+  const here = new Set(undecided.map(identify))
+  const sent = new Set([...state.sent, ...state.files.filter(isOnItsWay).map(toIdentity)])
 
-  const earlier = state.files.flatMap((item) => {
-    if (item.state !== 'failed') return [item]
-    const expense = expenseOf(item)
-    if (again.has(identify(item.file))) return []
-    if (!expense || !pairedIds.has(expense.id)) return [item]
-    return isSameFileName(item.file.name, expense.file_name) ? [] : [askAgain(item, null)]
-  })
+  // One receipt can belong to two expenses, so a file can be needed again after it was sent.
+  const isNeeded = (file: File): boolean =>
+    !here.has(identify(file)) &&
+    (!sent.has(identify(file)) || free.some((one) => isSameFileName(file.name, one.file_name)))
+  const files = chosen.filter(isNeeded)
+  const { paired } = pairFiles([...undecided, ...files], free)
+
   const added = files.map((file, index): ChosenFile => {
-    const destination = free.find(({ id }) => id === paired.get(index)) ?? null
+    const pairedId = sent.has(identify(file)) ? undefined : paired.get(undecided.length + index)
+    const destination = free.find(({ id }) => id === pairedId) ?? null
     return {
       key: state.nextKey + index,
       file,
       destination,
       state: destination ? 'waiting' : 'unpaired',
       problem: null,
+      unanswered: [],
     }
   })
+  const given = takenBy(added)
   return {
     ...state,
-    files: [...earlier, ...added],
+    files: [...releaseFailed(state.files, given), ...added],
     leftOut: chosen.length - files.length,
-    heldBy: paired.size > 0 ? null : state.heldBy,
+    heldBy: given.size > 0 ? null : state.heldBy,
     nextKey: state.nextKey + files.length,
   }
 }
@@ -117,13 +133,9 @@ export function giveToExpense(
   return {
     ...state,
     heldBy: null,
-    files: state.files.map((item) => {
-      if (item.key === key) {
-        return { ...item, destination: expense, state: 'waiting', problem: null }
-      }
-      const isReplaced = item.state === 'failed' && expenseOf(item)?.id === expense.id
-      return isReplaced ? askAgain(item, null) : item
-    }),
+    files: releaseFailed(state.files, new Set([expense.id])).map((item) =>
+      item.key === key ? { ...item, destination: expense, state: 'waiting', problem: null } : item,
+    ),
   }
 }
 
@@ -169,7 +181,27 @@ export function markSending(state: QueueState, item: ChosenFile): QueueState {
   return { ...state, files: replaceFile(state, { ...item, state: 'sending' }) }
 }
 
-export function settle(state: QueueState, item: ChosenFile, outcome: SendOutcome): QueueState {
+/** How many files went through, wherever they ended up. */
+export const countThrough = ({ added, sentToTray, leftInTray }: QueueState): number =>
+  added + sentToTray + leftInTray
+
+/** The file that the server has already can be this one, when its earlier answer got lost. */
+function readOutcome(item: ChosenFile, outcome: SendOutcome): SendOutcome {
+  const receipt = expenseOf(item)
+  const isThisFile =
+    outcome.kind === 'already_received' && receipt && item.unanswered.includes(receipt.id)
+  return isThisFile ? { kind: 'added', place: receipt.expense ? 'expense' : 'tray' } : outcome
+}
+
+function withAnswer(item: ChosenFile, outcome: SendOutcome): ChosenFile {
+  const receipt = expenseOf(item)
+  const isUnclear = 'mayHaveArrived' in outcome && outcome.mayHaveArrived
+  return isUnclear && receipt ? { ...item, unanswered: [...item.unanswered, receipt.id] } : item
+}
+
+export function settle(state: QueueState, sent: ChosenFile, answer: SendOutcome): QueueState {
+  const outcome = readOutcome(sent, answer)
+  const item = withAnswer(sent, outcome)
   const expense = expenseOf(item)
   const finished = expense ? new Set([...state.finished, expense.id]) : state.finished
   const settled = state.settled + 1
@@ -179,7 +211,7 @@ export function settle(state: QueueState, item: ChosenFile, outcome: SendOutcome
         ...state,
         files: state.files.filter(({ key }) => key !== item.key),
         finished,
-        sent: new Set([...state.sent, identify(item.file)]),
+        sent: new Set([...state.sent, toIdentity(item)]),
         added: state.added + (outcome.place === 'expense' ? 1 : 0),
         sentToTray: state.sentToTray + (outcome.place === 'tray' && expense ? 1 : 0),
         leftInTray: state.leftInTray + (expense ? 0 : 1),
@@ -191,13 +223,11 @@ export function settle(state: QueueState, item: ChosenFile, outcome: SendOutcome
         files: replaceFile(state, { ...item, state: 'failed', problem: outcome.problem }),
         settled,
       }
-    case 'not_expected':
-      return {
-        ...state,
-        files: replaceFile(state, askAgain(item, NO_LONGER_WAITING)),
-        finished,
-        settled,
-      }
+    case 'already_received':
+    case 'not_expected': {
+      const problem = outcome.kind === 'not_expected' ? NO_LONGER_WAITING : RECEIVED_ANOTHER
+      return { ...state, files: replaceFile(state, askAgain(item, problem)), finished, settled }
+    }
     case 'held':
     case 'stopped':
       return {

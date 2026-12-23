@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
-import { useFocusOnAdded } from '../hooks/useFocusOnAdded'
+import { useFocusItem } from '../hooks/useFocusItem'
 import { formatAmount, formatDate, type Money } from '../lib/ai-values'
 import {
   getAiChanges,
@@ -386,7 +386,7 @@ export function AiBatchChanges({ batchId, ask }: AiBatchChangesProps): ReactNode
   const [loaded, setLoaded] = useState<AiChangePage | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [isGone, setIsGone] = useState(false)
-  const { list, focusItem } = useFocusOnAdded(loaded?.changes.length ?? 0)
+  const { list, focusItem } = useFocusItem(loaded?.changes.length ?? 0)
 
   const load = useCallback(
     async (cursor?: string): Promise<void> => {

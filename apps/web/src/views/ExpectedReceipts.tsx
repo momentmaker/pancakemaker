@@ -13,7 +13,7 @@ import { useReceiptQueue, type ReceiptQueue, type SendFile } from '../hooks/useR
 import { useReceipts } from '../hooks/useReceipts'
 import { useSignedInEmail } from '../hooks/useSignedInEmail'
 import { findLookalikes, needsReading } from '../lib/expected-receipts'
-import { onlyStoppedWaiting, type AiBatch, type ExpectedReceipt } from '../sync/ai-api'
+import { whatWasUndone, type AiBatch, type ExpectedReceipt } from '../sync/ai-api'
 import { isSignedInAs } from '../sync/api-client'
 import { sendExpectedFile, type SendOutcome } from '../sync/send-expected-file'
 import { useSync } from '../sync/SyncContext'
@@ -42,15 +42,22 @@ function NothingHere({ email }: { email: string }): ReactNode {
 }
 
 function NoLongerWaiting({ batch }: { batch: AiBatch }): ReactNode {
+  const { undone_at: undoneAt, not_undone: kept } = batch
+  const undone = whatWasUndone(batch)
   return (
     <div className={`${TEXT} space-y-2`}>
       <p className="text-text-primary">
-        {batch.undone_at === null
+        {undoneAt === null
           ? 'Nothing is waiting any more.'
-          : onlyStoppedWaiting(batch)
-            ? `Pancakemaker stopped waiting for these receipts ${formatAdded(batch.undone_at)}.`
-            : `This batch was undone ${formatAdded(batch.undone_at)}, so its receipts aren’t needed any more.`}
+          : undone === 'none'
+            ? `Pancakemaker stopped waiting for these receipts ${formatAdded(undoneAt)}.`
+            : `This batch was undone ${formatAdded(undoneAt)}, so its receipts aren’t needed any more.`}
       </p>
+      {undone === 'some' && (
+        <p>
+          {kept} of its changes {kept === 1 ? 'was' : 'were'} kept. AI activity shows which.
+        </p>
+      )}
       <ActivityLink />
     </div>
   )
@@ -126,14 +133,14 @@ function SignedInExpectedReceipts({
     if (destination === 'tray') return leaveInTray(file)
     if (isClosed()) return { kind: 'not_expected' }
     const outcome = await sendExpectedFile(ask, destination.id, file)
-    if (outcome.kind === 'not_expected') await load()
+    if (outcome.kind === 'not_expected' || outcome.kind === 'already_received') await load()
     return outcome
   }
 
   if (isOff) return <p className={TEXT}>This page isn’t available on this server.</p>
   if (!loaded) {
     return problem ? (
-      <LoadButton problem={problem} onLoad={load}>
+      <LoadButton problem={`Couldn’t load what is waiting. ${problem}`} onLoad={load}>
         Try again
       </LoadButton>
     ) : (
@@ -157,19 +164,27 @@ function SignedInExpectedReceipts({
           <bdi>{loaded.batch.app}</bdi>: <bdi>{loaded.batch.summary}</bdi>
         </p>
       )}
+      {problem && (
+        <LoadButton problem={`This list may be out of date. ${problem}`} onLoad={load}>
+          Try again
+        </LoadButton>
+      )}
       {waiting.length > 0 && (
-        <>
-          <p className="mt-3 text-sm text-text-secondary">
-            Choose all the files at once. Each goes to its expense by file name.
-          </p>
-          <ReceiptDropArea onFiles={(files) => queue.add(files, waiting)} />
-        </>
+        <p className="mt-3 text-sm text-text-secondary">
+          Choose all the files at once. Each goes to its expense by file name.
+        </p>
+      )}
+      {(waiting.length > 0 || queue.files.length > 0) && (
+        <ReceiptDropArea
+          isHidden={waiting.length === 0}
+          onFiles={(files) => queue.add(files, waiting)}
+        />
       )}
       {loaded === 'none' && <NothingHere email={email} />}
       {loaded !== 'none' && waiting.length === 0 && <NoLongerWaiting batch={loaded.batch} />}
       <ReceiptQueueStatus
         queue={queue}
-        isUndone={loaded !== 'none' && loaded.batch.undone_at !== null}
+        undone={loaded === 'none' ? 'none' : whatWasUndone(loaded.batch)}
       />
       <UnpairedFiles
         files={queue.files.filter(({ state }) => state === 'unpaired')}
