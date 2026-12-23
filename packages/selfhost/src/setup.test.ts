@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { PassThrough } from 'node:stream'
-import type { CliOptions } from './args.js'
+import { parseCliArgs, type CliOptions } from './args.js'
 import { CliError } from './errors.js'
 import { createPrompter } from './prompts.js'
 import { runSetup, type SetupDeps, type SetupFiles } from './setup.js'
@@ -1309,9 +1309,9 @@ describe('AI connection', () => {
 
   describe('with --use-existing', () => {
     const ADOPT: CliOptions = { ...FIRST_RUN, useExisting: true }
-    const TURNED_OFF = `  The AI connection was on for this Worker (KV namespace "${TITLE}" exists), and this run turns it off. To turn it back on, run setup again with --with-ai.`
+    const TURNED_OFF = `  This Worker has had the AI connection before (KV namespace "${TITLE}" exists). It’s off after this run. To turn it back on: npm run setup -- --with-ai --use-existing`
     const UNKNOWN =
-      '  Couldn’t check whether the AI connection was on for this Worker. If it was, this run turns it off. To turn it back on, run setup again with --with-ai.'
+      '  Couldn’t check whether the AI connection was on for this Worker. If it was, it’s off after this run. To turn it back on: npm run setup -- --with-ai --use-existing'
 
     async function linesOf(
       install: ReturnType<typeof createInstall>,
@@ -1328,7 +1328,7 @@ describe('AI connection', () => {
       return install
     }
 
-    it('says so when it turns off a connection it has no saved choice for', async () => {
+    it('says the connection is off when it has no saved choice for it', async () => {
       // #when
       const lines = await linesOf(withNamespace(), ADOPT)
 
@@ -1345,6 +1345,33 @@ describe('AI connection', () => {
 
       // #then
       expect(lines).not.toContain(TURNED_OFF)
+    })
+
+    it.each([
+      ['it found the connection', false],
+      ['it couldn’t look', true],
+    ])('turns it back on with the flags it names when %s', async (_, lookupFails) => {
+      // #given
+      const install = withNamespace()
+      const list = install.wrangler.listKvNamespaces.bind(install.wrangler)
+      if (lookupFails) {
+        install.wrangler.listKvNamespaces = async () => {
+          throw new CliError('wrangler kv namespace list failed.')
+        }
+      }
+      const lines = await linesOf(install, ADOPT)
+      install.wrangler.listKvNamespaces = list
+      const advice = lines.find((line) => line.includes('--with-ai')) ?? ''
+      const flags = advice.match(/--[a-z][a-z-]*/g) ?? []
+
+      // #when
+      await install.run(parseCliArgs(['setup', '--yes', ...flags]).options)
+
+      // #then
+      expect(install.memory.files.state).toMatchObject({
+        aiConnection: true,
+        aiNamespaceId: 'kv-earlier',
+      })
     })
 
     it('says nothing when the account has no such namespace', async () => {

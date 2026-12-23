@@ -457,16 +457,16 @@ async function ensureAiNamespace(
 }
 
 async function warnIfTurningAiOff(deps: SetupDeps, title: string): Promise<void> {
-  const turnBackOn = 'To turn it back on, run setup again with --with-ai.'
+  const turnBackOn = 'To turn it back on: npm run setup -- --with-ai --use-existing'
   try {
     const namespaces = await deps.wrangler.listKvNamespaces()
     if (!namespaces.some((namespace) => namespace.title === title)) return
     deps.log(
-      `  The AI connection was on for this Worker (KV namespace "${title}" exists), and this run turns it off. ${turnBackOn}`,
+      `  This Worker has had the AI connection before (KV namespace "${title}" exists). It’s off after this run. ${turnBackOn}`,
     )
   } catch {
     deps.log(
-      `  Couldn’t check whether the AI connection was on for this Worker. If it was, this run turns it off. ${turnBackOn}`,
+      `  Couldn’t check whether the AI connection was on for this Worker. If it was, it’s off after this run. ${turnBackOn}`,
     )
   }
 }
