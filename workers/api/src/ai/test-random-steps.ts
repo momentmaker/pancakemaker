@@ -7,7 +7,7 @@ import {
   type EditableExpense,
   type ExpenseEdit,
 } from '@pancakemaker/ledger/expense-actions'
-import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
+import { EXPENSE_KEY_SQL, expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
 import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { deleteGroup, type GroupTable } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
@@ -181,6 +181,23 @@ const detach: Action = async (device, random, devices) => {
   }
 }
 
+// Also one that the AI removed, when its expense is still there.
+const bringBack: Action = async ({ db, userId }, random) => {
+  const removed = await db.query<{ id: string }>(
+    `SELECT id FROM receipts WHERE deleted_at IS NOT NULL AND (
+       expense_key IS NULL
+       OR expense_key IN (SELECT ${EXPENSE_KEY_SQL} FROM expenses e WHERE e.deleted_at IS NULL)
+     ) ORDER BY updated_at DESC, id LIMIT 2`,
+  )
+  if (removed.length === 0) return null
+  const { id } = random.pick(removed)
+  await changeReceipt(db, userId, id, { deleted_at: null })
+  return {
+    text: `brings back the receipt ${short(id)}`,
+    undo: () => changeReceipt(db, userId, id, { deleted_at: new Date().toISOString() }),
+  }
+}
+
 const photograph: Action = async ({ db, userId }) => {
   const id = crypto.randomUUID()
   await createReceipt(db, userId, {
@@ -293,6 +310,7 @@ const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [3, remove],
   [1, attach],
   [4, detach],
+  [3, bringBack],
   [2, photograph],
   [2, attachFromTray],
   [1, scan],
@@ -326,16 +344,20 @@ interface AiTurn {
   connectionId: string
   options: EditOptions
   random: Random
+  lastReceipt: { id: string; from: unknown } | null // that an AI changed, and where it was before
 }
 
 /** Lets the AI link, move, correct or remove a receipt. Null when there is none. */
 async function aiChangesReceipt(
-  { ledger, person, connectionId, options, random }: AiTurn,
+  { ledger, person, connectionId, options, random, lastReceipt }: AiTurn,
   expenses: ExpenseView[],
 ): Promise<EditResult | null> {
-  const attached = expenses.flatMap(({ id, version, receipts }) =>
+  const allAttached = expenses.flatMap(({ id, version, receipts }) =>
     receipts.map((receipt_id) => ({ receipt_id, expense_id: id, version })),
   )
+  // Half of the time the same one again, so that two batches often change one receipt.
+  const again = allAttached.filter(({ receipt_id }) => receipt_id === lastReceipt?.id)
+  const attached = again.length > 0 && random.isOneIn(2) ? again : allAttached
   if (attached.length > 0 && random.isOneIn(3)) {
     return ledger.removeReceipt(person, connectionId, random.pick(attached), options)
   }
@@ -346,7 +368,11 @@ async function aiChangesReceipt(
   const choices = tray.length > 0 && random.isOneIn(2) ? tray : [...attached, ...tray]
   if (choices.length === 0) return null
   const { receipt_id, expense_id: from_expense_id } = random.pick(choices)
-  const { id, version } = random.pick(newestOrAll(random, expenses))
+  const isBefore = expenses.filter(
+    ({ id }) => receipt_id === lastReceipt?.id && id === lastReceipt.from,
+  )
+  const goesBack = isBefore.length > 0 && random.isOneIn(2)
+  const { id, version } = random.pick(goesBack ? isBefore : newestOrAll(random, expenses))
   const details = random.isOneIn(2)
     ? { vendor: random.pick(DESCRIPTIONS), total: `${1 + random.below(5)}`, currency: 'USD' }
     : {}

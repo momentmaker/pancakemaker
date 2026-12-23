@@ -331,6 +331,15 @@ describe('linking a receipt from the tray', () => {
     await onDevice(() => changeReceipt(own.device.db, PERSON.id, 'receipt-1', { deleted_at: null }))
 
     // #then
+    const move = { receipt_id: 'receipt-1', from_expense_id: await personAdds('Tea') }
+    expect(await link(move)).toEqual(
+      problem(
+        'This receipt isn’t on that expense any more. The expense it was on is deleted. If it ' +
+          'should still go on the new expense, call again without from_expense_id',
+      ),
+    )
+    const preview = await link({ ...move, from_expense_id: gone }, { preview: true })
+    expect(preview.status).toBe('preview')
     expect((await link({ receipt_id: 'receipt-1' })).status).toBe('saved')
     expect(await view(expense)).toMatchObject({ receipts: ['receipt-1'] })
   })
@@ -427,6 +436,24 @@ describe('a receipt that is on an expense', () => {
       }),
     )
     expect(await onPhone('receipt-1')).toMatchObject({ expense_key: lunch, scan_status: 'done' })
+  })
+
+  it('stays where it is now when it isn’t on the expense that is given', async () => {
+    // #given
+    await onDevice(() =>
+      changeReceipt(own.device.db, PERSON.id, 'receipt-1', { expense_key: null }),
+    )
+    const saved = await everythingSaved()
+
+    // #then
+    expect(await link({ receipt_id: 'receipt-1', from_expense_id: lunch })).toEqual(
+      problem(
+        'This receipt isn’t on that expense any more. It’s in Receipts to review now. If it ' +
+          'should still go on the new expense, call again without from_expense_id',
+      ),
+    )
+    expect(await everythingSaved()).toEqual(saved)
+    expect((await link({ receipt_id: 'receipt-1' })).status).toBe('saved')
   })
 
   it('goes to an expense that has another one only as an extra', async () => {

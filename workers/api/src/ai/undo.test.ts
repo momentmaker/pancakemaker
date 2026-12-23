@@ -342,6 +342,23 @@ const keeps = (name: string, reason: string, type = 'expense'): object => ({
   stopped_waiting: 0,
 })
 
+describe('undoing a batch that added an expense and deleted it again', () => {
+  it('keeps the expense when the person brought it back, also the second time', async () => {
+    // #given
+    const { batch, id } = await aiAdds()
+    await syncDevice(d1, phone)
+    await aiDeletes(id, { batch })
+    await phoneBringsBack(id, {})
+
+    // #then
+    const kept = keeps('Coffee at Corner Cafe', 'It was changed later')
+    expect(await ledger.undo(PERSON, batch)).toEqual(kept)
+    expect(await ledger.undo(PERSON, batch)).toEqual(kept)
+    expect(await onPhone(id)).toMatchObject({ deleted: 0 })
+    await everywhere()
+  })
+})
+
 describe('undoing a batch that waits for receipt files', () => {
   const aiExpects = async (
     expense: string,
@@ -954,14 +971,17 @@ describe('undoing a deletion', () => {
     let october: string
 
     beforeEach(async () => {
-      first = await personAdds({
-        panelId: place.monthlyPanelId,
-        date: '2026-08-05',
-        description: 'Gym',
-        isRecurring: true,
-        recurrenceType: 'monthly',
-        recurrenceDay: 5,
-      })
+      first = await personAdds(
+        {
+          panelId: place.monthlyPanelId,
+          date: '2026-08-05',
+          description: 'Gym',
+          isRecurring: true,
+          recurrenceType: 'monthly',
+          recurrenceDay: 5,
+        },
+        [],
+      )
       await onLaptop(() => generateRecurringExpenses(laptop.db, '2026-10-20'))
       const charges = await laptop.db.query<{ id: string }>(
         'SELECT id FROM expenses WHERE source_expense_id = ? ORDER BY date',
@@ -1018,6 +1038,40 @@ describe('undoing a deletion', () => {
       expect(await onPhone(october)).toMatchObject({ deleted: 0 })
       expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
       expect(await onPhone(october)).toMatchObject({ deleted: 0 })
+      await everywhere()
+    })
+
+    it('moves a receipt on it to the tray when its series goes with a category', async () => {
+      // #given
+      const { batch, id } = await aiAddsCategory()
+      await aiChanges(first, { category_id: id })
+      await personAttaches('receipt-1', null)
+      await syncDevice(d1, phone)
+      for (const charge of [october, september, first]) await personDeletes(charge)
+      await changeReceipt(phone.db, PERSON.id, 'receipt-1', { expense_key: `${first}:2026-10-05` })
+      expect(await placeOnPhone('receipt-1')).toBe(`${first}:2026-10-05`)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+      expect(await onPhone(october)).toBeUndefined()
+      expect([await placeOnPhone('receipt-1'), await erasedAt('receipt-1')]).toEqual(['tray', null])
+      await everywhere()
+    })
+
+    it('moves a receipt on it to the tray when its own category goes and its series stays', async () => {
+      // #given
+      const { batch, id } = await aiAddsCategory()
+      await aiChanges(october, { category_id: id })
+      await personAttaches('receipt-1', null)
+      await syncDevice(d1, phone)
+      await personDeletes(october)
+      await changeReceipt(phone.db, PERSON.id, 'receipt-1', { expense_key: `${first}:2026-10-05` })
+      await syncDevice(d1, phone)
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+      expect(await onPhone(october)).toMatchObject({ deleted: 1, category_id: place.categoryId })
+      expect([await placeOnPhone('receipt-1'), await erasedAt('receipt-1')]).toEqual(['tray', null])
       await everywhere()
     })
 
@@ -1141,6 +1195,26 @@ describe('undoing a category', () => {
     // #then
     expect(await ledger.undo(PERSON, batch)).toEqual(keeps('Cafes', 'It has expenses', 'category'))
     expect(await onPhone(expense)).toMatchObject({ category_id: id, deleted: 0 })
+    await everywhere()
+  })
+
+  it('moves a receipt to the tray that another device put on an expense deleted there', async () => {
+    // #given
+    const { batch, id } = await aiAddsCategory()
+    const lunch = await aiAdds(coffee({ category_id: id, tags: [] }), { batch })
+    await personAttaches('receipt-1', null)
+    await personAttaches('receipt-2', lunch.id)
+    await syncDevice(d1, phone)
+    await personDeletes(lunch.id)
+    await changeReceipt(phone.db, PERSON.id, 'receipt-1', { expense_key: lunch.id })
+    expect(await placeOnPhone('receipt-1')).toBe(lunch.id)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 2 })
+    expect(await categoryOnPhone(id)).toEqual([])
+    expect(await onPhone(lunch.id)).toBeUndefined()
+    expect([await placeOnPhone('receipt-1'), await erasedAt('receipt-1')]).toEqual(['tray', null])
+    expect(await placeOnPhone('receipt-2')).toBe('removed')
     await everywhere()
   })
 
@@ -1493,6 +1567,25 @@ describe('undoing a change to a receipt', () => {
     await everywhere()
   })
 
+  it.each<[string, ReceiptChange, ReceiptChange]>([
+    ['failed', {}, { scan_status: 'failed' }],
+    ['read nothing', {}, { scan_status: 'done' }],
+    ['was unsure', { scan_status: 'failed', unclear: '["date"]' }, { unclear: '["total"]' }],
+  ])('leaves what the person’s own scan of it says when that %s', async (_name, before, scan) => {
+    // #given
+    await personAttaches('receipt-1', null)
+    await personChangesReceipt('receipt-1', before)
+    const { batch } = await aiLinks('receipt-1', shoes)
+    await personChangesReceipt('receipt-1', scan)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await placeOnPhone('receipt-1')).toBe('tray')
+    const [row] = await phone.db.query("SELECT * FROM receipts WHERE id = 'receipt-1'")
+    expect(row).toMatchObject({ ...before, ...scan })
+    await everywhere()
+  })
+
   it('puts it back on the expense it was on', async () => {
     // #given
     await personAttaches('receipt-1', lunch)
@@ -1712,6 +1805,40 @@ describe('undoing the removal of a receipt', () => {
     )
     expect(await placeOnPhone('receipt-1')).toBe('removed')
   })
+
+  it('leaves it when a later batch corrected it, also once the person set that back', async () => {
+    // #given
+    await personChangesReceipt('receipt-1', { deleted_at: null })
+    await aiLinks('receipt-1', shoes, { vendor: 'Corner Cafe' })
+    await personChangesReceipt('receipt-1', { vendor: null })
+    await personRemovesReceipt('receipt-1')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(
+      keeps('receipt', 'It was deleted later', 'receipt'),
+    )
+    expect(await placeOnPhone('receipt-1')).toBe('removed')
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['a later batch', () => aiLinks('receipt-1', shoes, { vendor: 'Corner Cafe' })],
+    ['the person', () => personChangesReceipt('receipt-1', { vendor: 'Corner Cafe' })],
+  ])(
+    'leaves it when it came back, %s corrected it and the person removed it',
+    async (_name, correct) => {
+      // #given
+      await personChangesReceipt('receipt-1', { deleted_at: null })
+      await correct()
+      await personRemovesReceipt('receipt-1')
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual(
+        keeps('Corner Cafe', 'It was deleted later', 'receipt'),
+      )
+      expect(await placeOnPhone('receipt-1')).toBe('removed')
+      await everywhere()
+    },
+  )
 
   it.each([
     [29, 0],

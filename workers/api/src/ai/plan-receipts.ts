@@ -1,4 +1,4 @@
-import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
+import { EXPENSE_KEY_SQL, expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
 import type { Database } from '@pancakemaker/ledger/interface'
 import {
   changeReceipt,
@@ -15,7 +15,7 @@ export interface ReceiptLink {
   receipt_id: string
   expense_id: string
   version: string // of that expense
-  from_expense_id?: string // needed when the receipt is on another expense now
+  from_expense_id?: string // the expense the receipt is on now, if any
   vendor?: string
   date?: string
   total?: string
@@ -34,6 +34,13 @@ const UNKNOWN_RECEIPT =
 const NO_CURRENCY = 'total needs a currency. Give currency too'
 const NOT_ON_EXPENSE =
   'This receipt isn’t on an expense. The person can remove it in Pancakemaker, under Receipts to review'
+
+const callWithoutFrom =
+  'If it should still go on the new expense, call again without from_expense_id'
+const NOT_THERE_NOW = {
+  tray: `This receipt isn’t on that expense any more. It’s in Receipts to review now. ${callWithoutFrom}`,
+  deleted: `This receipt isn’t on that expense any more. The expense it was on is deleted. ${callWithoutFrom}`,
+}
 
 const onAnother = (expenseId: string): string =>
   `This receipt is on another expense, ${expenseId}. To move it, give that ID as from_expense_id`
@@ -75,6 +82,21 @@ async function findReceipt(
   return receipt
 }
 
+async function placeProblem(
+  tx: Database,
+  { expense_id, expense_key }: ReceiptSnapshot,
+  from: string | undefined,
+): Promise<string | null> {
+  if (expense_id !== null) return expense_id === from ? null : onAnother(expense_id)
+  if (from === undefined) return null
+  if (expense_key === null) return NOT_THERE_NOW.tray
+  const [deleted] = await tx.query<{ key: string }>(
+    `SELECT ${EXPENSE_KEY_SQL} AS key FROM expenses e WHERE e.id = ?`,
+    [from],
+  )
+  return deleted?.key === expense_key || from === expense_key ? null : NOT_THERE_NOW.deleted
+}
+
 async function changedReceipt(
   tx: Database,
   { receipt_id: id, expense_id }: ReceiptRemoval,
@@ -99,10 +121,8 @@ export function planLink(tx: Database, userId: string, input: ReceiptLink): Prom
     const key = expenseOccurrenceKey(expense)
     const isThere = stored.expense_key === key
     if (!isThere) {
-      const { expense_id: current } = stored
-      if (current !== null && current !== from_expense_id) {
-        problems.push({ message: onAnother(current) })
-      }
+      const problem = await placeProblem(tx, stored, from_expense_id)
+      if (problem) problems.push({ message: problem })
       const others = await getExpenseReceipts(tx, key)
       if (others.length > 0 && !extra) problems.push({ message: HAS_RECEIPT })
     }

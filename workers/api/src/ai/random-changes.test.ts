@@ -122,6 +122,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
     await removeChargesOfStoppedSeries(alwaysOnline.db)
   }
 
+  let lastReceipt: Parameters<typeof aiActs>[0]['lastReceipt'] = null
   const batches: { id: string; canContinue: boolean }[] = []
 
   const waitingFiles = new Map<string, string>() // the batch that asked for each
@@ -130,7 +131,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
     const last = batches.at(-1)
     const options =
       last?.canContinue && random.isOneIn(2) ? { batch: last.id } : { summary: 'Tidy October' }
-    return { ledger, person: PERSON, connectionId: CONNECTION, options, random }
+    return { ledger, person: PERSON, connectionId: CONNECTION, options, random, lastReceipt }
   }
 
   function remember(batch: string): void {
@@ -142,7 +143,11 @@ async function run(seed: number, steps: string[]): Promise<void> {
     const { batch } = result
     if (batch === null) return null
     remember(batch)
-    totals.receiptChanges += result.changes.filter(({ type }) => type === 'receipt').length
+    const receipt = result.changes.find(({ type }) => type === 'receipt')
+    if (receipt) {
+      totals.receiptChanges += 1
+      lastReceipt = { id: receipt.id!, from: receipt.before?.expense_id }
+    }
     await syncAlwaysOnline()
     await lastWriter.aiWrote(batch)
     return `The AI in ${batch.slice(0, 8)}: ${describeChanges(result)}`

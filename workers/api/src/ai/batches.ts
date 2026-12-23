@@ -483,6 +483,7 @@ export async function changesToUndo(
   return results.map(storedChange)
 }
 
+/** The expenses and receipts that a batch added. */
 export async function addedInBatch(
   db: D1Database,
   userId: string,
@@ -492,7 +493,8 @@ export async function addedInBatch(
     .prepare(
       `SELECT c.record_id AS id
        FROM ai_batch_changes c JOIN ai_batches b ON b.id = c.batch_id
-       WHERE b.id = ? AND b.user_id = ? AND c.table_name = 'expenses' AND c.before IS NULL`,
+       WHERE b.id = ? AND b.user_id = ? AND c.table_name IN ('expenses', 'receipts')
+         AND c.before IS NULL`,
     )
     .bind(batch, userId)
     .all<{ id: string }>()

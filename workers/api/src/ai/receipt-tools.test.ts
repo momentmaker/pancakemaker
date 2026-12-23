@@ -26,6 +26,8 @@ const ITEM = {
   extra: true,
 }
 const OPTIONS = { summary: 'Add October receipts', batch: 'batch-1', preview: false }
+const NO_RECEIPTS =
+  'This server doesn’t keep receipts. You can still add and change expenses without them.'
 const UPLOADS = `${API_URL}/ai/uploads/`
 
 const expected = (overrides: Partial<ExpectResult> = {}): ExpectResult => ({
@@ -148,7 +150,7 @@ describe('expect_receipts', () => {
     const result = await expectReceipts()
 
     // #then
-    expect([result.isError, textOf(result)]).toEqual([true, 'This server doesn’t keep receipts.'])
+    expect([result.isError, textOf(result)]).toEqual([true, NO_RECEIPTS])
     expect(copy.expectReceipts).not.toHaveBeenCalled()
   })
 
@@ -300,7 +302,7 @@ describe.each([
     const result = await call()
 
     // #then
-    expect([result.isError, textOf(result)]).toEqual([true, 'This server doesn’t keep receipts.'])
+    expect([result.isError, textOf(result)]).toEqual([true, NO_RECEIPTS])
     expect(copy[method]).not.toHaveBeenCalled()
   })
 

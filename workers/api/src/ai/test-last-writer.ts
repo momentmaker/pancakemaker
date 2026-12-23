@@ -124,11 +124,12 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     }
   }
 
-  // When the person set an expense back to exactly what the AI had, an undo can't tell.
+  // When the person set an expense back to exactly what the AI had, an undo can't tell. That it
+  // came back after the batch deleted it, it can.
   function isSetBack(was: SeenExpense, field: Field, change?: BatchedExpense): boolean {
     const left = change?.changes
       .map(({ after }) => after)
-      .filter(({ deleted }) => deleted === was.deleted)
+      .filter(({ deleted }) => field === 'deleted' || deleted === was.deleted)
       .at(-1)
     if (!change?.isTouchedByOthers || !change.fields.has(field)) return false
     if (!left || left[field] !== was[field]) return false

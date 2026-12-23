@@ -824,6 +824,68 @@ describe('undoing a batch with a received file', () => {
     expect(await undoneValues()).toEqual([2])
   })
 
+  it('keeps a receipt that the batch removed and the person brought back, also the second time', async () => {
+    // #given
+    const { expense, id, batch } = await expenseWithReceipt()
+    const [{ version }] = (await ledger.search(PERSON, {})).expenses
+    const item = { receipt_id: id, expense_id: expense, version }
+    await ledger.removeReceipt(PERSON, CONNECTION, item, { batch })
+    await personChanges(id, { deleted_at: null })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(keptReceipt(id))
+    expect(await ledger.undo(PERSON, batch)).toEqual(keptReceipt(id))
+    expect(await onPhone(id)).toMatchObject({ expense_key: expense, deleted_at: null })
+    expect(await undoneValues()).toEqual([0, 0])
+    await everywhere()
+  })
+
+  describe('that also deleted the expense, which the person brought back', () => {
+    // Like an edit on a device that was offline, which logs the whole row.
+    const personBringsBack = (id: string): Promise<unknown> =>
+      onLaptop(async () => {
+        await laptop.db.execute('UPDATE expenses SET deleted_at = NULL WHERE id = ?', [id])
+        await editOnLaptop(id, { amount: 450 })
+      })
+
+    async function aiDeletes(id: string, batch: string): Promise<void> {
+      const [{ version }] = (await ledger.search(PERSON, {})).expenses
+      await ledger.deleteExpenses(PERSON, CONNECTION, [{ id, version }], { batch })
+      await nextMoment()
+    }
+
+    it('keeps the receipt when the person brought that back too', async () => {
+      // #given
+      const { expense, id, batch } = await expenseWithReceipt()
+      await aiDeletes(expense, batch)
+      await personBringsBack(expense)
+      await personChanges(id, { deleted_at: null })
+
+      // #then
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...keptReceipt(id), undone: 1 })
+      expect(await onPhone(id)).toMatchObject({ expense_key: expense, deleted_at: null })
+      await everywhere()
+    })
+
+    it('keeps an added expense, and its added receipt stays removed', async () => {
+      // #given
+      const { id: added, batch } = await aiAdds()
+      const { id } = await aiExpects(added, { options: { batch } })
+      await personSends(id)
+      await nextMoment()
+      await aiDeletes(added, batch)
+      await personBringsBack(added)
+
+      // #then
+      const kept = [{ type: 'expense', id: added, name: 'expense', reason: 'It was changed later' }]
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 1, kept })
+      expect(await ledger.undo(PERSON, batch)).toEqual({ ...NONE_KEPT, undone: 0, kept })
+      expect((await ledger.search(PERSON, {})).expenses).toMatchObject([{ id: added }])
+      expect(await onPhone(id)).toMatchObject(removed)
+      await everywhere()
+    })
+  })
+
   it.each<[string, Parameters<typeof changeReceipt>[3], string]>([
     ['in the tray', { expense_key: null }, 'Corner Cafe'],
     ['on another expense', { expense_key: 'another' }, 'Corner Cafe'],

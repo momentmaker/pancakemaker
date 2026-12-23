@@ -21,7 +21,8 @@ export interface ReceiptLedger {
   remove(item: ReceiptRemoval, options: EditOptions): Promise<EditResult>
 }
 
-const NO_RECEIPTS = 'This server doesn’t keep receipts.'
+const NO_RECEIPTS =
+  'This server doesn’t keep receipts. You can still add and change expenses without them.'
 
 const expectInput = z.strictObject({
   items: z
@@ -77,7 +78,7 @@ const linkInput = z.strictObject({
     .string()
     .optional()
     .describe(
-      'ID of the expense the receipt is on now. Needed only to move it from one expense to another.',
+      'ID of the expense the receipt is on now, to move it from there. Leave it out if the receipt isn’t on an expense.',
     ),
   vendor: z
     .string()

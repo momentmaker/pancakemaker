@@ -128,6 +128,9 @@ export function isSameReceipt(a: ReceiptSnapshot, b: ReceiptSnapshot): boolean {
   return COMPARED_RECEIPT_VALUES.every((field) => a[field] === b[field])
 }
 
+export const hasSameScan = (a: ReceiptSnapshot, b: ReceiptSnapshot): boolean =>
+  a.scan_status === b.scan_status && isSameList(a.unclear, b.unclear)
+
 export interface ChangeView {
   type: RecordType
   kind: 'added' | 'changed' | 'deleted'

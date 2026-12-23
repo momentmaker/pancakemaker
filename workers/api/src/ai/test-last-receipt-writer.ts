@@ -14,7 +14,9 @@ interface SeenReceipt {
 
 interface Seen {
   receipts: Map<string, SeenReceipt>
-  liveKeys: Set<string> // of the expenses that aren't deleted
+  categoryOf: Map<string, string> // by the key of each expense, also deleted ones
+  liveKeys: Set<string>
+  categories: Set<string>
 }
 
 const FIELDS = ['deleted', 'expense_key', 'vendor', 'receipt_date', 'total', 'currency'] as const
@@ -38,19 +40,18 @@ async function readSeen(db: Database): Promise<Seen> {
     `SELECT id, deleted_at IS NOT NULL AS deleted, expense_key, vendor, receipt_date, total, currency
      FROM receipts`,
   )
-  const live = await db.query<{ key: string }>(
-    `SELECT ${EXPENSE_KEY_SQL} AS key FROM expenses e WHERE e.deleted_at IS NULL`,
+  const expenses = await db.query<{ key: string; category_id: string; deleted_at: string | null }>(
+    `SELECT ${EXPENSE_KEY_SQL} AS key, e.category_id, e.deleted_at FROM expenses e`,
   )
+  const categories = await db.query<{ id: string }>('SELECT id FROM categories')
+  const live = expenses.filter(({ deleted_at }) => deleted_at === null)
   return {
     receipts: new Map(receipts.map(({ id, ...receipt }) => [id, receipt])),
+    categoryOf: new Map(expenses.map(({ key, category_id }) => [key, category_id])),
     liveKeys: new Set(live.map(({ key }) => key)),
+    categories: new Set(categories.map(({ id }) => id)),
   }
 }
-
-const isAsDeleted =
-  (was: SeenReceipt) =>
-  ({ deleted }: SeenReceipt): boolean =>
-    deleted === was.deleted
 
 const differences = (a: SeenReceipt | undefined, b: SeenReceipt): Field[] =>
   FIELDS.filter((field) => !a || a[field] !== b[field])
@@ -60,7 +61,12 @@ const differences = (a: SeenReceipt | undefined, b: SeenReceipt): Field[] =>
  * tells the batches apart, because an undo may not change what a later batch did either.
  */
 export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptWriter> {
-  let seen: Seen = { receipts: new Map(), liveKeys: new Set() }
+  let seen: Seen = {
+    receipts: new Map(),
+    categoryOf: new Map(),
+    liveKeys: new Set(),
+    categories: new Set(),
+  }
   const written = new Map<string, Values>()
   const batches = new Map<string, Map<string, BatchedReceipt>>()
 
@@ -109,16 +115,17 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
     seen = now
   }
 
-  // When it was set back to exactly what the batch had left, or to what it was before the batch
-  // removed it, an undo can't tell. Of a removed one, it only looks at where it was.
+  // When it was set back to exactly what the batch had left, an undo can't tell.
   function isSetBack(was: SeenReceipt, batched: BatchedReceipt | undefined): boolean {
-    const left = batched?.changes
-      .map(({ after }) => after)
-      .filter(isAsDeleted(was))
-      .at(-1)
-    if (!left || !batched?.isTouchedByOthers) return false
-    if (left.deleted && was.deleted) return left.expense_key === was.expense_key
+    const left = batched?.changes.at(-1)?.after
+    if (!left || !batched.isTouchedByOthers) return false
     return differences(left, was).length === 0
+  }
+
+  function wentWithCategory(key: string, now: Seen): boolean {
+    const category = seen.categoryOf.get(key)
+    if (category === undefined || seen.liveKeys.has(key)) return false
+    return !now.categoryOf.has(key) || !now.categories.has(category)
   }
 
   function mayChange(
@@ -133,9 +140,12 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
     const receipt = now.receipts.get(id)!
     const comesBack = was.deleted === 1 && receipt.deleted === 0
     if (field === 'expense_key') {
-      // The tray takes what the batch changed or removed when its expense is gone.
+      const key = was.expense_key ?? ''
+      if (receipt.expense_key !== null || now.liveKeys.has(key)) return false
+      // The tray takes what the batch changed or removed when its expense is gone, and what was on
+      // a deleted expense that goes for good, or loses its category, with an undone category.
       const isPutBack = comesBack || batched !== undefined
-      return isPutBack && receipt.expense_key === null && !now.liveKeys.has(was.expense_key ?? '')
+      return isPutBack || wentWithCategory(key, now)
     }
     // It comes back with an expense that the batch had deleted.
     const wentWith = batched?.changes.some(({ withExpense }) => withExpense === was.expense_key)

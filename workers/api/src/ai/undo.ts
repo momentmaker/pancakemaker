@@ -1,9 +1,14 @@
 import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
-import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
+import { EXPENSE_KEY_SQL, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { logSyncEntry, restoreExpense } from '@pancakemaker/ledger/queries'
-import { changeReceipt, getReceipt } from '@pancakemaker/ledger/receipts'
+import {
+  changeReceipt,
+  getReceipt,
+  unlinkReceiptsFromExpenses,
+  type ReceiptChange,
+} from '@pancakemaker/ledger/receipts'
 import { KEEP_DELETED_MS } from '../lib/receipt-cleanup.js'
 import type { LogEntry } from '../lib/sync-log.js'
 import type { StoredChange } from './batches.js'
@@ -13,6 +18,7 @@ import { overwriteExpense } from './overwrite-expense.js'
 import { planChanges } from './plan-changes.js'
 import { findExpenseByKey } from './reads.js'
 import {
+  hasSameScan,
   isSameExpense,
   isSameReceipt,
   readCategory,
@@ -66,7 +72,7 @@ type Step =
 /** What working out an undo needs from D1. */
 export interface UndoContext {
   startedAt: string
-  addedInBatch: ReadonlySet<string>
+  addedInBatch: ReadonlySet<string> // expenses and receipts
   // The newest change still in place that another batch made to each expense and receipt.
   changesInOtherBatches: ReadonlyMap<string, number>
   // The newest one still in place of each receipt that this batch removed too, by itself or with
@@ -84,19 +90,19 @@ interface Undoing extends Omit<UndoContext, 'restorable'> {
   now: Date
   erasedReceipts: Set<string>
   putInTray: Set<string> // receipts of this undo whose expense is gone
+  broughtBack: Set<string> // receipts that came back after this batch removed them with an expense
 }
 
 // With the first expense of a series, its deleted charges go for good from every category.
-async function deletedWith(db: Database, categories: string[]): Promise<string[]> {
-  const rows = await db.query<{ id: string }>(
+async function deletedWith(db: Database, categories: string[]): Promise<ExpenseOccurrence[]> {
+  return db.query<ExpenseOccurrence>(
     `WITH going AS (SELECT value FROM json_each(?))
-     SELECT id FROM expenses WHERE deleted_at IS NOT NULL AND (
+     SELECT id, source_expense_id, date FROM expenses WHERE deleted_at IS NOT NULL AND (
        category_id IN going
        OR source_expense_id IN (SELECT id FROM expenses WHERE category_id IN going)
      )`,
     [JSON.stringify(categories)],
   )
-  return rows.map((row) => row.id)
 }
 
 /** The deleted expenses that would go for good with the categories a batch added. */
@@ -105,7 +111,8 @@ export async function deletedInAddedCategories(
   changes: StoredChange[],
 ): Promise<string[]> {
   const categories = changes.filter(({ table }) => table === 'categories').map(({ id }) => id)
-  return categories.length === 0 ? [] : deletedWith(db, categories)
+  if (categories.length === 0) return []
+  return (await deletedWith(db, categories)).map((expense) => expense.id)
 }
 
 const NAME_COLUMNS = { expenses: 'description', categories: 'name', receipts: 'vendor' } as const
@@ -252,6 +259,11 @@ type DeletedExpense = Pick<ExpenseSnapshot, 'date' | 'amount' | 'description'> &
 const hasSameValues = (row: DeletedExpense, before: ExpenseSnapshot): boolean =>
   row.date === before.date && row.amount === before.amount && row.description === before.description
 
+// It isn't this undo that brought it back. When the batch had added it too, undoing that would
+// take it away again.
+const keepIfAdded = ({ addedInBatch }: Undoing, id: string): Step =>
+  addedInBatch.has(id) ? { kept: CHANGED_LATER } : 'already_gone'
+
 async function undoDeletion(
   undoing: Undoing,
   change: StoredChange,
@@ -266,9 +278,17 @@ async function undoDeletion(
     [id],
   )
   if (!row) return undoing.addedInBatch.has(id) ? 'already_gone' : { kept: WENT_WITH_PLACE }
+  for (const receipt of before.receipts) {
+    if (await readReceipt(undoing.tx, receipt)) undoing.broughtBack.add(receipt)
+  }
   if (row.deleted_at === null) {
-    const { restored } = await restoreReceipts(undoing, change, before.receipts)
-    return restored > 0 ? 'receipts_put_back' : 'already_gone'
+    // The expense stays, so putting back a receipt that the batch had added to it is no use: undoing
+    // that addition would remove it again.
+    const isAdded = undoing.addedInBatch.has(id)
+    const receipts = before.receipts.filter((r) => !isAdded || !undoing.addedInBatch.has(r))
+    const { restored } = await restoreReceipts(undoing, change, receipts)
+    if (restored > 0) return 'receipts_put_back'
+    return keepIfAdded(undoing, id)
   }
   if (isChangedByLaterBatch(undoing, change) || !hasSameValues(row, before)) {
     return { kept: DELETED_LATER }
@@ -294,10 +314,18 @@ async function undoCategory(
     [id],
   )
   if (live.length > 0) return { kept: HAS_EXPENSES }
-  if ((await deletedWith(tx, [id])).some((expense) => restorable.has(expense))) {
+  const deleted = await deletedWith(tx, [id])
+  if (deleted.some((expense) => restorable.has(expense.id))) {
     return { kept: HAS_RESTORABLE_EXPENSES }
   }
-  return { undo: () => deleteGroup(tx, userId, 'categories', id) }
+  return {
+    undo: async () => {
+      // A device can put a receipt on an expense that another one deleted meanwhile. In the tray
+      // it isn't lost with that expense.
+      await unlinkReceiptsFromExpenses(tx, userId, deleted)
+      await deleteGroup(tx, userId, 'categories', id)
+    },
+  }
 }
 
 function isReceiptAsLeft(
@@ -331,8 +359,20 @@ async function undoReceiptAddition(
   const { id } = change
   const current = await readReceipt(tx, id)
   if (!current) return 'already_gone'
-  if (!isReceiptAsLeft(undoing, change, after, current)) return { kept: CHANGED_LATER }
+  if (undoing.broughtBack.has(id) || !isReceiptAsLeft(undoing, change, after, current)) {
+    return { kept: CHANGED_LATER }
+  }
   return { undo: () => changeReceipt(tx, userId, id, { deleted_at: now.toISOString() }) }
+}
+
+// Nothing when the person's own scan changed it since.
+function scanToPutBack(
+  before: ReceiptSnapshot,
+  after: ReceiptSnapshot,
+  current: ReceiptSnapshot,
+): Pick<ReceiptChange, 'scan_status' | 'unclear'> {
+  if (!hasSameScan(after, current)) return {}
+  return { scan_status: before.scan_status, unclear: JSON.stringify(before.unclear) }
 }
 
 async function undoReceiptChange(
@@ -348,11 +388,16 @@ async function undoReceiptChange(
   const current = await readReceipt(tx, id)
   if (!current) return { kept: DELETED_LATER }
   if (!isReceiptAsLeft(undoing, change, after, current)) return { kept: CHANGED_LATER }
-  const { vendor, date: receipt_date, total, currency, scan_status } = before
-  const details = { vendor, receipt_date, total, currency, scan_status }
-  const unclear = JSON.stringify(before.unclear)
+  const { vendor, date: receipt_date, total, currency } = before
+  const details = {
+    vendor,
+    receipt_date,
+    total,
+    currency,
+    ...scanToPutBack(before, after, current),
+  }
   const expense_key = await keyToPutBack(undoing, id, before)
-  return { undo: () => changeReceipt(tx, userId, id, { ...details, unclear, expense_key }) }
+  return { undo: () => changeReceipt(tx, userId, id, { ...details, expense_key }) }
 }
 
 async function undoReceiptRemoval(
@@ -363,10 +408,16 @@ async function undoReceiptRemoval(
   const { tx, userId, erasedReceipts, removedInOtherBatches } = undoing
   const { id } = change
   const row = await getReceipt(tx, id)
-  if (!row || row.deleted_at === null) return 'already_gone'
-  // On another expense or in the tray, it had come back before it was removed again.
+  if (!row) return 'already_gone'
+  if (row.deleted_at === null) return keepIfAdded(undoing, id)
+  const { expense_key: key, vendor, receipt_date: date, total, currency } = row
+  // With other values, it had come back before it was removed again.
+  const isAsBefore = isSameReceipt(
+    { ...before, expense_key: key, vendor, date, total, currency },
+    before,
+  )
   const isRemovedLater = (removedInOtherBatches.get(id) ?? 0) > change.change_id
-  if (isRemovedLater || row.expense_key !== before.expense_key) {
+  if (isRemovedLater || isChangedByLaterBatch(undoing, change) || !isAsBefore) {
     return { kept: DELETED_LATER }
   }
   if (isErased(undoing, row.deleted_at)) {
@@ -413,6 +464,7 @@ export async function planUndo(
       now,
       erasedReceipts: new Set(),
       putInTray: new Set(),
+      broughtBack: new Set(),
     }
     const undone: number[] = []
     const already_gone: number[] = []
