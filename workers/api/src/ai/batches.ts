@@ -93,6 +93,20 @@ export async function isOwnRecentBatch(db: D1Database, where: OwnBatch): Promise
   return row !== null
 }
 
+/** The batches this connection started in the last 24 hours, undone or not. */
+export async function ownRecentBatches(
+  db: D1Database,
+  { userId, connectionId, now }: Omit<OwnBatch, 'batch'>,
+): Promise<Set<string>> {
+  const { results } = await db
+    .prepare(
+      'SELECT id FROM ai_batches WHERE user_id = ? AND connection_id = ? AND created_at >= ?',
+    )
+    .bind(userId, connectionId, timeBefore(now, OWN_MS))
+    .all<{ id: string }>()
+  return new Set(results.map(({ id }) => id))
+}
+
 /** What the AIs of a person saved today. */
 export async function savedToday(db: D1Database, userId: string, now: Date): Promise<Amounts> {
   const row = await db

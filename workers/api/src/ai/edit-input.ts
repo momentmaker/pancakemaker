@@ -57,7 +57,7 @@ export function checkStoredDescription(description: string | null, problems: Pro
   })
 }
 
-export function readTags(values: string[], problems: Problem[]): string[] {
+export function readTags(values: string[], problems: Problem[], current: string[] = []): string[] {
   const tags = [...new Set(values.map((tag) => tag.trim().replace(/^\+/, '').toLowerCase()))]
   const isTag = (tag: string): boolean => /^\S+$/.test(tag) && tag.length <= MAX_TAG_LENGTH
   if (tags.length > MAX_TAGS || !tags.every(isTag)) {
@@ -66,10 +66,10 @@ export function readTags(values: string[], problems: Problem[]): string[] {
     })
   }
   // An exported tag starts with +, as a formula can.
-  if (tags.some((tag) => /[()"=|!]/.test(tag))) {
+  if (tags.some((tag) => /[()"=|!]/.test(tag) && !current.includes(tag))) {
     problems.push({
       message:
-        'A tag can’t contain ( ) " = | or !, because a spreadsheet could read an exported tag as a formula',
+        'A tag you add to an expense can’t contain ( ) " = | or !, because a spreadsheet could read an exported tag as a formula',
     })
   }
   return tags

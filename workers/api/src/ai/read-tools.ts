@@ -3,7 +3,14 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { findFile, receiptKey, receiptLimits, storageUsed } from '../lib/receipt-files.js'
 import { readBatchActivity } from './activity.js'
-import { listBatches, UNDO_DAYS } from './batches.js'
+import {
+  listBatches,
+  OWN_BATCH_HOURS,
+  ownRecentBatches,
+  UNDO_DAYS,
+  type BatchView,
+} from './batches.js'
+import type { AiAccess } from './connections.js'
 import { UnknownBatchError } from './errors.js'
 import { AMOUNT_FORMAT } from './plain-amount.js'
 import {
@@ -24,9 +31,11 @@ import type { AiBindings } from './setup.js'
 import { changeView } from './snapshots.js'
 import { answer, refusal, toolRunner } from './tool-answers.js'
 
-/** The server copy of one person's expenses. */
+/** The server copy of one person's expenses, as one connection reads it. */
 export interface ReadLedger {
   userId: string
+  connectionId: string
+  access: AiAccess
   overview(): Promise<Overview>
   search(filter: ExpenseFilter): Promise<ExpensePage>
   totals(query: TotalsQuery): Promise<Totals>
@@ -154,15 +163,27 @@ async function receiptWithFile(
 }
 
 async function activity(
-  { userId }: ReadLedger,
+  { userId, connectionId, access }: ReadLedger,
   db: D1Database,
   { batch, ...page }: z.infer<typeof activityInput>,
 ): Promise<CallToolResult> {
   const now = new Date()
-  if (batch === undefined) return answer(await listBatches(db, userId, { ...page, now }))
+  const own =
+    access === 'edit'
+      ? await ownRecentBatches(db, { userId, connectionId, now })
+      : new Set<string>()
+  // The person can undo more than this connection can.
+  const asSeen = (view: BatchView): BatchView => ({
+    ...view,
+    can_undo: view.can_undo && own.has(view.id),
+  })
+  if (batch === undefined) {
+    const { batches, next_cursor } = await listBatches(db, userId, { ...page, now })
+    return answer({ batches: batches.map(asSeen), next_cursor })
+  }
   const found = await readBatchActivity(db, userId, batch, { ...page, now }, changeView)
   if (!found) throw new UnknownBatchError()
-  return answer(found)
+  return answer({ ...found, batch: asSeen(found.batch) })
 }
 
 /** Without a ledger, today's calls are used up. */
@@ -270,6 +291,10 @@ export function registerReadTools(
       description:
         'Lists what connected AI apps changed for this person, in batches, newest first. Returns ' +
         'each batch’s app, summary, time, number of changes and how many of those aren’t undone. ' +
+        'can_undo is true only when you can undo the batch with undo_batch: this connection can ' +
+        `edit, it started the batch in the last ${OWN_BATCH_HOURS} hours, and something is left to ` +
+        'undo. The person may still be able to undo the others in Pancakemaker under Settings, AI ' +
+        'activity. ' +
         'With batch, returns the changes of that batch, also newest first: before is null ' +
         'for something added and after is null for something deleted, and a change shows only the ' +
         'fields that differ. Category and panel names are the ones from the time of the change. ' +

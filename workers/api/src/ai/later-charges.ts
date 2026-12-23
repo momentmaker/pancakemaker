@@ -31,9 +31,25 @@ function liveChargesOfSeries(tx: Database, id: string): Promise<Charge[]> {
   )
 }
 
+// The app copies the newest charge. So when one of these was there before the batch, those after
+// it copied that one instead, unless the batch had deleted it.
+function addedFromUndone(
+  later: Charge[],
+  startedAt: string,
+  putBack: ReadonlySet<string>,
+): Charge[] {
+  const added: Charge[] = []
+  for (const charge of later) {
+    if (charge.created_at >= startedAt) added.push(charge)
+    else if (!putBack.has(charge.id)) break
+  }
+  return added
+}
+
 /**
- * Counts the later charges that still have a value from before the undo: one that an edit had
- * set or, when a charge was deleted, that of the charge before it, which the app copied instead.
+ * Counts the charges the app added since the batch started that still have a value from before
+ * the undo: one that an edit had set or, when a charge was deleted, that of the charge before
+ * it, which the app copied instead. They can have copied it through a charge between them.
  */
 export async function countLaterCharges(
   tx: Database,
@@ -41,18 +57,18 @@ export async function countLaterCharges(
   startedAt: string,
 ): Promise<number> {
   const counted = new Set<string>()
+  const putBack = new Set(undone.filter(({ after }) => after === null).map(({ id }) => id))
   for (const { id, after } of undone) {
     const charges = await liveChargesOfSeries(tx, id)
     const position = charges.findIndex((charge) => charge.id === id)
     const copied = after ?? charges[position - 1]
     if (position === -1 || !copied) continue
     const now = charges[position]
-    for (const later of charges.slice(position + 1)) {
-      const mayHaveCopied = after !== null || later.created_at >= startedAt
+    for (const later of addedFromUndone(charges.slice(position + 1), startedAt, putBack)) {
       const hasCopied = COPIED_VALUES.some(
         (field) => later[field] === copied[field] && later[field] !== now[field],
       )
-      if (mayHaveCopied && hasCopied) counted.add(later.id)
+      if (hasCopied) counted.add(later.id)
     }
   }
   return counted.size

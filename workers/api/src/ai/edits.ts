@@ -363,10 +363,10 @@ export async function planUpdates(
     const date = ifGiven(input.date, (value) => readDate(value, problems))
     const amount = ifGiven(input.amount, (value) => readAmount(value, problems))
     const description = ifGiven(input.description, (value) => readDescription(value, problems))
-    const tags = ifGiven(input.tags, (values) => readTags(values, problems))
+    const before = await readExpense(tx, input.id)
+    const tags = ifGiven(input.tags, (values) => readTags(values, problems, before?.tags))
     const live = await findCurrent(input, problems)
     const place = live && (await choosePlace(tx, live, input, problems))
-    const before = await readExpense(tx, input.id)
     if (!live || !before) return null
 
     const target: ExpenseSnapshot = {

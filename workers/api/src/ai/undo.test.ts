@@ -1143,6 +1143,69 @@ describe('later charges of a series', () => {
     // #then
     expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
   })
+
+  it('aren’t counted when they had the value before the edit', async () => {
+    // #given
+    await personSyncsOn('2026-11-20')
+    await personEdits(await chargeOf('2026-11'), { amount: 120_000 })
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1200' })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
+  })
+
+  it('aren’t counted when they copied a charge between them and the edited one', async () => {
+    // #given
+    await personSyncsOn('2026-11-20')
+    await personEdits(await chargeOf('2026-11'), { amount: 120_000 })
+    const { batch } = await aiChanges(await chargeOf('2026-10'), { amount: '1200' })
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
+    expect(await amounts()).toEqual([100_000, 100_000, 100_000, 120_000, 120_000])
+  })
+
+  it('aren’t counted when they copied a charge between them and the deleted one', async () => {
+    // #given
+    await personSyncsOn('2026-11-20')
+    await personEdits(await chargeOf('2026-10'), { amount: 120_000 })
+    const { batch } = await aiDeletes(await chargeOf('2026-10'))
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(0))
+    expect(await amounts()).toEqual([100_000, 100_000, 120_000, 100_000, 100_000])
+  })
+
+  it('are counted when the charge between them was deleted in the batch too', async () => {
+    // #given
+    await personSyncsOn('2026-11-20')
+    await personEdits(await chargeOf('2026-10'), { amount: 120_000 })
+    await personEdits(await chargeOf('2026-11'), { amount: 120_000 })
+    const { batch } = await aiDeletes(await chargeOf('2026-10'))
+    await aiDeletes(await chargeOf('2026-11'), { batch })
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(1, 2))
+    expect(await amounts()).toEqual([100_000, 100_000, 120_000, 120_000, 100_000])
+  })
+
+  it.each<[string, (october: string) => Promise<{ batch: string }>]>([
+    ['an edit', (october) => aiChanges(october, { amount: '1' })],
+    ['a deletion', (october) => aiDeletes(october)],
+  ])('are counted when each copied the one before it after %s', async (_name, change) => {
+    // #given
+    const october = await chargeOf('2026-10')
+    await personEdits(october, { amount: 120_000 })
+    const { batch } = await change(october)
+    await personSyncsOn('2026-11-20')
+    await personSyncsOn('2026-12-20')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(counted(2))
+  })
 })
 
 describe('a batch with more than one change to an expense', () => {

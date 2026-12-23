@@ -31,9 +31,14 @@ Use one batch for one job: give summary on the first call, then pass the batch i
 The person can undo a batch for ${UNDO_DAYS} days in Pancakemaker under Settings, AI activity. You can undo only one that you started in the last ${OWN_BATCH_HOURS} hours.
 The app adds the charges of recurring series itself, so don't add those.`
 
-function readLedger(env: AiBindings, person: Person): ReadLedger {
+function readLedger(
+  env: AiBindings,
+  person: Person,
+  connection: Pick<ReadLedger, 'connectionId' | 'access'>,
+): ReadLedger {
   const copy = copyOf(env, person)
   return {
+    ...connection,
     userId: person.id,
     overview: () => copy.overview(person),
     search: (filter) => copy.search(person, filter),
@@ -130,7 +135,8 @@ export async function serveMcp(
       { name: 'Pancakemaker', version: '1.0.0' },
       { instructions: canEdit ? EDIT_INSTRUCTIONS : INSTRUCTIONS },
     )
-    registerReadTools(server, isOverLimit ? null : readLedger(env, person), env)
+    const connection = { connectionId: props.connectionId, access }
+    registerReadTools(server, isOverLimit ? null : readLedger(env, person, connection), env)
     if (canEdit) {
       registerEditTools(server, isOverLimit ? null : editLedger(env, person, props.connectionId))
     }

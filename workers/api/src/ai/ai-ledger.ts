@@ -120,7 +120,8 @@ async function batchFor(
 }
 
 const WHAT_COUNTS =
-  'An expense counts as one, each tag put on it or taken off as one, and a new tag as one more.'
+  'An expense counts as one, each tag put on it or taken off as one, a new tag as one more, ' +
+  'and each receipt removed or attached as one.'
 
 async function checkLimits(
   db: D1Database,
@@ -135,9 +136,11 @@ async function checkLimits(
     )
   }
   if (inBatch.entries + added.entries > MAX_BATCH_ENTRIES) {
+    const fitsInNewBatch = added.entries <= MAX_BATCH_ENTRIES
+    const orNewBatch = fitsInNewBatch ? ', or start a new batch with a summary' : ''
     throw new InvalidEditError(
       `This batch would hold more than ${count(MAX_BATCH_ENTRIES)} log entries. Nothing was saved. ` +
-        `${WHAT_COUNTS} Use fewer tags or items, or start a new batch with a summary.`,
+        `${WHAT_COUNTS} Use fewer tags or items${orNewBatch}.`,
     )
   }
   const today = await savedToday(db, userId, now)
