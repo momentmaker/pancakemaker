@@ -69,7 +69,7 @@ function Tags({ tags }: { tags: string[] }): ReactNode {
   ))
 }
 
-type BeforeAndAfter = Record<'before' | 'after', AiExpenseValues>
+type ExpenseValuesPair = Record<'before' | 'after', AiExpenseValues>
 
 interface ChangedField {
   name: string
@@ -165,7 +165,7 @@ function DetailLine({ details }: { details: ReactNode[] }): ReactNode {
 }
 
 // Tells expenses with the same name apart. What changed is listed below it.
-function UnchangedDetails({ before, after }: BeforeAndAfter): ReactNode {
+function UnchangedDetails({ before, after }: ExpenseValuesPair): ReactNode {
   return (
     <DetailLine
       details={[
@@ -233,18 +233,25 @@ const isMoved = (before: AiReceiptValues, after: AiReceiptValues): boolean =>
 
 const isOnExpense = ({ expense_id: id }: AiReceiptValues): boolean => id !== null
 
+// Says "expense" before a description, which could read like the other two answers.
+function receiptPlace(values: AiReceiptValues): ReactNode {
+  if (!isOnExpense(values)) return 'Receipts to review'
+  if (!values.expense) return 'an expense without a description'
+  return (
+    <>
+      expense <bdi>{values.expense}</bdi>
+    </>
+  )
+}
+
 function changedReceiptPlace(before: AiReceiptValues, after: AiReceiptValues): ChangedField {
   const isAnotherOne = isOnExpense(before) && isOnExpense(after) && before.expense === after.expense
-  const place = (values: AiReceiptValues): ReactNode => {
-    if (!isOnExpense(values)) return 'Receipts to review'
-    return values.expense ? <bdi>{values.expense}</bdi> : 'an expense without a description'
-  }
   return {
     name: 'Where',
-    before: place(before),
+    before: receiptPlace(before),
     after: (
       <>
-        {place(after)}
+        {receiptPlace(after)}
         {isAnotherOne && ' (a different one)'}
       </>
     ),
@@ -283,13 +290,17 @@ function changedReceiptFields(before: AiReceiptValues, after: AiReceiptValues): 
   return fields
 }
 
-function receiptPlace(values: AiReceiptValues, isRemoved: boolean): ReactNode {
-  if (!isOnExpense(values)) return `${isRemoved ? 'From' : 'In'} Receipts to review`
-  const lead = isRemoved ? 'From' : 'On'
-  if (!values.expense) return `${lead} an expense without a description`
+function ReceiptPlaceDetail({
+  values,
+  isRemoved = false,
+}: {
+  values: AiReceiptValues
+  isRemoved?: boolean
+}): ReactNode {
+  const lead = isRemoved ? 'From' : isOnExpense(values) ? 'On' : 'In'
   return (
     <>
-      {lead} expense <bdi>{values.expense}</bdi>
+      {lead} {receiptPlace(values)}
     </>
   )
 }
@@ -301,7 +312,7 @@ function ReceiptDetails({ change }: { change: AiReceiptChange }): ReactNode {
       <DetailLine
         details={[
           values.date && formatDate(values.date),
-          receiptPlace(values, change.kind === 'deleted'),
+          <ReceiptPlaceDetail values={values} isRemoved={change.kind === 'deleted'} />,
         ]}
       />
     )
@@ -314,7 +325,7 @@ function ReceiptDetails({ change }: { change: AiReceiptChange }): ReactNode {
         details={[
           before.date === after.date && after.date && formatDate(after.date),
           hasSameTotal(before, after) && total && formatAmount(total),
-          !isMoved(before, after) && receiptPlace(after, false),
+          !isMoved(before, after) && <ReceiptPlaceDetail values={after} />,
         ]}
       />
       <ChangedFields fields={changedReceiptFields(before, after)} />

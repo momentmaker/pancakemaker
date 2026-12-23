@@ -154,7 +154,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
       </div>
     )
   }
-  const newestToUndo = batches.findIndex((batch) => batch.can_undo)
+  const newestToUndo = batches.findIndex((batch) => batch.can_undo && batch.not_undone > 0)
   return (
     <>
       <ul ref={list} aria-label="AI activity" className="mt-6 space-y-3">
@@ -162,7 +162,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
           <li key={batch.id} tabIndex={-1} className="rounded-lg focus-visible:outline-neon-cyan">
             <AiBatchCard
               batch={batch}
-              hasNewerToUndo={newestToUndo < index}
+              hasNewerToUndo={newestToUndo !== -1 && newestToUndo < index}
               ask={ask}
               onUndoAnswered={dropEarlierLists}
               onReload={reloadBatch}

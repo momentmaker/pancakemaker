@@ -34,9 +34,68 @@ const countChanges = (count: number): string => (count === 1 ? '1 change' : `${c
 
 const countReceipts = (count: number): string => (count === 1 ? '1 receipt' : `${count} receipts`)
 
+const waitingIn = (batch: AiBatch): number => batch.waiting_receipts ?? 0
+
+const onlyWaits = (batch: AiBatch): boolean => batch.not_undone === 0 && waitingIn(batch) > 0
+
+interface UndoWords {
+  title: string
+  action: string
+  busy: string
+  failed: string
+  unsure: string
+  gone: string
+  maybeDone: string
+  foundDone: string
+  foundNotDone: string
+  checkFailed: string
+}
+
+const UNDO: UndoWords = {
+  title: 'Undo changes',
+  action: 'Undo',
+  busy: 'Undoing…',
+  failed: 'Couldn’t undo.',
+  unsure: 'The server didn’t confirm the undo.',
+  gone: 'The server no longer has this batch, so it can’t be undone. You can still change its expenses yourself.',
+  maybeDone: 'This batch may have been undone.',
+  foundDone: 'Checked again: it was undone.',
+  foundNotDone: 'Checked again: it isn’t undone. You can try again.',
+  checkFailed: 'Couldn’t load this batch again. Check it again before you undo anything.',
+}
+
+const STOP_WAITING: UndoWords = {
+  title: 'Stop waiting',
+  action: 'Stop waiting',
+  busy: 'Stopping…',
+  failed: 'Couldn’t stop waiting.',
+  unsure: 'The server didn’t confirm that it stopped waiting.',
+  gone: 'The server no longer has this batch, so there’s nothing left to stop.',
+  maybeDone: 'This batch may have stopped waiting.',
+  foundDone: 'Checked again: it stopped waiting.',
+  foundNotDone: 'Checked again: it’s still waiting. You can try again.',
+  checkFailed: 'Couldn’t load this batch again. Check it again before you try again.',
+}
+
+// Undoing a batch that only waits for files changes no expense.
+const wordsFor = (batch: AiBatch): UndoWords => (onlyWaits(batch) ? STOP_WAITING : UNDO)
+
 /** A batch with the number of the request that brought it. */
 export interface LoadedBatch extends AiBatch {
   request: number
+}
+
+function UndoQuestion({ batch }: { batch: AiBatch }): ReactNode {
+  const waiting = waitingIn(batch)
+  if (onlyWaits(batch)) return `Stop waiting for ${countReceipts(waiting)}?`
+  const count = countChanges(batch.not_undone)
+  return (
+    <>
+      {batch.undone_at ? `Undo the ${count}` : `Undo ${count}`} by <bdi>{batch.app}</bdi>
+      {batch.undone_at && ` that ${wasOrWere(batch.not_undone)} kept`}
+      {waiting > 0 && ` and stop waiting for ${countReceipts(waiting)}`}?
+    </>
+  )
 }
 
 interface UndoDialogProps {
@@ -56,20 +115,28 @@ function UndoDialog({
   onClose,
   onUndo,
 }: UndoDialogProps): ReactNode {
-  const count = countChanges(batch.not_undone)
+  const words = wordsFor(batch)
   return (
-    <Modal open onClose={onClose} title="Undo changes" busy={busy}>
+    <Modal open onClose={onClose} title={words.title} busy={busy}>
       <div className="space-y-3 text-sm text-text-secondary [overflow-wrap:anywhere]">
         <p className="text-text-primary">
-          {batch.undone_at ? `Undo the ${count}` : `Undo ${count}`} by <bdi>{batch.app}</bdi>
-          {batch.undone_at && ` that ${wasOrWere(batch.not_undone)} kept`}?
+          <UndoQuestion batch={batch} />
         </p>
         <p>
           <bdi>{batch.summary}</bdi>
         </p>
-        <p>What was changed or deleted since then is kept. You’ll see a list of it.</p>
-        {hasNewerToUndo && (
-          <p>Newer batches are best undone first, because changes they made are kept.</p>
+        {onlyWaits(batch) ? (
+          <p>
+            <bdi>{batch.app}</bdi> asked for {waitingIn(batch) === 1 ? 'it' : 'them'}. Your expenses
+            stay as they are.
+          </p>
+        ) : (
+          <>
+            <p>What was changed or deleted since then is kept. You’ll see a list of it.</p>
+            {hasNewerToUndo && (
+              <p>Newer batches are best undone first, because changes they made are kept.</p>
+            )}
+          </>
         )}
       </div>
       {problem && (
@@ -82,7 +149,7 @@ function UndoDialog({
           Cancel
         </Button>
         <Button variant="danger" className={TOUCH_TARGET} disabled={busy} onClick={onUndo}>
-          {busy ? 'Undoing…' : 'Undo'}
+          {busy ? words.busy : words.action}
         </Button>
       </div>
     </Modal>
@@ -98,19 +165,23 @@ type Answer =
 // What was asked for up to the answer may not show the undo yet. Only a later request can.
 type Outcome = Answer & { sentFor: AiBatch; lastRequest: number }
 
-function describeAnswer(answer: Answer): string {
-  if (answer.kind === 'unsure') {
-    return 'The server didn’t confirm the undo.'
-  }
-  if (answer.kind === 'gone') {
-    return 'The server no longer has this batch, so it can’t be undone. You can still change its expenses yourself.'
-  }
-  if (answer.kind === 'refused') return `Couldn’t undo. ${answer.reason.replace(/\.$/, '')}.`
-  const { undone, kept } = answer.result
-  const lead = undone === 0 ? 'Nothing was undone.' : `${countChanges(undone)} undone.`
+function describeResult({ undone, kept, stopped_waiting: stopped = 0 }: AiUndoResult): string {
+  const done = [
+    undone > 0 && `${countChanges(undone)} undone.`,
+    stopped > 0 && `No longer waiting for ${countReceipts(stopped)}.`,
+  ].filter(Boolean)
+  const lead = done.join(' ') || 'Nothing was undone.'
   return kept.length > 0 ? `${lead} This was kept:` : lead
 }
 
+function describeAnswer(answer: Answer, words: UndoWords): string {
+  if (answer.kind === 'undone') return describeResult(answer.result)
+  if (answer.kind === 'refused') return `${words.failed} ${answer.reason.replace(/\.$/, '')}.`
+  return words[answer.kind]
+}
+
+// Fewer waiting files are no sign of an undo, because files also arrive. An undo that stops the
+// waiting is always the first one, which sets the time.
 const wasUndoneSince = (before: AiBatch, now: AiBatch): boolean =>
   now.undone_at !== before.undone_at || now.not_undone < before.not_undone
 
@@ -123,11 +194,16 @@ const LEAD_COLORS: Record<Answer['kind'], string> = {
 
 function KeptName({ type, name }: AiKeptRecord): ReactNode {
   if (type === 'expense') return <bdi>{name}</bdi>
-  if (type === 'receipt' && name === 'receipt') return 'Receipt'
+  const hasName = type === 'category' || name !== 'receipt'
   return (
     <>
-      <span className="text-text-secondary">{type === 'receipt' ? 'Receipt' : 'Category'} </span>
-      <bdi>{name}</bdi>
+      <span className="text-text-secondary">{type === 'receipt' ? 'Receipt' : 'Category'}</span>
+      {hasName && (
+        <>
+          {' '}
+          <bdi>{name}</bdi>
+        </>
+      )}
     </>
   )
 }
@@ -212,7 +288,7 @@ export function AiBatchCard({
   const { status, forceSync } = useSync()
   const [isOpen, setIsOpen] = useState(false)
   const [isAsking, setIsAsking] = useState(false)
-  const [isSending, setIsSending] = useState(false)
+  const [sent, setSent] = useState<AiBatch | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [isChecking, setIsChecking] = useState(false)
@@ -224,6 +300,7 @@ export function AiBatchCard({
   const heading = useRef<HTMLHeadingElement>(null)
   const summaryId = useId()
 
+  const isSending = sent !== null
   const isOutOfDate = outcome !== null && batch.request <= outcome.lastRequest
   const isRechecked = outcome?.kind === 'unsure' && !isOutOfDate
   const foundUndone = isRechecked && wasUndoneSince(outcome.sentFor, batch)
@@ -234,9 +311,10 @@ export function AiBatchCard({
     setSyncStep('waiting')
   }, [forceSync])
 
+  const foundUndoneChanges = foundUndone && !onlyWaits(outcome.sentFor)
   useEffect(() => {
-    if (foundUndone) void syncAfterUndo()
-  }, [foundUndone, syncAfterUndo])
+    if (foundUndoneChanges) void syncAfterUndo()
+  }, [foundUndoneChanges, syncAfterUndo])
 
   // Kept once it's reached, because later syncs have nothing to do with this undo.
   const reachedStep = syncStep === 'waiting' && status === 'synced' ? 'synced' : syncStep
@@ -295,7 +373,8 @@ export function AiBatchCard({
       showAnswer({ kind: 'undone', result: result.data })
       if (result.data.undone > 0) void syncAfterUndo()
     } else if (result.status === 401) {
-      setProblem(`Your undo didn’t go through. ${whatToDo(result)}`)
+      const lead = onlyWaits(batch) ? STOP_WAITING.failed : 'Your undo didn’t go through.'
+      setProblem(`${lead} ${whatToDo(result)}`)
     } else if (result.status === 404) {
       showAnswer({ kind: 'gone' })
     } else if (result.status === 409) {
@@ -312,11 +391,11 @@ export function AiBatchCard({
       return
     }
     sending.current = true
-    setIsSending(true)
+    setSent(batch)
     setProblem(null)
     await sendUndo()
     sending.current = false
-    setIsSending(false)
+    setSent(null)
   }
 
   // A browser can close the dialog during an undo. Its problem then shows on the card.
@@ -333,18 +412,15 @@ export function AiBatchCard({
   const isGone = outcome?.kind === 'gone' && isOutOfDate
   const canCheckAgain = isOutOfDate && !isGone && !isChecking
   const canUndo = batch.can_undo && !isGone && !canCheckAgain
-  const waiting = isOutOfDate ? 0 : (batch.waiting_receipts ?? 0)
-  const isTooOld = !batch.can_undo && batch.not_undone > 0
+  const waiting = isOutOfDate ? 0 : waitingIn(batch)
+  const hasStoppedWaiting = batch.changes === 0 && waitingIn(batch) === 0
+  const isTooOld = !batch.can_undo && (batch.not_undone > 0 || waitingIn(batch) > 0)
+  const words = outcome ? wordsFor(outcome.sentFor) : UNDO
   const news = [
-    isOutOfDate && outcome.kind === 'unsure' && 'This batch may have been undone.',
+    isOutOfDate && outcome.kind === 'unsure' && words.maybeDone,
     isChecking && outcome?.kind === 'unsure' && 'Checking…',
-    isRechecked &&
-      (foundUndone
-        ? 'Checked again: it was undone.'
-        : 'Checked again: it isn’t undone. You can try again.'),
-    isOutOfDate &&
-      checkFailed &&
-      'Couldn’t load this batch again. Check it again before you undo anything.',
+    isRechecked && (foundUndone ? words.foundDone : words.foundNotDone),
+    isOutOfDate && checkFailed && words.checkFailed,
     SYNC_NOTES[reachedStep],
   ].filter(Boolean)
 
@@ -372,7 +448,7 @@ export function AiBatchCard({
             disabled={isSending || isChecking}
             onClick={openDialog}
           >
-            {batch.undone_at ? 'Undo the rest' : 'Undo'}
+            {batch.undone_at ? 'Undo the rest' : wordsFor(batch).action}
           </Button>
         )}
         {canCheckAgain && (
@@ -388,10 +464,13 @@ export function AiBatchCard({
       </div>
       {batch.undone_at && (
         <p className={NOTE}>
-          {`Undone ${formatAdded(batch.undone_at)}`}
+          {`${hasStoppedWaiting ? 'Stopped waiting' : 'Undone'} ${formatAdded(batch.undone_at)}`}
           {batch.not_undone > 0 &&
             ` · ${countChanges(batch.not_undone)} ${wasOrWere(batch.not_undone)} kept`}
         </p>
+      )}
+      {hasStoppedWaiting && !batch.undone_at && (
+        <p className={NOTE}>No longer waiting for receipts.</p>
       )}
       {isTooOld && <p className={NOTE}>This is over 90 days old, so it can’t be undone.</p>}
       {problem && !isAsking && batch.can_undo && (
@@ -406,7 +485,7 @@ export function AiBatchCard({
             tabIndex={-1}
             className={`text-sm focus-visible:outline-neon-cyan ${LEAD_COLORS[outcome.kind]}`}
           >
-            {describeAnswer(outcome)}
+            {describeAnswer(outcome, words)}
           </p>
           {outcome.kind === 'undone' && <UndoResultDetails result={outcome.result} />}
           <div role="status" aria-atomic="false" className="text-xs text-text-secondary">
@@ -419,7 +498,7 @@ export function AiBatchCard({
         </div>
       )}
       {waiting > 0 && <WaitingReceipts batchId={batch.id} count={waiting} summaryId={summaryId} />}
-      {batch.changes > 0 ? (
+      {batch.changes > 0 && (
         <button
           type="button"
           aria-expanded={isOpen}
@@ -432,8 +511,6 @@ export function AiBatchCard({
             {isOpen ? '−' : '+'}
           </span>
         </button>
-      ) : (
-        <p className={NOTE}>No changes</p>
       )}
       {isOpen && batch.changes > 0 && (
         <AiBatchChanges
@@ -444,7 +521,7 @@ export function AiBatchCard({
       )}
       {isAsking && (
         <UndoDialog
-          batch={batch}
+          batch={sent ?? batch}
           hasNewerToUndo={hasNewerToUndo}
           busy={isSending}
           problem={problem}

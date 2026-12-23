@@ -118,6 +118,8 @@ export interface AiUndoResult {
   kept: AiKeptRecord[]
   receipts_erased: number
   later_charges: number
+  /** The files it no longer waits for. An older server leaves it out. */
+  stopped_waiting?: number
 }
 
 /** Asks the server for the account on screen. Null means that the answer isn't for this screen. */

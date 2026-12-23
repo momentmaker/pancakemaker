@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { AI_OFF, type AskAi } from '../sync/ai-api'
 import { isSignedInAs } from '../sync/api-client'
 import { useSync } from '../sync/SyncContext'
@@ -9,16 +9,22 @@ interface AskAiState {
   isOff: boolean
 }
 
-/** Asks the server for the account on screen. `onAccountChanged` has to stay the same function. */
+/** Asks the server for the account on screen. */
 export function useAskAi(email: string, onAccountChanged: () => void): AskAiState {
   const { forceSync } = useSync()
   const [isOff, setIsOff] = useState(false)
+  // A new callback must not make a new `ask`, which would load everything again.
+  const accountChanged = useRef(onAccountChanged)
+
+  useLayoutEffect(() => {
+    accountChanged.current = onAccountChanged
+  }, [onAccountChanged])
 
   const ask = useCallback<AskAi>(
     async (call) => {
       const isCurrent = (): boolean => {
         if (isSignedInAs(email)) return true
-        onAccountChanged()
+        accountChanged.current()
         return false
       }
       if (!isCurrent()) return null
@@ -32,7 +38,7 @@ export function useAskAi(email: string, onAccountChanged: () => void): AskAiStat
       else if (result.status === 401) void forceSync()
       return result
     },
-    [email, forceSync, onAccountChanged],
+    [email, forceSync],
   )
 
   return { ask, isOff }
