@@ -817,6 +817,45 @@ describe('a copy with entries that failed to apply', () => {
     expect(await hasFailedEntries()).toBe(true)
   })
 
+  it('is flagged for a tag that fails before its expense is deleted but not for good', async () => {
+    // #given
+    const device = await firstDevice(d1, PERSON)
+    const id = await addExpense(device, await place(device), 'Train')
+    await logSyncEntry(device.db, device.userId, 'expense_tags', `${id}:unknown`, 'create', {
+      expense_id: id,
+      tag_id: 'unknown',
+    })
+    await removeExpense(device.db, device.userId, await editable(device, id))
+    await syncDevice(d1, device, TAG_FAILURE)
+
+    // #when
+    await refresh(copy, PERSON, TAG_FAILURE)
+
+    // #then
+    expect(await hasFailedEntries()).toBe(true)
+  })
+
+  it('is flagged for an expense that fails before it goes for good', async () => {
+    // #given
+    const device = await firstDevice(d1, PERSON)
+    const { id, categoryId } = await taggedExpense(device)
+    await deleteGroup(device.db, device.userId, 'categories', categoryId)
+    await syncDevice(d1, device)
+    await d1
+      .prepare(
+        `UPDATE sync_log SET payload = json_set(payload, '$.category_id', 'unknown')
+         WHERE table_name = 'expenses' AND action = 'create' AND record_id = ?`,
+      )
+      .bind(id)
+      .run()
+
+    // #when
+    await refresh(copy, PERSON, ['expenses create', ...TAG_FAILURE])
+
+    // #then
+    expect(await hasFailedEntries()).toBe(true)
+  })
+
   it('is flagged when another entry fails next to the tag of a deleted expense', async () => {
     // #given
     const device = await deviceWithDeletedTag()
