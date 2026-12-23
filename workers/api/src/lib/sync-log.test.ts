@@ -25,8 +25,10 @@ function entry(id: string): LogEntry {
 describe('readLog', () => {
   it('pages through more entries than fit in one read, in order and without repeats', async () => {
     // #given
-    const ids = Array.from({ length: 1001 }, (_, i) => `e-${String(i).padStart(4, '0')}`)
-    for (const id of ids) {
+    // The index can hide a missing ORDER BY, so rows without one come back reversed.
+    await d1.db.prepare('PRAGMA reverse_unordered_selects = ON').bind().run()
+    const ids = Array.from({ length: 1002 }, (_, i) => `e-${String(i).padStart(4, '0')}`)
+    for (const id of [...ids].reverse()) {
       d1.insertSyncEntry({ id, user_id: USER_ID, server_timestamp: NOW })
     }
 
@@ -39,7 +41,7 @@ describe('readLog', () => {
 
     // #then
     expect([first.entries.length, first.hasMore]).toEqual([1000, true])
-    expect([second.entries.length, second.hasMore]).toEqual([1, false])
+    expect([second.entries.length, second.hasMore]).toEqual([2, false])
     expect([...first.entries, ...second.entries].map((e) => e.id)).toEqual(ids)
   })
 
