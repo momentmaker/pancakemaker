@@ -15,7 +15,7 @@ The goal is to let a person connect their own AI, ask it for the work, and undo 
 - Changes are saved directly, reach every device through sync, and can be undone as a batch.
 - The AI sees what the devices see, and its changes follow the same rules as theirs.
 - Repeating an import adds nothing.
-- Works on self-hosted copies, including on Cloudflare's free plan.
+- Works on self-hosted copies. It hasn't been tried on Cloudflare's free plan, which gives a Worker 10 ms of CPU time per request. A longer history needs more, so it may need the paid Workers plan.
 
 ## Not in this part
 
@@ -167,7 +167,9 @@ Undo needs a connection, because it runs on the server. The app syncs straight a
 
 ## Self-hosting
 
-Setup asks whether to turn on the AI connection (default no). If yes, it creates the KV namespace and adds the Durable Object and the address to the generated config. `doctor` checks them. Without them, the card is hidden and everything else works as before. The self-hosting guide explains how to turn it on later.
+Setup asks whether to turn on the AI connection (default no). If yes, it creates the KV namespace and adds the Durable Object and the address to the generated config. `doctor` checks them. Without them, the card is hidden and everything else works as before. `--with-ai` turns it on later.
+
+`--without-ai` turns it off. Every connected app stops at once, because the KV namespace and the address leave the config. The namespace itself, the Durable Object and the daily cleanup stay, so turning it on again brings the connections back. A copy that has had the Durable Object can't be deployed from a version before 1.15.0.
 
 ## Moving from Wave
 

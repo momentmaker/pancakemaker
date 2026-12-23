@@ -35,7 +35,7 @@ npm install
 npm run setup
 ```
 
-Setup opens Cloudflare in your browser so you can log in. It asks for the email you'll sign in with, whether to turn on email sign-in (most people skip it) and whether to keep [receipts](#optional-receipts), then creates and deploys everything. This takes a few minutes. If your Cloudflare account is new, wrangler may ask you to pick a `workers.dev` subdomain during the deploy. At the end setup prints:
+Setup opens Cloudflare in your browser so you can log in. It asks for the email you'll sign in with, whether to turn on email sign-in (most people skip it), whether to keep [receipts](#optional-receipts) and whether to let people connect an [AI app](#optional-ai-connection), then creates and deploys everything. This takes a few minutes. If your Cloudflare account is new, wrangler may ask you to pick a `workers.dev` subdomain during the deploy. At the end setup prints:
 
 - your app address, for example `https://pancakemaker-1a2.pages.dev`
 - a sign-in link and a code, valid for 60 minutes
@@ -65,7 +65,7 @@ Setup keeps your settings in `.selfhost.json` and only changes what's new. Your 
 npm run doctor
 ```
 
-Doctor checks the API, the database, the sign-in secret and the app, plus receipt storage and the scanning key if you turned those on. It tells you how to fix anything that fails.
+Doctor checks the API, the database, the sign-in secret and the app, plus receipt storage, the scanning key and the AI connection if you turned those on. It tells you how to fix anything that fails.
 
 ## Optional: email sign-in
 
@@ -109,6 +109,34 @@ unset ANTHROPIC_API_KEY
 
 **To turn receipts off**, delete the `receiptsBucket` and `receiptScanning` lines from `.selfhost.json` (keep it valid JSON), then run `npm run setup -- --yes`. The app hides receipts, but the files stay in the R2 bucket and your Anthropic key stays on the Worker, unused. To turn receipts back on, run `npm run setup -- --with-receipts --use-existing`. Add `--with-scanning` for automatic reading, and `--receipts-bucket` if you had chosen another bucket name. If you had changed the limits, pass `--scans-per-month` and `--receipt-storage-mb` again too.
 
+## Optional: AI connection
+
+People can connect their own AI app, such as Claude, to their own ledger. The app can then answer questions about their expenses and, if they allow it, add, change and delete them. Pancakemaker doesn't run an AI for this and needs no AI key.
+
+```bash
+npm run setup -- --with-ai
+```
+
+You can also answer yes when setup asks about it the first time. Setup creates a KV namespace on your Cloudflare account, which holds the connections, and turns on a Durable Object, which gives each connected person a copy of their ledger for the AI to read.
+
+**Cost:** this hasn't been tried on Cloudflare's free plan. Cloudflare gives a free Worker [10 ms of CPU time per request](https://developers.cloudflare.com/workers/platform/limits/#cpu-time), and reading a longer history needs more. If AI answers fail while sync works, the likely fix is Cloudflare's Workers Paid plan, which starts at $5 a month. After you upgrade, run `npm run setup` once more, because Cloudflare sets the CPU limit when a Worker is deployed.
+
+**To connect an app**, open **Settings → AI connection** on a signed-in device and follow [Connect an AI app](apps/web/public/ai-guide.md#connect-an-ai-app). Each person connects their own app, and it sees only their ledger. A connected AI, and the company that runs it, can see the expenses and receipts it reads.
+
+**To turn it off for everyone:**
+
+```bash
+npm run setup -- --without-ai
+```
+
+As soon as that's deployed, every connected app stops working. Changes the apps made stay. The connections are kept, so they come back if you turn it on again with `--with-ai`, except those that went unused for 90 days.
+
+A connection ends for good when the person chooses **Disconnect** next to the app under **Settings → AI connection**. Turning the feature off hides that card and **AI activity**, so disconnect apps and undo their changes first if you want to.
+
+**If you delete `.selfhost.json`**, setup no longer knows that the AI connection was on. Pass `--with-ai` again together with `--use-existing`, or setup turns it off.
+
+**Going back to an older version:** a copy that has had the AI connection can't be deployed from a version before 1.15.0, even after you turn it off. If something is wrong with the AI connection, stay on the current version and turn it off instead.
+
 ## Optional: your own domain
 
 1. In the Cloudflare dashboard, open **Workers & Pages**, choose your Pages project, and add your domain under **Custom domains**. You can also add one to the Worker.
@@ -120,11 +148,13 @@ npm run setup -- --app-url https://money.yourdomain.com --api-url https://api.mo
 
 Leave out `--api-url` if you only added a domain for the app.
 
+If you use the AI connection, a new API address also changes the address for AI apps. Copy the new one from **Settings → AI connection** and connect each app again.
+
 Switching addresses moves the app, not your data. Before you switch, open the app on every device and let it sync (**Settings → Sync now**). Each browser keeps a separate copy of the app for each address, and the old address stops syncing after the switch. Then open the new address on each device, add it to your home screen again if you like, and sign in.
 
 ## Cost and limits
 
-Cloudflare's free Workers plan covers personal and family use. As of December 2026 it includes 100,000 Worker requests a day, and for D1 5 million rows read a day, 100,000 rows written a day, and storage of 500 MB per database (5 GB per account). If a daily D1 limit is reached, sync pauses until midnight UTC. Your ledger keeps working on your devices in the meantime, because it lives in the browser. See [Cloudflare's pricing](https://developers.cloudflare.com/workers/platform/pricing/) for current numbers. Receipts use [R2](https://developers.cloudflare.com/r2/pricing/), which charges for storage and requests beyond its free allowance.
+Cloudflare's free Workers plan covers personal and family use. As of December 2026 it includes 100,000 Worker requests a day, and for D1 5 million rows read a day, 100,000 rows written a day, and storage of 500 MB per database (5 GB per account). If a daily D1 limit is reached, sync pauses until midnight UTC. Your ledger keeps working on your devices in the meantime, because it lives in the browser. See [Cloudflare's pricing](https://developers.cloudflare.com/workers/platform/pricing/) for current numbers. Receipts use [R2](https://developers.cloudflare.com/r2/pricing/), which charges for storage and requests beyond its free allowance. The [AI connection](#optional-ai-connection) may need the Workers Paid plan.
 
 ## Setup flags
 
@@ -145,6 +175,8 @@ Cloudflare's free Workers plan covers personal and family use. As of December 20
 | `--receipts-bucket <name>`      | R2 bucket name (default `pancakemaker-receipts`). Changing it later doesn't move stored files, so older receipts stop opening |
 | `--scans-per-month <number>`    | Scans per person each month (default 100)                                                                                     |
 | `--receipt-storage-mb <number>` | Receipt storage per person in MB (default 1024)                                                                               |
+| `--with-ai`                     | Let people connect their own AI app                                                                                           |
+| `--without-ai`                  | Turn the AI connection off for everyone. Does nothing if it was never on                                                      |
 | `--use-existing`                | Reuse same-named resources from an earlier setup                                                                              |
 
 `--receipts-bucket`, `--scans-per-month` and `--receipt-storage-mb` do nothing unless receipts are on or you are turning them on.
@@ -153,27 +185,34 @@ Cloudflare's free Workers plan covers personal and family use. As of December 20
 
 Start with `npm run doctor`.
 
-| What you see                                         | What to do                                                                                                                                                                         |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `You’re not logged in to Cloudflare`                 | Run `npx wrangler login`, then `npm run setup` again.                                                                                                                              |
-| `This Cloudflare account already has a …`            | If it's from an earlier Pancakemaker setup, add `--use-existing`. Otherwise choose other names with `--pages-project`, `--database-name`, `--worker-name` and `--receipts-bucket`. |
-| `R2 isn’t turned on for this Cloudflare account`     | Turn on R2 in the Cloudflare dashboard (the message has the link), then run setup again.                                                                                           |
-| `Missing … Pass --…`                                 | Add the flag it names and run setup again.                                                                                                                                         |
-| The Worker deploy mentions a `workers.dev` subdomain | Open the onboarding link setup prints (or **Workers & Pages** in the Cloudflare dashboard), choose a `workers.dev` subdomain, then run setup again.                                |
-| Setup finished without a sign-in link                | Run `npm run sign-in-link -- you@example.com`.                                                                                                                                     |
-| `… isn’t answering yet`                              | New addresses can take a few minutes. Run `npm run doctor` later.                                                                                                                  |
-| Doctor: `API accepts the app` failed                 | The app address changed, for example to a custom domain. Run `npm run setup -- --app-url https://…`.                                                                               |
-| Sign-in says the code expired                        | Codes from **Add a device** last 15 minutes, and links from `sign-in-link` last 60. Make a new one.                                                                                |
-| `Too many attempts. Request a new code.`             | Make a new code from **Add a device** or `npm run sign-in-link`.                                                                                                                   |
-| `Too many sign-in codes requested`                   | Use a code or link you already have, or wait 15 minutes for the old ones to expire.                                                                                                |
-| The app says **Signed out**                          | Usually the device went unused for 90 days. Choose **Sign in again**, then use **Add a device** on another device or `npm run sign-in-link`.                                       |
-| Sync errors mentioning D1's free tier daily limit    | Wait until midnight UTC, or move to Cloudflare's Workers Paid plan.                                                                                                                |
+| What you see                                                                  | What to do                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `You’re not logged in to Cloudflare`                                          | Run `npx wrangler login`, then `npm run setup` again.                                                                                                                                                                                                                                         |
+| `This Cloudflare account already has a …`                                     | If it's from an earlier Pancakemaker setup, add `--use-existing`. Otherwise choose other names with `--pages-project`, `--database-name`, `--worker-name` and `--receipts-bucket`. The KV namespace for the AI connection is named after the Worker, so `--worker-name` changes that one too. |
+| `R2 isn’t turned on for this Cloudflare account`                              | Turn on R2 in the Cloudflare dashboard (the message has the link), then run setup again.                                                                                                                                                                                                      |
+| `Missing … Pass --…`                                                          | Add the flag it names and run setup again.                                                                                                                                                                                                                                                    |
+| The Worker deploy mentions a `workers.dev` subdomain                          | Open the onboarding link setup prints (or **Workers & Pages** in the Cloudflare dashboard), choose a `workers.dev` subdomain, then run setup again.                                                                                                                                           |
+| Setup finished without a sign-in link                                         | Run `npm run sign-in-link -- you@example.com`.                                                                                                                                                                                                                                                |
+| `… isn’t answering yet`                                                       | New addresses can take a few minutes. Run `npm run doctor` later.                                                                                                                                                                                                                             |
+| Doctor: `API accepts the app` failed                                          | The app address changed, for example to a custom domain. Run `npm run setup -- --app-url https://…`.                                                                                                                                                                                          |
+| `AI apps can’t connect to the saved API address …`                            | Run setup again with `--api-url` and the right address. The message shows what it should look like.                                                                                                                                                                                           |
+| `The AI connection was on for this Worker …`                                  | Setup didn't know it was on, for example because `.selfhost.json` was deleted. To turn it back on, run `npm run setup -- --with-ai --use-existing`.                                                                                                                                           |
+| Doctor: `AI connection storage exists` failed                                 | Run `npm run setup`. If the KV namespace was deleted, setup makes a new one, and each AI app has to be connected again.                                                                                                                                                                       |
+| Doctor: `API has the AI connection` or `AI apps get the right address` failed | Run `npm run setup` to deploy the API again with the right settings.                                                                                                                                                                                                                          |
+| AI answers fail while sync works                                              | Most likely the free plan's CPU limit. See the cost under [AI connection](#optional-ai-connection).                                                                                                                                                                                           |
+| Sign-in says the code expired                                                 | Codes from **Add a device** last 15 minutes, and links from `sign-in-link` last 60. Make a new one.                                                                                                                                                                                           |
+| `Too many attempts. Request a new code.`                                      | Make a new code from **Add a device** or `npm run sign-in-link`.                                                                                                                                                                                                                              |
+| `Too many sign-in codes requested`                                            | Use a code or link you already have, or wait 15 minutes for the old ones to expire.                                                                                                                                                                                                           |
+| The app says **Signed out**                                                   | Usually the device went unused for 90 days. Choose **Sign in again**, then use **Add a device** on another device or `npm run sign-in-link`.                                                                                                                                                  |
+| Sync errors mentioning D1's free tier daily limit                             | Wait until midnight UTC, or move to Cloudflare's Workers Paid plan.                                                                                                                                                                                                                           |
 
 ## Removing it
 
 In the Cloudflare dashboard, delete the Worker and the Pages project under **Workers & Pages**, and the D1 database under **Storage & Databases → D1**. Then delete `.selfhost.json` from your copy of the repo. Your ledger stays in each browser until you clear it there.
 
 If you turned on receipts, delete the R2 bucket too, under **Storage & Databases → R2**. Cloudflare only deletes an empty bucket, so first empty it from the bucket's **Settings** tab. This deletes the receipt files.
+
+If you turned on the AI connection, also delete its KV namespace on the dashboard's [Workers KV](https://dash.cloudflare.com/?to=/:account/workers/kv/namespaces) page. It's named after your Worker, `pancakemaker-api-ai-access` by default. Do this even if you turned the AI connection off later. The ledger copies that the AI connection kept are deleted along with the Worker.
 
 ## For AI agents
 
@@ -182,11 +221,12 @@ Follow these steps in order. Use the setup tool; don't run wrangler commands you
 1. Check for git (`git --version`) and Node 22 or later (`node --version`). If either is missing, ask the user before installing it with their package manager.
 2. If the repo isn't cloned yet, clone `https://github.com/momentmaker/pancakemaker.git`. If it is, run `git pull`. Then run `npm install` (always, so updates pick up new dependencies).
 3. Run `npx wrangler whoami`. If it says you're not logged in, run `npx wrangler login`, which opens a browser for the user to approve. If your shell can't open a browser, ask the user to run `npx wrangler login` themselves and tell you when it's done.
-4. If `.selfhost.json` doesn't exist, ask the user exactly three things: the email they'll sign in with, whether they want email sign-in (default no; it needs their own domain and a Resend account), and whether they want to keep receipts (default no; it needs R2 turned on in their Cloudflare dashboard, which may ask for a payment method). Don't ask about anything else. The defaults are fine. If they want email sign-in, also ask for the sender address, then ask them to run `npm run setup -- --with-email --email-from "<sender>" --email <their email>` in their own terminal, with `--with-receipts` added if they want receipts, because setup asks for the Resend key with a hidden prompt you can't answer. Setup also asks them about receipts there: tell them to answer `n` to keeping receipts if they didn't want them, and `n` to reading them automatically unless they have an Anthropic key ready. When they say it finished, continue at step 6.
-5. Run `npm run setup -- --yes --email <their email>`, adding `--with-receipts` if they want receipts. To add receipts to an existing copy, run `npm run setup -- --yes --with-receipts`. Setup builds and deploys, so it can take several minutes: allow at least 10 minutes, or run it in the background, and don't interrupt it. If the deploy fails mentioning a `workers.dev` subdomain, give the user the onboarding link setup printed, wait until they've picked a subdomain, then run the same command again. If setup reports several Cloudflare accounts, show them to the user, ask which one, and run it again with `--account-id <id>`. If setup says resources with the same names already exist, ask the user whether they're from an earlier Pancakemaker setup. If yes, add `--use-existing`. If not, ask for other names. If setup says R2 isn't turned on, ask the user to turn it on in the Cloudflare dashboard, then run the same command again.
+4. If `.selfhost.json` doesn't exist, ask the user exactly four things: the email they'll sign in with, whether they want email sign-in (default no; it needs their own domain and a Resend account), whether they want to keep receipts (default no; it needs R2 turned on in their Cloudflare dashboard, which may ask for a payment method), and whether they want to let people connect their own AI app, such as Claude, to their expenses (default no; it hasn't been tried on Cloudflare's free plan and may need the Workers Paid plan, $5 a month). Don't ask about anything else. The defaults are fine. If they want email sign-in, also ask for the sender address, then ask them to run `npm run setup -- --with-email --email-from "<sender>" --email <their email>` in their own terminal, with `--with-receipts` added if they want receipts and `--with-ai` if they want the AI connection, because setup asks for the Resend key with a hidden prompt you can't answer. Setup also asks them about receipts and the AI connection there: tell them to answer `n` to whichever they didn't want, and `n` to reading receipts automatically unless they have an Anthropic key ready. When they say it finished, continue at step 6.
+5. Run `npm run setup -- --yes --email <their email>`, adding `--with-receipts` if they want receipts and `--with-ai` if they want the AI connection. To add one of these to an existing copy, run `npm run setup -- --yes` with its flag. To turn the AI connection off, run `npm run setup -- --yes --without-ai`. Setup builds and deploys, so it can take several minutes: allow at least 10 minutes, or run it in the background, and don't interrupt it. If the deploy fails mentioning a `workers.dev` subdomain, give the user the onboarding link setup printed, wait until they've picked a subdomain, then run the same command again. If setup reports several Cloudflare accounts, show them to the user, ask which one, and run it again with `--account-id <id>`. If setup says resources with the same names already exist, ask the user whether they're from an earlier Pancakemaker setup. If yes, add `--use-existing`, plus the flags for what that copy had, such as `--with-receipts` or `--with-ai`. If `.selfhost.json` is gone, setup turns off what it isn't told about. If not, ask for other names. If setup says R2 isn't turned on, ask the user to turn it on in the Cloudflare dashboard, then run the same command again.
 6. Run `npm run doctor`. Fix each failure using the fix it prints, then run doctor again until it passes. A brand-new app address can take a few minutes to start answering, so wait and retry before treating that as a failure.
 7. If receipts are on, tell the user that reading them automatically is optional and uses their own Anthropic API key. Setup asks for the key with a hidden prompt, so they run `npm run setup -- --with-scanning` in their own terminal. Never ask them to give you the key.
-8. Give the user their app address, the sign-in link from setup, how to install it on their phone (open the address, then Add to Home Screen), and how to add devices (Settings → Add a device).
+8. If the AI connection is on, tell the user to open Settings → AI connection on a signed-in device and follow [Connect an AI app](apps/web/public/ai-guide.md#connect-an-ai-app). Tell them that a connected AI, and the company that runs it, can see the expenses and receipts it reads. If AI answers fail while sync works, explain the likely fix under [AI connection](#optional-ai-connection), and let them decide about the paid plan.
+9. Give the user their app address, the sign-in link from setup, how to install it on their phone (open the address, then Add to Home Screen), and how to add devices (Settings → Add a device).
 
 Hard rules:
 
