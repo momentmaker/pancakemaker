@@ -55,6 +55,8 @@ export const EMPTY_QUEUE: QueueState = {
 const NO_LONGER_WAITING = 'Its expense isn’t waiting for this file any more.'
 const GOT_ANOTHER_FILE = 'Its expense got another file.'
 const RECEIVED_ANOTHER = 'Another file arrived for this expense already.'
+const HISTORY_TOO_LONG =
+  'It can’t be added here, because this account has more history than an AI connection can read.'
 
 // Phones give many photos the same name, so the name alone doesn’t tell.
 const identify = ({ name, size, lastModified }: File): string => `${size}/${lastModified}/${name}`
@@ -256,6 +258,8 @@ export function settle(state: QueueState, sent: ChosenFile, answer: SendOutcome)
       const problem = outcome.kind === 'not_expected' ? NO_LONGER_WAITING : RECEIVED_ANOTHER
       return { ...state, files: replaceFile(state, askAgain(item, problem)), finished, settled }
     }
+    case 'history_too_long':
+      return { ...state, files: replaceFile(state, askAgain(item, HISTORY_TOO_LONG)), settled }
     case 'held':
     case 'stopped':
       return {

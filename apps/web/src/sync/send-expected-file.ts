@@ -16,6 +16,8 @@ export type SendOutcome =
   | { kind: 'already_received' }
   /** The expense doesn’t wait for a file any more. */
   | { kind: 'not_expected' }
+  /** The AI connection can’t read this account, so no file can be added this way. */
+  | { kind: 'history_too_long' }
   /** The answer isn’t for this screen any more. */
   | { kind: 'stopped' }
 
@@ -40,6 +42,7 @@ function outcomeOf(result: ApiResult<ReceivedReceipt>): SendOutcome {
   switch (code) {
     case 'already_received':
     case 'not_expected':
+    case 'history_too_long':
       return { kind: code }
     case 'receipts_off':
       return held('This server doesn’t keep receipts.')

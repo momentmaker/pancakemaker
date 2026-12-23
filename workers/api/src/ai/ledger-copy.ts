@@ -4,13 +4,21 @@ import { runMigrations } from '@pancakemaker/ledger/migrations'
 import { removeChargesOfStoppedSeries } from '@pancakemaker/ledger/recurring-generator'
 import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { readLog, type LogPage } from '../lib/sync-log.js'
+import { HistoryTooLongError } from './errors.js'
 
-// Raise this when a change to the shared rules would give an existing copy different rows.
+// Raise this when a change to the shared rules would give an existing copy different rows. That
+// also ends the AI connection for accounts whose whole log is over the limits below, because their
+// copy can't be made again.
 const COPY_VERSION = '1'
 
 // Only here, because an AI can add thousands of tags at once and each is first looked up by name.
 const TAG_NAME_INDEX = `CREATE INDEX IF NOT EXISTS idx_copy_tags_name
   ON tags(user_id, LOWER(name), created_at)`
+
+// A refresh holds all new entries in memory, and a Durable Object has 128 MB. At both limits,
+// with two bytes for each character, it was measured to use less than half of that.
+export const MAX_NEW_ENTRIES = 30_000
+export const MAX_NEW_CHARS = 12_000_000
 
 export interface Person {
   id: string
@@ -74,10 +82,13 @@ async function readNewEntries(
   start: string | null,
 ): Promise<{ entries: SyncPullEntry[]; cursor: string | null }> {
   let cursor = start
+  let chars = 0
   const entries: SyncPullEntry[] = []
   for (;;) {
     const page = await readPage(cursor)
     entries.push(...page.entries)
+    for (const { payload } of page.entries) chars += payload.length
+    if (entries.length > MAX_NEW_ENTRIES || chars > MAX_NEW_CHARS) throw new HistoryTooLongError()
     const last = page.entries.at(-1)
     if (last) cursor = `${last.server_timestamp}|${last.id}`
     if (!page.hasMore) return { entries, cursor }

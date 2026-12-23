@@ -17,6 +17,7 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 - **Expense details and Undo.** Open an expense from a ledger, the dashboard, a Lens, or Monthly Review. Edit or move it, duplicate it for today, or remove it with Undo.
 - **Recurring expenses and renewals.** Set up monthly or annual charges. **Upcoming** shows renewal dates and price changes. Remove a single charge or stop the series from that charge forward.
 - **Receipts.** Add a photo, image or PDF of a receipt, then save it as an expense or attach it to one you already have. No expense is added until you confirm it. Receipts need cloud sync. Automatic reading, which fills in the form for you to check, is off until you turn it on, because it sends receipt files to Anthropic.
+- **Connect your own AI.** Let an AI app such as Claude answer questions about your expenses and, if you allow it, add or change them and attach receipts. You can see and undo what it did in **AI activity**, and disconnect it at any time. It needs cloud sync, and the company that runs the AI can see what it reads. [How to connect an AI app](apps/web/public/ai-guide.md#connect-an-ai-app).
 
 ### Understand what you spent
 
@@ -52,7 +53,7 @@ cd pancakemaker && npm install
 npm run setup
 ```
 
-Setup logs you in to Cloudflare in your browser, creates everything and prints a sign-in link. Run `npm run doctor` to check on it, and `git pull && npm install && npm run setup` to update. [SELF_HOSTING.md](SELF_HOSTING.md) covers adding devices and family members, email sign-in, receipts, custom domains, costs and troubleshooting.
+Setup logs you in to Cloudflare in your browser, creates everything and prints a sign-in link. Run `npm run doctor` to check on it, and `git pull && npm install && npm run setup` to update. [SELF_HOSTING.md](SELF_HOSTING.md) covers adding devices and family members, email sign-in, receipts (`--with-receipts`), the AI connection (`--with-ai`), custom domains, costs and troubleshooting.
 
 ## Tech Stack
 
@@ -100,26 +101,32 @@ npm run test -w @pancakemaker/selfhost
 pancakemaker/
 ├── apps/
 │   └── web/                  # React PWA frontend
+│       ├── public/           # Icons, and guides for people and their AI
 │       └── src/
 │           ├── components/   # Reusable UI
 │           ├── db/           # Browser database, backups, imports, renewals
 │           ├── demo/         # Demo personas and sample data
 │           ├── hooks/        # React hooks
 │           ├── lib/          # Utilities (export, import, keyboard)
+│           ├── styles/       # Theme
 │           ├── sync/         # Sync engine, API client, SyncContext
 │           └── views/        # Page components
 ├── workers/
 │   └── api/                  # Cloudflare Worker backend
 │       ├── migrations/       # D1 migrations
 │       └── src/
+│           ├── worker.ts     # Entry point: sign-in for AI apps, daily cleanup
 │           ├── index.ts      # Hono app
-│           ├── routes/       # auth, sync, currency
-│           ├── lib/          # JWT, email, sign-in codes
-│           └── middleware/   # JWT auth middleware
+│           ├── ai/           # AI connection: tools, ledger copy, batches, undo
+│           ├── lib/          # JWT, email, sign-in codes, sync log, receipts
+│           ├── middleware/   # JWT auth, sign-in limits
+│           └── routes/       # auth, authorize, sync, receipts, ai
 ├── packages/
 │   ├── ledger/               # SQLite queries, migrations and rules for expenses
 │   ├── shared/               # Shared types, Zod schemas, constants, sign-in codes
 │   └── selfhost/             # npm run setup, doctor and sign-in-link
+├── docs/                     # Design docs and plans
+├── CHANGELOG.md
 ├── SELF_HOSTING.md
 ├── turbo.json
 └── package.json

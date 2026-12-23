@@ -83,4 +83,57 @@ describe('renderWorkerConfig', () => {
       vars: { RECEIPT_SCANS_PER_USER_MONTH: '50' },
     })
   })
+
+  describe('with the AI connection', () => {
+    const LEDGER = {
+      durable_objects: { bindings: [{ name: 'AI_LEDGER', class_name: 'AiLedger' }] },
+      migrations: [{ tag: 'v1', new_sqlite_classes: ['AiLedger'] }],
+      triggers: { crons: ['17 3 * * *'] },
+    }
+    const AI = { aiNamespaceId: 'kv-1', apiUrl: 'https://pancakemaker-api.me.workers.dev' }
+
+    function render(input: Partial<WorkerConfigInput>): Record<string, unknown> {
+      return parseConfig(renderWorkerConfig({ ...INPUT, ...input }, '2025-02-01')) as Record<
+        string,
+        unknown
+      >
+    }
+
+    it('is the same as before when it was never turned on', () => {
+      expect(renderWorkerConfig({ ...INPUT, ...AI }, '2025-02-01')).toBe(
+        renderWorkerConfig(INPUT, '2025-02-01'),
+      )
+    })
+
+    it('adds the ledger, the namespace, the address and the daily cleanup when on', () => {
+      expect(render({ ...AI, aiConnection: true })).toEqual({
+        ...render({}),
+        ...LEDGER,
+        kv_namespaces: [{ binding: 'OAUTH_KV', id: 'kv-1' }],
+        vars: {
+          ENVIRONMENT: 'production',
+          APP_URL: INPUT.appUrl,
+          API_URL: 'https://pancakemaker-api.me.workers.dev',
+        },
+      })
+    })
+
+    it('leaves the address out until it is known', () => {
+      expect(render({ ...AI, aiConnection: true, apiUrl: undefined }).vars).toEqual({
+        ENVIRONMENT: 'production',
+        APP_URL: INPUT.appUrl,
+      })
+    })
+
+    it('keeps only the ledger and the daily cleanup when turned off', () => {
+      expect(render({ ...AI, aiConnection: false })).toEqual({ ...render({}), ...LEDGER })
+    })
+
+    it('works next to receipts', () => {
+      expect(render({ ...AI, aiConnection: true, receiptsBucket: 'my-receipts' })).toMatchObject({
+        ...LEDGER,
+        r2_buckets: [{ binding: 'RECEIPTS', bucket_name: 'my-receipts' }],
+      })
+    })
+  })
 })

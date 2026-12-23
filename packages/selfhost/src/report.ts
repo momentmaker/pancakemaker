@@ -18,6 +18,9 @@ export function formatSummary(result: SetupResult): string[] {
     '',
     `  App: ${result.appUrl}`,
     `  API: ${result.apiUrl}`,
+    ...(result.aiTurnedOff
+      ? ['  AI connection: off. Every connected app has stopped working.']
+      : []),
     ...result.warnings.flatMap((warning) => ['', `! ${warning}`]),
     ...(result.signInLink ? ['', ...formatSignInLink(result.signInLink)] : []),
     '',
@@ -25,6 +28,9 @@ export function formatSummary(result: SetupResult): string[] {
     '  • Install it on your phone: open the app address in your phone’s browser, then choose Add to Home Screen.',
     '  • Add another device: on a signed-in device, open Settings → Add a device.',
     '  • Add a family member: npm run sign-in-link -- their@email.com',
+    ...(result.aiConnection
+      ? ['  • Connect an AI app: on a signed-in device, open Settings → AI connection.']
+      : []),
     '  • Check on it: npm run doctor',
     '  • Update later: git pull && npm install && npm run setup',
   ]

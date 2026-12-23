@@ -1,21 +1,33 @@
 import { useCallback, useRef, useState } from 'react'
 import { getExpectedReceipts, whatToDo, type AskAi, type ExpectedReceipts } from '../sync/ai-api'
+import type { ApiResult } from '../sync/api-client'
 import { useLoadOnReturn } from './useLoadOnReturn'
 
 /** 'none' stands for a batch that this account doesn’t have. */
-type Loaded = ExpectedReceipts | 'none'
+type Loaded = ExpectedReceipts | 'none' | 'history_too_long'
 
 interface ExpectedReceiptsState {
   loaded: Loaded | null
   /** What to do about the newest request, which failed. */
   problem: string | null
   load: () => Promise<void>
-  /** Whether the newest answer says that the batch takes no files, also before a render shows it. */
-  isClosed: () => boolean
+  /** Why the newest answer says that the batch takes no files, also before a render shows it. */
+  whyClosed: () => ClosedReason | null
 }
 
-const isClosedBatch = (loaded: Loaded | null): boolean =>
-  loaded === 'none' || (loaded !== null && loaded.batch.undone_at !== null)
+type ClosedReason = 'not_expected' | 'history_too_long'
+
+function whyBatchIsClosed(loaded: Loaded | null): ClosedReason | null {
+  if (loaded === null) return null
+  if (loaded === 'history_too_long') return loaded
+  return loaded === 'none' || loaded.batch.undone_at !== null ? 'not_expected' : null
+}
+
+function readAnswer(result: ApiResult<ExpectedReceipts>): Loaded | null {
+  if (result.success) return result.data
+  if (result.code === 'history_too_long') return result.code
+  return result.status === 404 ? 'none' : null
+}
 
 export function useExpectedReceipts(batchId: string, ask: AskAi): ExpectedReceiptsState {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -27,18 +39,19 @@ export function useExpectedReceipts(batchId: string, ask: AskAi): ExpectedReceip
     const request = ++asked.current
     const result = await ask(() => getExpectedReceipts(batchId))
     if (!result || request !== asked.current) return
-    if (!result.success && result.status !== 404) {
+    const answer = readAnswer(result)
+    if (!result.success && !answer) {
       setProblem(whatToDo(result))
       return
     }
-    newest.current = result.success ? result.data : 'none'
-    setLoaded(newest.current)
+    newest.current = answer
+    setLoaded(answer)
     setProblem(null)
   }, [ask, batchId])
 
   useLoadOnReturn(load)
 
-  const isClosed = useCallback((): boolean => isClosedBatch(newest.current), [])
+  const whyClosed = useCallback(() => whyBatchIsClosed(newest.current), [])
 
-  return { loaded, problem, load, isClosed }
+  return { loaded, problem, load, whyClosed }
 }

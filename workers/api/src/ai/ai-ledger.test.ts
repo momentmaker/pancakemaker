@@ -19,6 +19,7 @@ import {
 import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import { appendToLog, type LogEntry } from '../lib/sync-log.js'
 import { createTestD1 } from '../test-d1.js'
 import { AiLedger } from './ai-ledger.js'
 import { listBatches, listChanges } from './batches.js'
@@ -29,6 +30,7 @@ import {
   anotherDevice,
   firstDevice,
   nextMoment,
+  readWholeLog,
   syncDevice,
   testPerson,
   type TestDevice,
@@ -76,6 +78,21 @@ async function addCoffee(): Promise<void> {
     description: 'Coffee at Corner Cafe',
   })
   await syncDevice(d1, device)
+}
+
+async function addTooLongHistory(): Promise<void> {
+  const entries = Array.from(
+    { length: 16 },
+    (_, index): LogEntry => ({
+      id: `long-${index}`,
+      table_name: 'tags',
+      record_id: `tag-${index}`,
+      action: 'create',
+      payload: JSON.stringify({ id: `tag-${index}`, name: 'x'.repeat(1_000_000) }),
+      local_timestamp: '2026-12-22T00:00:00.000Z',
+    }),
+  )
+  await d1.batch(appendToLog(d1, PERSON.id, entries, '2026-12-22T00:00:00.000Z'))
 }
 
 const expenseCount = async (): Promise<number> => (await ledger.overview(PERSON)).expense_count
@@ -145,6 +162,26 @@ describe('AiLedger', () => {
     })
   })
 
+  it('says that a history is too long to read, and keeps the copy it has', async () => {
+    // #given
+    await addCoffee()
+    await expenseCount()
+    await addTooLongHistory()
+
+    // #when
+    const overview = ledger.overview(PERSON)
+
+    // #then
+    await expect(overview).rejects.toMatchObject({
+      name: 'HistoryTooLongError',
+      message:
+        'This account has more history than an AI connection can read. Nothing was changed. The ' +
+        'person can still export their expenses in Pancakemaker, under Settings.',
+    })
+    expect(emptied).toBe(0)
+    expect(storage.sql.exec('SELECT COUNT(*) AS n FROM expenses').toArray()).toEqual([{ n: 1 }])
+  })
+
   it('empties and rebuilds a copy made by another version of the rules', async () => {
     // #given
     await addCoffee()
@@ -157,6 +194,23 @@ describe('AiLedger', () => {
 
     // #then
     expect([count, emptied]).toEqual([1, 1])
+  })
+
+  it('refuses to rebuild a copy from a history that is too long, and leaves the log alone', async () => {
+    // #given
+    await addCoffee()
+    await expenseCount()
+    await addTooLongHistory()
+    storage.sql.exec("UPDATE copy_state SET value = 'older' WHERE key = 'version'")
+    const log = await readWholeLog(d1, PERSON)
+
+    // #when
+    const overview = ledger.overview(PERSON)
+
+    // #then
+    await expect(overview).rejects.toMatchObject({ name: 'HistoryTooLongError' })
+    expect(emptied).toBe(1)
+    expect(await readWholeLog(d1, PERSON)).toEqual(log)
   })
 
   it('keeps the copy between calls when it is up to date', async () => {

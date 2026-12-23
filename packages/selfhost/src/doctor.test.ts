@@ -264,4 +264,112 @@ describe('runDoctor', () => {
     // #then
     expect(results.every((result) => result.ok)).toBe(true)
   })
+
+  describe('with the AI connection', () => {
+    const AI_CHECKS = [
+      'AI connection storage exists',
+      'API has the AI connection',
+      'AI apps get the right address',
+    ]
+    const AI_STATE: SelfhostState = { ...STATE, aiConnection: true, aiNamespaceId: 'kv-1' }
+
+    interface AiSite {
+      namespaces?: { id: string; title: string }[]
+      health?: object
+      resource?: Response
+    }
+
+    async function diagnose(
+      state: SelfhostState,
+      {
+        namespaces = [{ id: 'kv-1', title: 'pancakemaker-api-ai-access' }],
+        health = { status: 'ok', ai: true },
+        resource = Response.json({ resource: `${API}/mcp` }),
+      }: AiSite = {},
+    ): Promise<CheckResult[]> {
+      const wrangler = healthyWrangler()
+      wrangler.namespaces = namespaces
+      const site = siteFetch()
+      const fetch = createFakeFetch((url, init) => {
+        if (url === `${API}/health` && init?.method !== 'OPTIONS') return Response.json(health)
+        if (url === `${API}/.well-known/oauth-protected-resource/mcp`) return resource
+        return site(url, init)
+      })
+      return runDoctor({ wrangler, fetch, loadState: async () => state })
+    }
+
+    it.each([undefined, false])('runs none of its checks when it is %s', async (aiConnection) => {
+      // #when
+      const names = (await diagnose({ ...AI_STATE, aiConnection })).map((result) => result.name)
+
+      // #then
+      expect(names.filter((name) => AI_CHECKS.includes(name))).toEqual([])
+    })
+
+    it.each<[string, boolean | undefined, object]>([
+      ['off', false, { status: 'ok', ai: false }],
+      ['never turned on', undefined, { status: 'ok', ai: false }],
+      ['never turned on, with an older API', undefined, { status: 'ok' }],
+    ])('passes when it is %s and the API agrees', async (_, aiConnection, health) => {
+      // #when
+      const results = await diagnose({ ...STATE, aiConnection }, { health })
+
+      // #then
+      expect(check(results, 'AI connection is off')).toEqual({
+        name: 'AI connection is off',
+        ok: true,
+      })
+    })
+
+    it.each([undefined, false])(
+      'fails when the API still has it and the settings say %s',
+      async (aiConnection) => {
+        // #when
+        const failed = (await diagnose({ ...STATE, aiConnection })).filter((result) => !result.ok)
+
+        // #then
+        expect(failed).toEqual([
+          { name: 'AI connection is off', ok: false, fix: 'Run npm run setup' },
+        ])
+      },
+    )
+
+    it('doesn’t check that it is off when it is on', async () => {
+      // #when
+      const results = await diagnose(AI_STATE)
+
+      // #then
+      expect(check(results, 'AI connection is off')).toBeUndefined()
+    })
+
+    it('passes when everything is in place', async () => {
+      // #when
+      const results = await diagnose(AI_STATE)
+
+      // #then
+      expect(results.filter((result) => AI_CHECKS.includes(result.name))).toEqual(
+        AI_CHECKS.map((name) => ({ name, ok: true })),
+      )
+      expect(results.every((result) => result.ok)).toBe(true)
+    })
+
+    it.each<[string, AiSite]>([
+      [
+        'AI connection storage exists',
+        { namespaces: [{ id: 'kv-2', title: 'pancakemaker-api-ai-access' }] },
+      ],
+      ['API has the AI connection', { health: { status: 'ok', ai: false } }],
+      [
+        'AI apps get the right address',
+        { resource: Response.json({ resource: 'https://old.example.com/mcp' }) },
+      ],
+      ['AI apps get the right address', { resource: new Response('', { status: 404 }) }],
+    ])('fails only “%s” when that is wrong', async (name, site) => {
+      // #when
+      const failed = (await diagnose(AI_STATE, site)).filter((result) => !result.ok)
+
+      // #then
+      expect(failed).toEqual([expect.objectContaining({ name, fix: 'Run npm run setup' })])
+    })
+  })
 })

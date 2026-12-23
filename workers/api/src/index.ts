@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { aiIsSetUp } from './ai/setup.js'
 import type { AppEnv } from './types.js'
 import { aiRoutes } from './routes/ai.js'
 import { authRoutes } from './routes/auth.js'
@@ -29,7 +30,9 @@ app.use(
   }),
 )
 
-app.get('/health', (c) => c.json({ status: 'ok', receipts: Boolean(c.env?.RECEIPTS) }))
+app.get('/health', (c) =>
+  c.json({ status: 'ok', receipts: Boolean(c.env?.RECEIPTS), ai: aiIsSetUp(c.env) }),
+)
 
 app.route('/auth', authRoutes)
 app.route('/authorize', authorizeRoutes)

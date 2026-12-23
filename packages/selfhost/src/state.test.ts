@@ -44,6 +44,7 @@ describe('parseState', () => {
 
     // #then
     expect(error?.hint).toContain('--worker-name')
+    expect(error?.hint).toContain('--with-ai')
   })
 
   it('names the field that’s missing', () => {
@@ -93,6 +94,24 @@ describe('receipt settings', () => {
     // #then
     expect(parseState(JSON.stringify({ ...older, ...receipts }))).toMatchObject(receipts)
     expect(parseState(JSON.stringify(older)).receiptsBucket).toBeUndefined()
+  })
+})
+
+describe('AI connection settings', () => {
+  it.each([true, false])('reads back %s and the namespace after saving', async (aiConnection) => {
+    // #given
+    const path = join(await mkdtemp(join(tmpdir(), 'selfhost-')), '.selfhost.json')
+    await saveStateFile(path, { ...STATE, aiConnection, aiNamespaceId: 'kv-1' })
+
+    // #when
+    const state = await loadStateFile(path)
+
+    // #then
+    expect(state).toMatchObject({ aiConnection, aiNamespaceId: 'kv-1' })
+  })
+
+  it('leaves the choice out when the AI connection was never turned on', () => {
+    expect(parseState(JSON.stringify(STATE)).aiConnection).toBeUndefined()
   })
 })
 

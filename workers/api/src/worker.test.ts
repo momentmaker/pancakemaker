@@ -84,7 +84,10 @@ describe('the Worker without the AI connection', () => {
 
     it('serves the existing routes', async () => {
       const res = await send('/health', {}, off)
-      expect([res.status, await res.json()]).toEqual([200, { status: 'ok', receipts: true }])
+      expect([res.status, await res.json()]).toEqual([
+        200,
+        { status: 'ok', receipts: true, ai: false },
+      ])
     })
 
     it.each([

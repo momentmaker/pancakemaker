@@ -1764,10 +1764,131 @@ A name pairs only if exactly one file and one waiting expense have it. Case, the
 
 ## Part 5: Self-Hosting, Docs and Release
 
-Branch: `feat/ai-selfhost`. Steps are written when part 4 is merged.
+Branch: `feat/ai-selfhost`, based on `feat/ai-receipts`. The user approved starting it before parts 1 to 4 were merged.
 
-**Tasks:** the setup question, KV creation, generated config and `doctor` checks; `README.md`, `SELF_HOSTING.md`, `apps/web/public/ai-guide.md` and `llms.txt`; the guide for leaving Wave; a size limit on the log a copy reads. Then ask the user before creating the `OAUTH_KV` namespace, put its ID in `wrangler.toml` (it isn't a secret), and release 1.15.0 with the user's approval. The release notes say how to turn the AI connection off, and that a revert must keep the `AiLedger` export, binding and migration.
+What was looked up before writing the steps:
 
-**Tests that must exist:** a config without the AI connection is unchanged except for `main`; running setup again keeps the existing namespace; `doctor` reports each missing piece.
+- A Durable Object has "the same per invocation CPU limits as any Workers do". That is 10 ms on Cloudflare's free plan and 30 seconds by default on the paid one. Making a copy from 3,000 entries took about 100 ms in the trial run. The spec said the AI connection works on the free plan. Nobody has tried that, so the guides say it may need the paid plan.
+- A first install learns its `workers.dev` address only from its first deploy, but the AI connection needs that address in the config. So setup deploys twice in that case.
+- The first deploy of this version creates the `AiLedger` class, with or without the AI connection turned on, because `workers/api/wrangler.toml` always has its binding and its migration. Cloudflare's docs say that a Worker [can't be rolled back](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings) to a version from before such a change, and that deleting a class deletes its data. So the `AiLedger` export, the binding and the migration stay. Turning the AI connection off takes away the KV binding and nothing else.
 
-After the release: a read-only connection to the live site, then one small edit and its undo, then the Wave move with the user's answer to its summary.
+### Task 27: Limit the log a copy reads, and report the AI connection in `/health`
+
+**Files:**
+
+- Modify: `workers/api/src/ai/ledger-copy.ts`, `workers/api/src/ai/errors.ts`, `workers/api/src/index.ts`
+- Test: `workers/api/src/ai/ledger-copy.test.ts`, the test that covers `/health`, and the test that shows errors reach the AI
+
+**Interfaces:**
+
+- Produces: `GET /health` answers `{ status: 'ok', receipts: boolean, ai: boolean }`, where `ai` is `aiIsSetUp(c.env)`. Task 28 reads `ai`.
+- Produces: `HistoryTooLongError`, exported from `errors.ts` and listed in `ERRORS_FOR_THE_AI`.
+
+**Rules:**
+
+- `readNewEntries` keeps every new entry in memory, and a Durable Object has 128 MB. Stop reading as soon as one refresh would pass a limit, before anything is applied and before the cursor moves.
+- Limit the size of what is read (the summed length of `payload`) and the number of entries, whichever comes first. The refresh that brings a current copy up to date counts only its new entries, so a long history is refused only when the copy is made or remade.
+- Measure before choosing the numbers: a scratch script outside the repo that runs `refreshCopy` on 20,000, 50,000 and 100,000 invented entries and prints time and peak memory. Choose limits that stay under about half of 128 MB, leave at least 20,000 ordinary entries, and state the measurements in the report.
+- The refusal is final for that call. `CopyOutOfDateError` makes the caller empty the copy and read again, so the new error must not be one, and an existing copy must be left as it was.
+- Text: `This account has more history than an AI connection can read. Nothing was changed. The person can still export their expenses in Pancakemaker, under Settings.`
+
+- [ ] **Step 1:** Write failing tests: a log over each limit is refused, nothing is applied and the cursor stays; reading stops at the page that passes the limit; a log at the limit is read; a current copy of a long history still takes new entries; the error's text reaches the AI; `/health` says `ai: true` with all three settings and `ai: false` when any one is missing.
+- [ ] **Step 2:** Run them and see them fail.
+- [ ] **Step 3:** Measure, then implement.
+- [ ] **Step 4:** Run the API tests and the root build.
+- [ ] **Step 5:** Commit: `feat: refuse a history too long for an AI connection to read`.
+
+### Task 28: Turn the AI connection on and off in self-host setup
+
+**Files:**
+
+- Modify: `packages/selfhost/src/args.ts`, `state.ts`, `config.ts`, `wrangler.ts`, `setup.ts`, `doctor.ts`, `report.ts`, `test-fakes.ts`
+- Test: the `.test.ts` beside each
+
+**Interfaces:**
+
+- `CliOptions` gains `withAi?: boolean` (`--with-ai`) and `withoutAi?: boolean` (`--without-ai`). Both together is a `UsageError`.
+- `SelfhostState` gains `aiConnection?: boolean` and `aiNamespaceId?: string`. `aiConnection` is `true` when on, `false` when it was on and got turned off, and absent when it was never turned on. `parseState` must keep `false`.
+- `Wrangler` gains `listKvNamespaces(): Promise<{ id: string; title: string }[]>` (`wrangler kv namespace list`, which prints JSON) and `createKvNamespace(title: string): Promise<void>` (`wrangler kv namespace create <title>`). Both run with the `account` scope, so no config file is changed.
+- `renderWorkerConfig` input gains `aiConnection`, `aiNamespaceId` and `apiUrl`.
+- Consumes: `ai` in `/health` from Task 27.
+
+**The generated config:**
+
+- `aiConnection` absent: exactly what it is today.
+- `true` or `false`: adds `durable_objects: { bindings: [{ name: 'AI_LEDGER', class_name: 'AiLedger' }] }`, `migrations: [{ tag: 'v1', new_sqlite_classes: ['AiLedger'] }]` and the daily cron, with or without receipts. The cron also erases old undo records, so it stays after turning off.
+- Only `true`: adds `kv_namespaces: [{ binding: 'OAUTH_KV', id: aiNamespaceId }]`, and `vars.API_URL` when the address is known.
+
+**Setup:**
+
+- Ask under the same conditions as the receipts question, after it: `Let people connect their own AI app, such as Claude, to their expenses? It may need Cloudflare’s paid Workers plan ($5 a month). (y/N) `. Default no. `--with-ai` turns it on at any time. `--without-ai` turns it off, and does nothing if it was never on. Running setup again without either flag keeps the saved choice.
+- The settings of another Worker name are ignored: a second copy in the same folder must not share a namespace.
+- The namespace is named `<worker name>-ai-access`. The name check refuses one that already exists, unless this Worker's saved settings have `aiConnection` or `--use-existing` is passed. Its message names the namespace and gives the same advice as for the others.
+- Save the choice before creating anything, like the other resources. A run that failed after creating the namespace must recognize it next time.
+- Use the saved ID if the account still lists it. Otherwise use a namespace with the right title. Otherwise create one and wait for it to be listed, with `waitFor`. Never delete one.
+- Turning it off keeps `aiNamespaceId`, so turning it on again brings the same connections back.
+- When the AI connection is on and the address in the deployed config isn't the one `deployWorker` returned, write the settings again and deploy a second time. Log why. With a known, unchanged address there is one deploy.
+- Before anything is created, check that a saved or given API address is an `https` origin without a path. If not, stop with a `CliError` that says to pass `--api-url`. Only when the AI connection is on.
+- The hint for a broken `.selfhost.json` also names `--with-ai`.
+
+**Doctor**, only when `aiConnection` is `true`:
+
+- `AI connection storage exists`: the account lists `aiNamespaceId`.
+- `API has the AI connection`: `/health` answers `ai: true`.
+- `AI apps get the right address`: `GET <apiUrl>/.well-known/oauth-protected-resource/mcp` answers JSON whose `resource` is `<apiUrl>/mcp`.
+- Each one's fix is `Run npm run setup`.
+
+**Summary:** with it on, add `  • Connect an AI app: on a signed-in device, open Settings → AI connection.` to the Next list.
+
+- [ ] **Step 1:** Write failing tests for flags, state (including `false` surviving a save and load), config in all three states, both wrangler commands with real-looking output, and the doctor's checks, each failing by itself.
+- [ ] **Step 2:** Write failing setup tests: a first install without an address deploys twice and the last config has it; one with `--api-url` deploys once; a config without the AI connection is byte for byte what it was; running setup again keeps the namespace and creates none; a deleted namespace is replaced; a namespace of the same name is refused, and used with `--use-existing`; a run that failed after creating it goes on; off keeps the Durable Object, the migration, the cron and the ID, and drops the KV binding; off then on uses the same ID; `--without-ai` on a copy that never had it changes nothing; another Worker name doesn't take the ID; a bad saved address stops before anything is created.
+- [ ] **Step 3:** Run them and see them fail. Implement.
+- [ ] **Step 4:** Render a config in each of the three states into a scratch folder and check that `wrangler deploy --dry-run` accepts it.
+- [ ] **Step 5:** Run the package's tests and the root build. Commit: `feat: let self-hosters turn the AI connection on and off`.
+
+### Task 29: Self-hosting guide and README
+
+**Files:** Modify `SELF_HOSTING.md`, `README.md`, `.claude/commands/self-host.md`, `docs/plans/2026-12-22-ai-connection-design.md`
+
+- `SELF_HOSTING.md`: a section `Optional: AI connection` after receipts, with what it is, turning it on during or after setup, connecting an app, and turning it off with `--without-ai`. Say that turning it off stops every app at once, that the connections come back if it's turned on again, and that a connection ends for good with **Disconnect** in Settings. Say what the connected AI company can see.
+- Cost: say plainly that it hasn't been tried on the free plan, that Cloudflare gives a free Worker 10 ms of CPU time per request, and that a longer history needs more. If AI answers fail while sync works, the paid Workers plan is the likely fix.
+- Also there: both flags in the table, the setup questions, the new doctor checks and the name conflict in Troubleshooting, the KV namespace under Removing it, and the steps for AI agents (a fourth question, default no, with its possible cost).
+- Going back: a copy that had the AI connection can't be deployed from a version before 1.15.0. Turn it off instead.
+- `README.md`: the feature in the list, the flag where optional parts of self-hosting are named, and the project tree (`packages/ledger`, `workers/api/src/ai`, and anything else missing).
+- `.claude/commands/self-host.md`: the number of questions and `--with-ai`.
+- The spec: replace the line about the free plan with what is known, and add `--without-ai` to its Self-hosting section.
+
+- [ ] **Step 1:** Write it against the code of Task 28. Every command, label and message is checked in the code, not remembered.
+- [ ] **Step 2:** Prettier, then commit: `docs: explain the AI connection for self-hosters`.
+
+### Task 30: Guides for people and their AI
+
+**Files:** Modify `apps/web/public/ai-guide.md`, `apps/web/public/llms.txt`. Create `apps/web/public/leaving-wave.md`.
+
+- `ai-guide.md`: a section on connecting an AI app: where the address is, the sign-in code, reading or editing, and disconnecting. Then how an AI should work with it: read first, preview, one batch for one job, `external_id` for anything imported, receipts, and AI activity with its undo. State the real limits. Keep the existing copy-and-paste import for people without an AI app that can connect.
+- `leaving-wave.md`: for a person and their connected AI. How to get both Wave exports, what the AI does with them on the person's computer, and the rules from the spec's "Moving from Wave" (matching, receipts, order, what is left to the person). Income and invoices stay in Wave. Say what an AI can't add, such as refunds, and how to undo the whole move. Start with a read-only connection and a small trial.
+- `llms.txt`: one line on the AI connection, and a link to the Wave guide.
+- Invented examples only. Nothing from anyone's real exports.
+
+- [ ] **Step 1:** Write it against the code: tool names, limits, labels and refusals are read from `workers/api/src/ai` and `apps/web/src`.
+- [ ] **Step 2:** Check that the web build copies the new file. Prettier, then commit: `docs: add guides for connecting an AI and leaving Wave`.
+
+### Task 31: Try it and review it
+
+- [ ] **Step 1:** Run `wrangler dev` locally with a generated config with the AI connection on, and one with it off. Check `/health`, the address document and the Settings card in both.
+- [ ] **Step 2:** A whole-branch review by a fresh reviewer. Its focus: an existing self-hosted copy that updates, a run that fails halfway, turning off and on, and guides that promise something untrue.
+- [ ] **Step 3:** All packages' tests, the build and Prettier.
+- [ ] **Step 4:** Ask the user before pushing and opening the pull request.
+
+### Task 32: Release 1.15.0
+
+Only after parts 1 to 5 are merged, and each step with the user's yes.
+
+- [ ] **Step 1:** Ask before creating the `OAUTH_KV` namespace. Put its ID in `workers/api/wrangler.toml` (it isn't a secret). Before the tag, check that the deploy workflow's Cloudflare token (`CLOUDFLARE_API_TOKEN`) is allowed to use KV: `Workers KV Storage`, `Edit`. This is its first deploy with a KV binding, and people have had such deploys refused with `kv bindings require kv write perms`.
+- [ ] **Step 2:** Release with the project's `release` skill. Add this to the notes:
+
+> **Turning the AI connection off.** Remove the `OAUTH_KV` binding from `workers/api/wrangler.toml` and deploy. The Settings card disappears and connected apps stop working. **AI activity** and its **Undo** are hidden while it is off, so undo first what you don't want to keep. Expenses and receipts stay. The connections return when the binding to the same namespace is restored, except those that went unused for 90 days. On a self-hosted copy, run `npm run setup -- --without-ai`.
+>
+> **Going back to an older version.** Once this version has been deployed, with or without the AI connection turned on, it can't be rolled back to an earlier one. The first deploy creates the `AiLedger` class, and Cloudflare [doesn't allow a rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings) past that. A revert has to keep the `AiLedger` export in `workers/api/src/worker.ts`, and its binding and `[[migrations]]` entry in `workers/api/wrangler.toml` must stay as they are. A self-hosted copy gets the class only once the AI connection has been turned on there.
+
+- [ ] **Step 3:** A read-only connection to the live site, then one small edit and its undo, then the Wave move with the user's answer to its summary.

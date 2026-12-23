@@ -37,12 +37,26 @@ describe('formatSummary', () => {
       expiresAt: '2026-12-16T13:00:00.000Z',
     },
     warnings: [],
+    aiConnection: false,
+    aiTurnedOff: false,
   }
+  const CONNECT_AI = '  • Connect an AI app: on a signed-in device, open Settings → AI connection.'
 
   it('includes the sign-in link', () => {
     expect(formatSummary(result)).toContain(
       '  https://pancakemaker-abc.pages.dev/auth/verify?token=t',
     )
+  })
+
+  it('says how to connect an AI app only when that is on', () => {
+    expect(formatSummary({ ...result, aiConnection: true })).toContain(CONNECT_AI)
+    expect(formatSummary(result)).not.toContain(CONNECT_AI)
+  })
+
+  it('says that connected apps stopped working only after turning the AI connection off', () => {
+    const line = '  AI connection: off. Every connected app has stopped working.'
+    expect(formatSummary({ ...result, aiTurnedOff: true })).toContain(line)
+    expect(formatSummary(result)).not.toContain(line)
   })
 
   it('explains how to update', () => {

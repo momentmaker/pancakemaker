@@ -45,10 +45,35 @@ async function createTestJwt(userId: string): Promise<string> {
 
 describe('health check', () => {
   it('returns ok', async () => {
-    const res = await app.request('/health')
+    const res = await app.request('/health', {}, env())
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ status: 'ok', receipts: false })
+    expect(await res.json()).toEqual({ status: 'ok', receipts: false, ai: false })
   })
+
+  const AI_SETTINGS = { AI_LEDGER: {}, OAUTH_KV: {}, API_URL: 'https://api.example.com' }
+
+  it('says that the AI connection is set up with all of its settings', async () => {
+    // #when
+    const res = await app.request('/health', {}, { ...env(), ...AI_SETTINGS })
+
+    // #then
+    expect(await res.json()).toEqual({ status: 'ok', receipts: false, ai: true })
+  })
+
+  it.each(['AI_LEDGER', 'OAUTH_KV', 'API_URL'])(
+    'says that the AI connection isn’t set up without %s',
+    async (missing) => {
+      // #when
+      const res = await app.request(
+        '/health',
+        {},
+        { ...env(), ...AI_SETTINGS, [missing]: undefined },
+      )
+
+      // #then
+      expect(await res.json()).toEqual({ status: 'ok', receipts: false, ai: false })
+    },
+  )
 })
 
 describe('POST /auth/magic-link', () => {

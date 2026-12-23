@@ -1314,6 +1314,49 @@ describe('when there is nothing to do here', () => {
     expect(await screen.findByText(/Pancakemaker stopped waiting/)).toBeInTheDocument()
   })
 
+  describe('because the account has too much history', () => {
+    const TOO_LONG = refused('history_too_long', 409)
+    const TEXT =
+      'Files can’t be added here, because this account has more history than an AI connection can read.'
+
+    it('says so with what to do instead, without offering to load again', async () => {
+      // #given
+      server.list = TOO_LONG
+
+      // #when
+      renderPage()
+
+      // #then
+      expect(await screen.findByText(TEXT)).toBeInTheDocument()
+      expect(
+        screen.getByText('You can add each receipt to its expense yourself.'),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.queryByText(/try again/i)).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Choose files')).not.toBeInTheDocument()
+    })
+
+    it('sends no more files, and still offers to keep them', async () => {
+      // #given
+      await openPage(...waitFor3)
+      server.files = { tea: TOO_LONG }
+      server.list = TOO_LONG
+
+      // #when
+      await chooseFiles(pdf('tea.pdf'), pdf('bread.pdf'))
+
+      // #then
+      expect(await screen.findByText(TEXT)).toBeInTheDocument()
+      expect(sentTo()).toEqual(['tea'])
+      const left = screen.getByRole('list', { name: 'Files without an expense' })
+      expect(within(left).getAllByText(/^It can’t be added here/)).toHaveLength(2)
+      expect(screen.queryByText(/try again/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+      await press(/Leave all/)
+      expect(await screen.findByText(/2 files are in Receipts to review/)).toBeInTheDocument()
+    })
+  })
+
   it('sends no more files once the batch was undone, and still offers to keep them', async () => {
     // #given
     await openPage(...waitFor3)
