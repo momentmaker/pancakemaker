@@ -124,4 +124,18 @@ describe.each([
     await expect(failed).rejects.toThrow('spoiled')
     expect(await everyTable(db)).toEqual(before)
   })
+
+  it('passes on an error that comes after the work is done', async () => {
+    // #given
+    const failing: Database = {
+      ...db,
+      transaction: (work) =>
+        db.transaction(work).catch(() => {
+          throw new Error('The rollback failed')
+        }),
+    }
+
+    // #then
+    await expect(planChanges(failing, async () => 'nothing')).rejects.toThrow('The rollback failed')
+  })
 })

@@ -7,6 +7,8 @@ export async function planChanges<T>(
   work: (tx: Database) => Promise<T>,
 ): Promise<{ result: T; entries: LogEntry[] }> {
   let planned: { result: T; entries: LogEntry[] } | undefined
+  // A transaction is only rolled back when it fails.
+  const rollback = new Error('Rolled back on purpose')
   try {
     await db.transaction(async (tx) => {
       await tx.execute('DELETE FROM sync_log')
@@ -16,11 +18,10 @@ export async function planChanges<T>(
          FROM sync_log ORDER BY id`,
       )
       planned = { result, entries }
-      // A transaction is only rolled back when it fails.
-      throw new Error('Rolled back on purpose')
+      throw rollback
     })
   } catch (error) {
-    if (!planned) throw error
+    if (error !== rollback) throw error
   }
   return planned!
 }
