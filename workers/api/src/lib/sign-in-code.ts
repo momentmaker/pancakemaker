@@ -1,4 +1,3 @@
-export const CODE_LOCKED = 'Too many attempts. Request a new code.'
 export const TOKEN_USED = 'Token already used'
 
 const MAX_FAILED_ATTEMPTS = 5
@@ -66,7 +65,10 @@ export async function checkSignInCode(
 
   if (!row) {
     const reason = await failureReason(db, email, now)
-    return { ok: false, error: reason === 'locked' ? CODE_LOCKED : 'Invalid code' }
+    return {
+      ok: false,
+      error: reason === 'locked' ? 'Too many attempts. Request a new code.' : 'Invalid code',
+    }
   }
   return checkTokenRow(row)
 }

@@ -7,7 +7,7 @@ import {
 import { Hono, type Context } from 'hono'
 import { isValidEmail } from '@pancakemaker/shared'
 import { addConnection, disconnect, type AiAccess } from '../ai/connections.js'
-import { checkSignInCode, CODE_LOCKED, markCodeUsed } from '../lib/sign-in-code.js'
+import { checkSignInCode, markCodeUsed } from '../lib/sign-in-code.js'
 import { emailSignInCode, TOO_MANY_CODES } from '../lib/sign-in-email.js'
 import { isOverSignInLimit, TOO_MANY_TRIES } from '../middleware/sign-in-limit.js'
 import type { AppEnv } from '../types.js'
@@ -15,7 +15,7 @@ import { consentPage, noticePage, type PageMessage } from './authorize-page.js'
 
 const NO_MATCH = 'That email and code don’t match. Check both, or get a new code.'
 const CODE_SENT = 'A code is on its way. It works only if that email has a Pancakemaker account.'
-const SEND_FAILED = 'Internal Server Error'
+const SEND_FAILED = 'The code couldn’t be sent. Try again in a minute.'
 const MAX_NAME_LENGTH = 100
 const MAX_STORED_HOST_LENGTH = 200
 const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
@@ -28,8 +28,6 @@ interface SubmittedForm {
   code: string
   access: AiAccess
 }
-
-type SignIn = { ok: true; userId: string } | { ok: false; message: string }
 
 async function readForm(c: Context<AppEnv>): Promise<SubmittedForm> {
   const body = await c.req.parseBody()
@@ -130,20 +128,20 @@ function originalRequest(c: Context<AppEnv>, query: string): Request {
   return new Request(url)
 }
 
-/** Never creates an account, and gives one answer for everything but a locked code. */
-async function signInToConnect(db: D1Database, email: string, code: string): Promise<SignIn> {
+/** Never creates an account. Why it failed stays here, because it could tell who has an account. */
+async function signInToConnect(
+  db: D1Database,
+  email: string,
+  code: string,
+): Promise<string | null> {
   const checked = await checkSignInCode(db, email, code)
-  if (!checked.ok) {
-    return { ok: false, message: checked.error === CODE_LOCKED ? CODE_LOCKED : NO_MATCH }
-  }
+  if (!checked.ok) return null
   const user = await db
     .prepare('SELECT id FROM users WHERE email = ?')
     .bind(checked.row.email)
     .first<{ id: string }>()
-  if (!user || !(await markCodeUsed(db, checked.row.id))) {
-    return { ok: false, message: NO_MATCH }
-  }
-  return { ok: true, userId: user.id }
+  if (!user || !(await markCodeUsed(db, checked.row.id))) return null
+  return user.id
 }
 
 async function sendCode(
@@ -162,7 +160,7 @@ async function sendCode(
       'Sending a sign-in code from the approval page failed',
       error instanceof Error ? error.name : 'unknown',
     )
-    return { message: { kind: 'error', text: SEND_FAILED }, status: 500 }
+    return { message: { kind: 'error', text: SEND_FAILED }, status: 503 }
   }
 }
 
@@ -246,7 +244,7 @@ authorizeRoutes.post('/', async (c) => {
   if (!form.email || !form.code) {
     return showAgain({ kind: 'error', text: 'Enter your email and your sign-in code.' }, 400)
   }
-  const signIn = await signInToConnect(c.env.DB, form.email, form.code)
-  if (!signIn.ok) return showAgain({ kind: 'error', text: signIn.message }, 401)
-  return approve(c, oauth, form, signIn.userId)
+  const userId = await signInToConnect(c.env.DB, form.email, form.code)
+  if (!userId) return showAgain({ kind: 'error', text: NO_MATCH }, 401)
+  return approve(c, oauth, form, userId)
 })

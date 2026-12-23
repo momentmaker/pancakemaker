@@ -7,6 +7,7 @@ import {
 } from '@cloudflare/workers-oauth-provider'
 import app from '../index.js'
 import { listConnections } from '../ai/connections.js'
+import { createAuthToken, MAX_UNUSED, TOKEN_EXPIRY_MINUTES } from '../lib/auth-code.js'
 import { createTestD1, interruptTokenLookup, type TestD1 } from '../test-d1.js'
 
 const EMAIL = 'a@example.com'
@@ -14,7 +15,7 @@ const USER_ID = 'user-1'
 const CODE = '123456'
 const QUERY = '?client_id=client-1&state=state-1&scope=read'
 const NO_MATCH = 'That email and code don’t match. Check both, or get a new code.'
-const LOCKED = 'Too many attempts. Request a new code.'
+const SEND_FAILED = 'The code couldn’t be sent. Try again in a minute.'
 const CODE_SENT = 'A code is on its way. It works only if that email has a Pancakemaker account.'
 const TOO_MANY_CODES =
   'Too many sign-in codes requested. Open the link in your latest email, or try again in 15 minutes.'
@@ -147,6 +148,14 @@ const verifyCode = (code: string, email = EMAIL, env?: Record<string, unknown>) 
     },
     env,
   )
+
+const answer = async (res: Response) => ({
+  status: res.status,
+  body: (await res.text())
+    .replace(/nonce="[^"]+"/, '')
+    .replace(/handle-\d+/, '')
+    .replace(/value="[ab]@example.com"/, ''),
+})
 
 const addCode = (options: { email?: string; code?: string; expiresAt?: string } = {}) => {
   const id = crypto.randomUUID()
@@ -647,7 +656,7 @@ describe('a sign-in that fails', () => {
     expect(await userCount()).toBe(1)
   })
 
-  it('asks for a new code after too many wrong ones', async () => {
+  it('refuses the right code after too many wrong ones, with the same message', async () => {
     // #given
     addCode()
     await openPage()
@@ -657,7 +666,26 @@ describe('a sign-in that fails', () => {
     const res = await connect()
 
     // #then
-    await expectRefused(res, LOCKED)
+    await expectRefused(res, NO_MATCH)
+  })
+
+  it('gives no hint that an account has an unused code from Add a device', async () => {
+    // #given
+    const device = await createAuthToken(d1.db, EMAIL, TOKEN_EXPIRY_MINUTES, MAX_UNUSED)
+    const tryCodes = async (email: string) => {
+      const responses = []
+      for (let i = 0; i < 6; i++) responses.push(await connect({ email, code: 'wrong' }))
+      return [...responses, await connect({ email, code: device!.code })]
+    }
+
+    // #when
+    const known = await Promise.all((await tryCodes(EMAIL)).map(answer))
+    const unknown = await Promise.all((await tryCodes('b@example.com')).map(answer))
+
+    // #then
+    expect(unknown).toEqual(known)
+    expect(known.map(({ status }) => status)).toEqual(Array(7).fill(401))
+    expect(known[6].body).toContain(NO_MATCH)
   })
 
   it.each([
@@ -795,14 +823,6 @@ describe('Email me a code', () => {
       EMAIL_ENV,
     )
 
-  const answer = async (res: Response) => ({
-    status: res.status,
-    body: (await res.text())
-      .replace(/nonce="[^"]+"/, '')
-      .replace(/handle-\d+/, '')
-      .replace(/value="[ab]@example.com"/, ''),
-  })
-
   async function expectSameForBoth(
     steps: (email: string) => Promise<Response[]>,
   ): Promise<{ status: number; body: string }[]> {
@@ -827,7 +847,7 @@ describe('Email me a code', () => {
     expect(answers[0].status).toBe(200)
     expect(answers[0].body).toMatch(new RegExp(`role="status"[^>]*>\\s*${CODE_SENT}`))
     expect(answers[1].body).toContain(NO_MATCH)
-    expect(answers[6].body).toContain(LOCKED)
+    expect(answers[6].body).toContain(NO_MATCH)
   })
 
   it('answers both the same once it refuses more codes, here and in the app', async () => {
@@ -859,9 +879,8 @@ describe('Email me a code', () => {
     ])
 
     // #then
-    const inApp = await askMagicLink(EMAIL)
-    expect(answers.map(({ status }) => status)).toEqual([inApp.status, 401])
-    expect(answers[0].body).toMatch(new RegExp(`role="alert"[^>]*>\\s*${await inApp.text()}`))
+    expect(answers.map(({ status }) => status)).toEqual([503, 401])
+    expect(answers[0].body).toMatch(new RegExp(`role="alert"[^>]*>\\s*${SEND_FAILED}`))
     expect(answers[1].body).toContain(NO_MATCH)
   })
 
