@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { Link } from 'react-router-dom'
-import { AiBatchCard } from '../components/AiBatchCard'
+import { AiBatchCard, type LoadedBatch } from '../components/AiBatchCard'
 import { EmptyState } from '../components/EmptyState'
 import { LoadButton } from '../components/LoadButton'
 import { useFocusOnAdded } from '../hooks/useFocusOnAdded'
@@ -16,20 +16,43 @@ import { focusHeadingIfLost } from '../lib/focus'
 import {
   AI_OFF,
   getAiBatches,
+  getAiChanges,
   whatToDo,
-  type AiBatch,
   type AiBatchPage,
+  type AiChangePage,
   type AskAi,
 } from '../sync/ai-api'
-import { getStoredToken, getStoredUserEmail, isSignedInAs } from '../sync/api-client'
+import {
+  getStoredToken,
+  getStoredUserEmail,
+  isSignedInAs,
+  type ApiResult,
+} from '../sync/api-client'
 import { useSync } from '../sync/SyncContext'
 
+interface LoadedPage {
+  batches: LoadedBatch[]
+  next_cursor: string | null
+}
+
+const loadedBy = (request: number, page: AiBatchPage): LoadedPage => ({
+  ...page,
+  batches: page.batches.map((batch) => ({ ...batch, request })),
+})
+
+const newerOf = (a: LoadedBatch, b: LoadedBatch): LoadedBatch => (a.request > b.request ? a : b)
+
 // Coming back to the page loads the first page again. The pages after it stay.
-function withNewestPage(current: AiBatchPage | null, newest: AiBatchPage): AiBatchPage {
-  const ids = new Set(newest.batches.map((batch) => batch.id))
-  const earlier = current?.batches.filter((batch) => !ids.has(batch.id)) ?? []
-  if (!current || earlier.length === current.batches.length) return newest
-  return { batches: [...newest.batches, ...earlier], next_cursor: current.next_cursor }
+function withNewestPage(current: LoadedPage | null, newest: LoadedPage): LoadedPage {
+  if (!current) return newest
+  const earlier = new Map(current.batches.map((batch) => [batch.id, batch]))
+  const batches = newest.batches.map((batch) => {
+    const shown = earlier.get(batch.id)
+    earlier.delete(batch.id)
+    return shown ? newerOf(shown, batch) : batch
+  })
+  if (earlier.size === current.batches.length) return newest
+  return { batches: [...batches, ...earlier.values()], next_cursor: current.next_cursor }
 }
 
 interface SignedInAiActivityProps {
@@ -39,13 +62,13 @@ interface SignedInAiActivityProps {
 
 function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps): ReactNode {
   const { forceSync } = useSync()
-  const [loaded, setLoaded] = useState<AiBatchPage | null>(null)
+  const [loaded, setLoaded] = useState<LoadedPage | null>(null)
   const [isOff, setIsOff] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [moreProblem, setMoreProblem] = useState<string | null>(null)
   const isRetrying = useRef(false)
   const { list, focusItem } = useFocusOnAdded(loaded?.batches.length ?? 0)
-  // A list answers for the moment it was asked for, so an older one must not replace a newer one.
+  // An answer is for the moment it was asked for, so an older one must not replace a newer one.
   const asked = useRef(0)
   const outdated = useRef(0)
 
@@ -80,7 +103,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
     outdated.current = request
     setIsOff(false)
     setProblem(null)
-    setLoaded((current) => withNewestPage(current, result.data))
+    setLoaded((current) => withNewestPage(current, loadedBy(request, result.data)))
   }, [ask])
 
   useEffect(() => {
@@ -109,6 +132,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
   }
 
   async function loadMore(cursor: string): Promise<void> {
+    const request = ++asked.current
     const result = await ask(() => getAiBatches(cursor))
     if (!result) return
     if (!result.success) {
@@ -119,22 +143,35 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
     focusItem(loaded?.batches.length ?? 0)
     setLoaded((current) =>
       current?.next_cursor === cursor
-        ? { ...result.data, batches: [...current.batches, ...result.data.batches] }
+        ? {
+            ...result.data,
+            batches: [...current.batches, ...loadedBy(request, result.data).batches],
+          }
         : current,
     )
   }
 
-  const replaceBatch = (reloaded: AiBatch): void =>
-    setLoaded(
-      (current) =>
-        current && {
-          ...current,
-          batches: current.batches.map((batch) => (batch.id === reloaded.id ? reloaded : batch)),
-        },
-    )
+  async function reloadBatch(id: string): Promise<ApiResult<AiChangePage> | null> {
+    const request = ++asked.current
+    const result = await ask(() => getAiChanges(id))
+    if (result?.success) {
+      const reloaded = { ...result.data.batch, request }
+      setLoaded(
+        (current) =>
+          current && {
+            ...current,
+            batches: current.batches.map((batch) =>
+              batch.id === id ? newerOf(batch, reloaded) : batch,
+            ),
+          },
+      )
+    }
+    return result
+  }
 
-  const dropEarlierLists = (): void => {
+  const dropEarlierLists = (): number => {
     outdated.current = asked.current
+    return asked.current
   }
 
   if (isOff) {
@@ -175,7 +212,7 @@ function SignedInAiActivity({ email, onAccountChanged }: SignedInAiActivityProps
               hasNewerToUndo={newestToUndo < index}
               ask={ask}
               onUndoAnswered={dropEarlierLists}
-              onReloaded={replaceBatch}
+              onReload={reloadBatch}
             />
           </li>
         ))}

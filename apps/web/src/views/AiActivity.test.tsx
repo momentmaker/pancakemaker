@@ -596,6 +596,19 @@ describe('AiActivity changes', () => {
     expect(fieldValue(row, name)).toBe(expected)
   })
 
+  it.each([
+    ['its date and amount', { description: 'Green tea' }, 'Dec 10, 2026 · $4.50'],
+    ['its date when the amount changed', { amount: '5.00' }, 'Dec 10, 2026'],
+    ['its date when the currency changed', { currency: 'EUR' }, 'Dec 10, 2026'],
+    ['its amount when the date changed', { date: '2026-12-11' }, '$4.50'],
+  ])('tells a changed expense apart by %s', async (_name, after, line) => {
+    // #when
+    const row = await showChange(changed(after))
+
+    // #then
+    expect(within(row).getByText(line)).toBeInTheDocument()
+  })
+
   it('shows decimals when two amounts would look the same', async () => {
     // #when
     const row = await showChange(
@@ -754,18 +767,19 @@ describe('AiActivity undo', () => {
     expect(undoRequests()).toEqual([])
   })
 
-  it('asks about what is left of a batch that was partly undone', async () => {
+  it.each([
+    [2, 'Undo the 2 changes by Example AI that were kept?'],
+    [1, 'Undo the 1 change by Example AI that was kept?'],
+  ])('asks about what is left of a batch that was partly undone (%i)', async (left, question) => {
     // #given
-    server.list = listing(undoneBatch({ not_undone: 2, can_undo: true }))
+    server.list = listing(undoneBatch({ not_undone: left, can_undo: true }))
     renderScreen()
 
     // #when
     fireEvent.click(await screen.findByRole('button', { name: 'Undo the rest' }))
 
     // #then
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'Undo the 2 changes by Example AI that were kept?',
-    )
+    expect(screen.getByRole('dialog')).toHaveTextContent(question)
   })
 
   it.each([
@@ -999,7 +1013,7 @@ describe('AiActivity undo', () => {
 
     // #then
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Nothing was undone. This device’s sign-in wasn’t accepted. Try again, or sign in again.',
+      'Your undo didn’t go through. This device’s sign-in wasn’t accepted. Try again, or sign in again.',
     )
   })
 
@@ -1104,9 +1118,37 @@ describe('AiActivity undo', () => {
 
     // #then
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Nothing was undone. This device’s sign-in wasn’t accepted. Try again, or sign in again.',
+      'Your undo didn’t go through. This device’s sign-in wasn’t accepted. Try again, or sign in again.',
     )
   })
+
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])(
+    'shows only that the batch was undone elsewhere when that arrives %s the rejected sign-in',
+    async (_name, isListFirst) => {
+      // #given
+      const request = held()
+      server.undo = request.answer
+      renderScreen()
+      await confirmUndo()
+      const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+      dialog.close()
+      fireEvent(dialog, new Event('close'))
+      server.list = listing(undoneBatch())
+      const reject = (): Promise<void> => request.release(json({ error: 'Invalid token' }, 401))
+
+      // #when
+      if (!isListFirst) await reject()
+      comeBackToThePage()
+      await screen.findByText(/^Undone Dec 23/)
+      if (isListFirst) await reject()
+
+      // #then
+      expect(screen.queryByRole('alert')).toBeNull()
+    },
+  )
 
   it('leaves no problem on the batch after the question is canceled', async () => {
     // #given
@@ -1243,6 +1285,69 @@ describe('AiActivity undo', () => {
 
     // #then
     expect(await screen.findByText('Checked again: it was undone.')).toBeInTheDocument()
+  })
+
+  it('does not count a list that arrives together with the undo’s answer as a check', async () => {
+    // #given
+    renderScreen()
+    const dialog = await askToUndo()
+    const both = held()
+    const togetherWith =
+      (answer: Answer): Answer =>
+      async (cursor) => {
+        await both.answer(null)
+        return answer(cursor)
+      }
+    server.list = togetherWith(listing(batch()))
+    server.undo = togetherWith(broken)
+    server.open = offline
+    comeBackToThePage()
+    press('Undo', dialog)
+
+    // #when
+    await both.release(json({}))
+
+    // #then
+    expect(await screen.findByRole('button', { name: 'Check again' })).toBeInTheDocument()
+    expect(screen.queryByText(/^Checked again/)).toBeNull()
+  })
+
+  it('counts a list asked for after the undo’s answer as a check', async () => {
+    // #given
+    server.undo = broken
+    server.open = offline
+    renderScreen()
+    await confirmUndo()
+    await screen.findByRole('button', { name: 'Check again' })
+    server.list = listing(undoneBatch())
+
+    // #when
+    comeBackToThePage()
+
+    // #then
+    expect(await screen.findByText('Checked again: it was undone.')).toBeInTheDocument()
+  })
+
+  it('keeps a check that a list asked for before it arrives after', async () => {
+    // #given
+    server.undo = broken
+    server.open = offline
+    renderScreen()
+    await confirmUndo()
+    const check = await screen.findByRole('button', { name: 'Check again' })
+    const earlier = held()
+    server.list = earlier.answer
+    comeBackToThePage()
+    server.open = opened(undoneBatch())
+    fireEvent.click(check)
+    await screen.findByText('Checked again: it was undone.')
+
+    // #when
+    await earlier.release(listing(batch()))
+
+    // #then
+    expect(screen.getByText('Checked again: it was undone.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   })
 
   it('does not bring back the batch from a list asked for before the undo', async () => {

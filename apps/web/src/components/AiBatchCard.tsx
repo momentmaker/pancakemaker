@@ -9,13 +9,14 @@ import {
 } from 'react'
 import { formatAdded } from '@pancakemaker/ledger/format'
 import {
-  getAiChanges,
   undoAiBatch,
   whatToDo,
   type AiBatch,
+  type AiChangePage,
   type AiUndoResult,
   type AskAi,
 } from '../sync/ai-api'
+import type { ApiResult } from '../sync/api-client'
 import { useSync } from '../sync/SyncContext'
 import { AiBatchChanges } from './AiBatchChanges'
 import { Button } from './Button'
@@ -25,7 +26,14 @@ import { Modal } from './Modal'
 const TOUCH_TARGET = 'min-h-11 shrink-0'
 const NOTE = 'mt-1 text-xs text-text-secondary'
 
+const wasOrWere = (count: number): string => (count === 1 ? 'was' : 'were')
+
 const countChanges = (count: number): string => (count === 1 ? '1 change' : `${count} changes`)
+
+/** A batch with the number of the request that brought it. */
+export interface LoadedBatch extends AiBatch {
+  request: number
+}
 
 interface UndoDialogProps {
   batch: AiBatch
@@ -50,7 +58,7 @@ function UndoDialog({
       <div className="space-y-3 text-sm text-text-secondary [overflow-wrap:anywhere]">
         <p className="text-text-primary">
           {batch.undone_at ? `Undo the ${count}` : `Undo ${count}`} by <bdi>{batch.app}</bdi>
-          {batch.undone_at && ' that were kept'}?
+          {batch.undone_at && ` that ${wasOrWere(batch.not_undone)} kept`}?
         </p>
         <p>
           <bdi>{batch.summary}</bdi>
@@ -83,9 +91,8 @@ type Answer =
   | { kind: 'gone' }
   | { kind: 'unsure' }
 
-// A list can load while an undo is under way, so the batch it was sent for may not be the one
-// shown when the answer came. That one is out of date until the batch is loaded again.
-type Outcome = Answer & { sentFor: AiBatch; outOfDate: AiBatch }
+// What was asked for up to the answer may not show the undo yet. Only a later request can.
+type Outcome = Answer & { sentFor: AiBatch; lastRequest: number }
 
 function describeAnswer(answer: Answer): string {
   if (answer.kind === 'unsure') {
@@ -145,11 +152,12 @@ const SYNC_NOTES: Record<SyncStep, string | null> = {
 }
 
 interface AiBatchCardProps {
-  batch: AiBatch
+  batch: LoadedBatch
   hasNewerToUndo: boolean
   ask: AskAi
-  onUndoAnswered: () => void
-  onReloaded: (batch: AiBatch) => void
+  /** Returns the number of the last request before the answer. */
+  onUndoAnswered: () => number
+  onReload: (id: string) => Promise<ApiResult<AiChangePage> | null>
 }
 
 export function AiBatchCard({
@@ -157,7 +165,7 @@ export function AiBatchCard({
   hasNewerToUndo,
   ask,
   onUndoAnswered,
-  onReloaded,
+  onReload,
 }: AiBatchCardProps): ReactNode {
   const { status, forceSync } = useSync()
   const [isOpen, setIsOpen] = useState(false)
@@ -169,19 +177,14 @@ export function AiBatchCard({
   const [checkFailed, setCheckFailed] = useState(false)
   const [syncStep, setSyncStep] = useState<SyncStep>('none')
   const [focuses, setFocuses] = useState(0)
-  const latest = useRef(batch)
   const sending = useRef(false)
   const lead = useRef<HTMLParagraphElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const summaryId = useId()
 
-  const isOutOfDate = outcome !== null && outcome.outOfDate === batch
+  const isOutOfDate = outcome !== null && batch.request <= outcome.lastRequest
   const isRechecked = outcome?.kind === 'unsure' && !isOutOfDate
   const foundUndone = isRechecked && wasUndoneSince(outcome.sentFor, batch)
-
-  useLayoutEffect(() => {
-    latest.current = batch
-  }, [batch])
 
   const syncAfterUndo = useCallback(async (): Promise<void> => {
     setSyncStep('syncing')
@@ -214,7 +217,7 @@ export function AiBatchCard({
   const outcomeOf = (answer: Answer): Outcome => ({
     ...answer,
     sentFor: batch,
-    outOfDate: latest.current,
+    lastRequest: onUndoAnswered(),
   })
 
   const focusLead = (): void => setFocuses((count) => count + 1)
@@ -222,11 +225,11 @@ export function AiBatchCard({
   async function check(): Promise<void> {
     setIsChecking(true)
     setCheckFailed(false)
-    const result = await ask(() => getAiChanges(batch.id))
+    const result = await onReload(batch.id)
     if (!result) return
     setIsChecking(false)
-    if (result.success) onReloaded(result.data.batch)
-    else if (result.status === 404) setOutcome(outcomeOf({ kind: 'gone' }))
+    if (result.success) return
+    if (result.status === 404) setOutcome(outcomeOf({ kind: 'gone' }))
     else setCheckFailed(true)
   }
 
@@ -236,7 +239,6 @@ export function AiBatchCard({
   }
 
   function showAnswer(answer: Answer): void {
-    onUndoAnswered()
     setOutcome(outcomeOf(answer))
     setSyncStep('none')
     setIsAsking(false)
@@ -251,7 +253,7 @@ export function AiBatchCard({
       showAnswer({ kind: 'undone', result: result.data })
       if (result.data.undone > 0) void syncAfterUndo()
     } else if (result.status === 401) {
-      setProblem(`Nothing was undone. ${whatToDo(result)}`)
+      setProblem(`Your undo didn’t go through. ${whatToDo(result)}`)
     } else if (result.status === 404) {
       showAnswer({ kind: 'gone' })
     } else if (result.status === 409) {
@@ -345,11 +347,11 @@ export function AiBatchCard({
         <p className={NOTE}>
           {`Undone ${formatAdded(batch.undone_at)}`}
           {batch.not_undone > 0 &&
-            ` · ${countChanges(batch.not_undone)} ${batch.not_undone === 1 ? 'was' : 'were'} kept`}
+            ` · ${countChanges(batch.not_undone)} ${wasOrWere(batch.not_undone)} kept`}
         </p>
       )}
       {isTooOld && <p className={NOTE}>This is over 90 days old, so it can’t be undone.</p>}
-      {problem && !isAsking && (
+      {problem && !isAsking && batch.can_undo && (
         <p role="alert" className="mt-3 text-sm text-red-400">
           {problem}
         </p>

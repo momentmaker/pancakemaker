@@ -60,6 +60,8 @@ function Tags({ tags }: { tags: string[] }): ReactNode {
   ))
 }
 
+type BeforeAndAfter = Record<'before' | 'after', AiExpenseValues>
+
 interface ChangedField {
   name: string
   before: ReactNode
@@ -93,7 +95,7 @@ function changedPlace(
 
 function changedFields(before: AiExpenseValues, after: AiExpenseValues): ChangedField[] {
   const fields: ChangedField[] = []
-  if (before.amount !== after.amount || before.currency !== after.currency) {
+  if (!hasSameAmount(before, after)) {
     fields.push({ name: 'Amount', ...changedAmount(before, after) })
   }
   if (before.date !== after.date) {
@@ -137,7 +139,20 @@ function changedFields(before: AiExpenseValues, after: AiExpenseValues): Changed
   return fields
 }
 
-function ChangedFields({ before, after }: Record<'before' | 'after', AiExpenseValues>): ReactNode {
+const hasSameAmount = (before: AiExpenseValues, after: AiExpenseValues): boolean =>
+  before.amount === after.amount && before.currency === after.currency
+
+// Tells expenses with the same name apart. What changed is listed below it.
+function UnchangedDetails({ before, after }: BeforeAndAfter): ReactNode {
+  const details = [
+    before.date === after.date && formatDate(after.date),
+    hasSameAmount(before, after) && formatAmount(after),
+  ].filter(Boolean)
+  if (details.length === 0) return null
+  return <p className="mt-1 text-xs text-text-secondary">{details.join(' · ')}</p>
+}
+
+function ChangedFields({ before, after }: BeforeAndAfter): ReactNode {
   return (
     <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
       {changedFields(before, after).map((field) => (
@@ -191,7 +206,12 @@ function nameOf(change: AiChange): string | null {
 function ChangeDetails({ change }: { change: AiChange }): ReactNode {
   if (change.type === 'category') return <CategoryDetails values={change.after} />
   if (change.kind === 'changed') {
-    return <ChangedFields before={change.before} after={change.after} />
+    return (
+      <>
+        <UnchangedDetails before={change.before} after={change.after} />
+        <ChangedFields before={change.before} after={change.after} />
+      </>
+    )
   }
   return <ExpenseDetails values={change.after ?? change.before} />
 }
