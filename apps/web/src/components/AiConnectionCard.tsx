@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from './Card'
 import { Button } from './Button'
@@ -176,7 +176,7 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
   useLoadOnReturn(load)
 
   // The button that had focus went with its row. The heading can't take focus until the dialog has gone.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (disconnects > 0) heading.current?.focus()
   }, [disconnects])
 

@@ -23,6 +23,10 @@ migrations_dir = "migrations"
 binding = "RECEIPTS"
 bucket_name = "pancakemaker-receipts"
 
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "292ef58fca6d4f1791eee080412897ba"
+
 [[durable_objects.bindings]]
 name = "AI_LEDGER"
 class_name = "AiLedger"
