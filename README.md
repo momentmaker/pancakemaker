@@ -6,7 +6,7 @@ Pancakemaker is an open-source expense tracker for personal and business spendin
 
 [Open Pancakemaker](https://pancakemaker.com/) · [Try the demo](https://demo.pancakemaker.com/) · [Read the changelog](CHANGELOG.md)
 
-The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and select **Explore purchase reviews** to try the category breakdown and cost per use with sample expenses.
+The demo has seven sample personas with two years of expenses each. Choose **See … in pancakes** for a look back at a persona's year, or open **Yearly review** to compare two years. **Chaos Goblin** and **Gym Bro** also have purchase reviews and cost per use to explore. Receipts, sync, the Tax Pack and connecting an AI are only in the app.
 
 ## Features
 

@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.22.1] - 2026-12-24
+
+### Changed
+
+- The [demo](https://demo.pancakemaker.com/) has two years of sample expenses for each persona, so you can compare years there and look back at a year in pancakes.
+
+### Fixed
+
+- **Try it free** in the demo opens the app. On demo.pancakemaker.com it led back to the demo.
+- On a phone, the Share button of the demo is no longer hidden under the **+** button.
+
 ## [1.22.0] - 2026-12-24
 
 ### Added

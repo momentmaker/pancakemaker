@@ -313,25 +313,23 @@ export function YearView() {
             <EmptyState message="No expenses logged for this year." />
           ) : (
             <>
+              <Link
+                data-fhint
+                to={{ pathname: `${prefix}/year/${year}/pancakes`, search }}
+                className="flex items-center justify-between rounded-lg border border-border-dim bg-bg-card p-4 text-sm hover:text-neon-cyan"
+              >
+                <span>{year} in pancakes: a short look back</span>
+                <span aria-hidden="true">→</span>
+              </Link>
               {prefix === '' && (
-                <>
-                  <Link
-                    data-fhint
-                    to={{ pathname: `/year/${year}/pancakes`, search }}
-                    className="flex items-center justify-between rounded-lg border border-border-dim bg-bg-card p-4 text-sm hover:text-neon-cyan"
-                  >
-                    <span>{year} in pancakes: a short look back</span>
-                    <span aria-hidden="true">→</span>
-                  </Link>
-                  <Link
-                    data-fhint
-                    to={`/year/${year}/close`}
-                    className="flex items-center justify-between rounded-lg border border-border-dim bg-bg-card p-4 text-sm hover:text-neon-cyan"
-                  >
-                    <span>Close {year}: what is left before your taxes</span>
-                    <span aria-hidden="true">→</span>
-                  </Link>
-                </>
+                <Link
+                  data-fhint
+                  to={`/year/${year}/close`}
+                  className="flex items-center justify-between rounded-lg border border-border-dim bg-bg-card p-4 text-sm hover:text-neon-cyan"
+                >
+                  <span>Close {year}: what is left before your taxes</span>
+                  <span aria-hidden="true">→</span>
+                </Link>
               )}
               <Card>
                 <h2 className="font-mono text-sm font-semibold text-text-primary">

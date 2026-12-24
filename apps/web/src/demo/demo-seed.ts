@@ -6,19 +6,20 @@ import {
   createCategory,
   createPanel,
   createExpense,
+  type ExpenseRow,
 } from '@pancakemaker/ledger/queries'
-import type { DemoPersona } from './demo-personas.js'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import { demoExpenses, demoSeries, type DemoSeries } from './demo-history.js'
+import type { DemoExpense, DemoPersona } from './demo-personas.js'
 import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
 import { applyExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { localDateString } from '@pancakemaker/ledger/month'
 
-function dayOffsetToDate(dayOffset: number): string {
-  const d = new Date()
-  d.setDate(d.getDate() + dayOffset)
-  return localDateString(d)
-}
-
-export async function seedDemoData(db: Database, persona: DemoPersona): Promise<AppState> {
+export async function seedDemoData(
+  db: Database,
+  persona: DemoPersona,
+  today = localDateString(),
+): Promise<AppState> {
   const user = await createUser(db, `${persona.slug}@demo.pancakemaker.app`)
 
   const personalRoute = await createRoute(db, user.id, 'personal')
@@ -51,26 +52,46 @@ export async function seedDemoData(db: Database, persona: DemoPersona): Promise<
     counter.count++
   }
 
-  for (const expense of persona.expenses) {
-    const categoryId = categoryIds[expense.categoryIndex]
-    const panelId = panelIds[expense.panelIndex]
-    if (!categoryId || !panelId) continue
-
-    const row = await createExpense(db, {
-      panelId,
-      categoryId,
+  const create = (db: Database, expense: DemoExpense, date: string): Promise<ExpenseRow> =>
+    createExpense(db, {
+      panelId: panelIds[expense.panelIndex],
+      categoryId: categoryIds[expense.categoryIndex],
       amount: expense.amount,
       currency: 'USD',
-      date: dayOffsetToDate(expense.dayOffset),
+      date,
       description: expense.description,
     })
-    if (expense.review) {
-      await applyExpenseReview(db, {
-        ...expense.review,
-        id: expenseOccurrenceKey(row),
-        updated_at: row.created_at,
-      })
+  const review = async (expense: DemoExpense, row: ExpenseRow): Promise<void> => {
+    if (!expense.review) return
+    const id = expenseOccurrenceKey(row)
+    await applyExpenseReview(db, { ...expense.review, id, updated_at: row.created_at })
+  }
+
+  const created: [DemoExpense, ExpenseRow][] = []
+  const series: [DemoSeries, ExpenseRow][] = []
+  await db.transaction(async (tx) => {
+    for (const expense of demoExpenses(persona, today)) {
+      created.push([expense, await create(tx, expense, expense.date)])
     }
+    for (const charge of demoSeries(persona, today)) {
+      series.push([charge, await create(tx, charge, charge.since)])
+    }
+  })
+  await generateRecurringExpenses(db, today)
+
+  for (const [expense, row] of created) await review(expense, row)
+  for (const [charge, first] of series) {
+    for (const { before, amount } of [...charge.olderPrices].reverse()) {
+      await db.execute(
+        'UPDATE expenses SET amount = ? WHERE ? IN (id, source_expense_id) AND date < ?',
+        [amount, first.id, before],
+      )
+    }
+    const [last] = await db.query<ExpenseRow>(
+      'SELECT * FROM expenses WHERE ? IN (id, source_expense_id) ORDER BY date DESC LIMIT 1',
+      [first.id],
+    )
+    await review(charge, last)
   }
 
   return {

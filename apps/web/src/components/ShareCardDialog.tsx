@@ -33,6 +33,7 @@ interface Picture {
 interface ShareCardDialogProps {
   card: StoryCard
   year: string
+  owner?: string
   currency: string
   shown: Shown
   onChange: (shown: Shown) => void
@@ -43,6 +44,7 @@ interface ShareCardDialogProps {
 export function ShareCardDialog({
   card,
   year,
+  owner,
   currency,
   shown,
   onChange,
@@ -50,8 +52,8 @@ export function ShareCardDialog({
 }: ShareCardDialogProps): ReactNode {
   const { amounts, names } = shown
   const setting = useMemo<CardSetting>(
-    () => ({ year, view: { amounts, names, voice: 'me', currency } }),
-    [year, amounts, names, currency],
+    () => ({ year, owner, view: { amounts, names, voice: 'me', currency } }),
+    [year, owner, amounts, names, currency],
   )
   const [picture, setPicture] = useState<Picture | null>(null)
   const [canShare, setCanShare] = useState(canSharePictures)

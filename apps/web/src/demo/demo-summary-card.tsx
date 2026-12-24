@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext.js'
 import { EXPENSE_REVIEW_JOIN } from '@pancakemaker/ledger/queries'
 import { useAppState } from '../hooks/useAppState.js'
-import { currentMonth } from '@pancakemaker/ledger/month'
-import { useDemoContext, useRoutePrefix } from './demo-context.js'
+import { currentMonth, localDateString } from '@pancakemaker/ledger/month'
+import { yearToClose } from '../lib/closing-year.js'
+import { appAddress, useDemoContext, useRoutePrefix } from './demo-context.js'
 import { AmountDisplay } from '../components/AmountDisplay.js'
 import { DemoShareButton } from './demo-share.js'
 
@@ -19,6 +20,7 @@ export function DemoSummaryCard() {
   const prefix = useRoutePrefix()
   const db = useDatabase()
   const { baseCurrency } = useAppState()
+  const year = yearToClose(localDateString())
   const [data, setData] = useState<SummaryData | null>(null)
 
   useEffect(() => {
@@ -103,14 +105,29 @@ export function DemoSummaryCard() {
             ))}
           </div>
         )}
-        {data.reviewCategory && (
+        <div className="mt-4 flex flex-wrap gap-2">
           <Link
-            to={`${prefix}/${data.reviewCategory.route}/category/${data.reviewCategory.id}`}
-            className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-md border border-neon-cyan/30 px-3 font-mono text-xs text-neon-cyan transition-colors hover:bg-neon-cyan/10"
+            to={`${prefix}/year/${year}/pancakes`}
+            className="inline-flex min-h-10 items-center gap-2 rounded-md bg-neon-cyan px-3 font-mono text-xs font-semibold text-bg-primary transition-colors hover:bg-neon-cyan/80"
           >
-            Explore purchase reviews <span aria-hidden="true">→</span>
+            See {year} in pancakes <span aria-hidden="true">→</span>
           </Link>
-        )}
+          {data.reviewCategory && (
+            <Link
+              to={`${prefix}/${data.reviewCategory.route}/category/${data.reviewCategory.id}`}
+              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-neon-cyan/30 px-3 font-mono text-xs text-neon-cyan transition-colors hover:bg-neon-cyan/10"
+            >
+              Explore purchase reviews <span aria-hidden="true">→</span>
+            </Link>
+          )}
+        </div>
+        <p className="mt-4 text-xs text-text-secondary">
+          Only in the app: receipts, also by email, a Tax Pack for your accountant, sync, and your
+          own AI.{' '}
+          <a href={appAddress()} className="text-neon-cyan underline">
+            Try it free
+          </a>
+        </p>
       </div>
 
       <div className="border-t border-border-dim bg-[#08080f] px-5 py-3">

@@ -3,7 +3,7 @@ import { DemoAppProvider } from './demo-provider.js'
 import { UndoProvider } from '../hooks/useUndo.js'
 import { ExpenseEditorProvider } from '../hooks/useExpenseEditor.js'
 import { BrowsingMonthProvider } from '../hooks/useBrowsingMonth.js'
-import { useDemoContext, isDemoSubdomain } from './demo-context.js'
+import { appAddress, useDemoContext, isDemoSubdomain } from './demo-context.js'
 import { DemoSummaryCard } from './demo-summary-card.js'
 import { PERSONA_LIST } from './demo-personas.js'
 
@@ -138,7 +138,7 @@ function DemoBanner() {
           </div>
         </div>
         <a
-          href="/"
+          href={appAddress()}
           className="hidden rounded-md border border-neon-cyan/30 px-3 py-1.5 text-xs font-medium text-neon-cyan transition-colors hover:bg-neon-cyan/10 sm:inline-block"
         >
           Try it free
@@ -152,7 +152,10 @@ function DemoBanner() {
 }
 
 function DemoContent() {
-  const isDashboard = useMatch(isDemoSubdomain() ? '/:persona' : '/demo/:persona')
+  const root = isDemoSubdomain() ? '/:persona' : '/demo/:persona'
+  const isDashboard = useMatch(root)
+  const isFullScreen = useMatch(`${root}/year/:year/pancakes`)
+  if (isFullScreen) return <Outlet />
 
   return (
     <div className="min-h-screen bg-bg-primary pb-16 sm:pb-0">
