@@ -69,3 +69,11 @@ export function checkYear(
     withoutRate: expenses.filter(({ currency }) => !canConvert(currency)),
   }
 }
+
+/** Without the receipts to review, those and the missing ones can't be checked. */
+export function countStepsLeft(check: YearCheck, receiptsToReview: number | null): number {
+  const ofReceipts =
+    receiptsToReview === null ? [] : [receiptsToReview, check.withoutReceipt.length]
+  const others = [check.duplicates, check.unnamed, check.withoutRate].map(({ length }) => length)
+  return [...ofReceipts, ...others].filter((count) => count > 0).length
+}

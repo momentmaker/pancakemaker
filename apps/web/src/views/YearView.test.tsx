@@ -234,6 +234,12 @@ describe('YearView', () => {
     })
   })
 
+  it('leads to closing the year', async () => {
+    renderYear('2025')
+    const link = await screen.findByRole('link', { name: /^Close 2025/ })
+    expect(link.getAttribute('href')).toBe('/year/2025/close')
+  })
+
   it('counts the no-spend days of a finished year', async () => {
     renderYear('2025')
     expect(await screen.findByText('364')).toBeTruthy()

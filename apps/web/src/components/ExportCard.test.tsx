@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { localDateString } from '@pancakemaker/ledger/month'
 import { createReceipt } from '@pancakemaker/ledger/receipts'
 import { AppStateContext, type AppState } from '../hooks/useAppState.js'
 import { ReceiptsContext, type ReceiptsContextValue } from '../hooks/useReceipts.js'
+import { yearToClose } from '../lib/closing-year.js'
 import { getMadePack } from '../lib/made-packs.js'
 import type { FinishedTaxPack, TaxPackQuestion, TaxPackRun } from '../lib/tax-pack/make-tax-pack.js'
 import { testExpense, testPack, testReceipt } from '../lib/tax-pack/test-pack.js'
@@ -176,6 +178,13 @@ describe('Tax Pack', () => {
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     expect(document.activeElement).toContainElement(screen.getByRole('status'))
     expect(document.body).not.toHaveFocus()
+  })
+
+  it('leads to what is left to do for the year', () => {
+    start()
+    const year = yearToClose(localDateString())
+    const link = screen.getByRole('link', { name: `See what is left to do for ${year} →` })
+    expect(link.getAttribute('href')).toBe(`/year/${year}/close`)
   })
 
   it('remembers the pack of a year once it is saved, not before', () => {

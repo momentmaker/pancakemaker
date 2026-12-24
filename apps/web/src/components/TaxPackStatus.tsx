@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
 import type { TaxPackMaker } from '../hooks/useTaxPack'
-import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
+import { useReceiptsToReview } from '../hooks/useUnlinkedReceipts'
 import { downloadFile } from '../lib/export'
 import { rememberPack } from '../lib/made-packs'
 import { MEGABYTE, megabytes } from '../lib/megabytes'
@@ -36,11 +36,8 @@ const FILE_ACCESS_NOTES = {
 
 function ToReviewLink(): ReactNode {
   const receipts = useReceipts()
-  const rows = useUnlinkedReceipts()
-  if (!receipts) return null
-  const waiting = receipts.waiting.filter(({ expenseKey }) => expenseKey === null)
-  const count = rows.length + withoutStored(waiting, rows).length
-  if (count === 0) return null
+  const count = useReceiptsToReview()
+  if (!receipts || count === 0) return null
   return (
     <p>
       <Link to="/receipts" className="text-neon-cyan hover:underline">

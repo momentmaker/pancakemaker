@@ -9,6 +9,8 @@ import { getRecentExpenses, type RecentExpenseRow } from '@pancakemaker/ledger/q
 import { getLenses, type LensSummary } from '@pancakemaker/ledger/lenses'
 import { navItems } from '../components/nav-items'
 import { formatCurrency } from '@pancakemaker/ledger/format'
+import { localDateString } from '@pancakemaker/ledger/month'
+import { yearToClose } from '../lib/closing-year'
 import type { CommandItem } from '../lib/command-palette/types'
 
 const RECENT_LIMIT = 50
@@ -113,6 +115,13 @@ export function useCommandIndex(actions: CommandActions): CommandItem[] {
       label: 'Yearly review',
       matchText: 'Yearly review Year in Pancakes annual heatmap',
       run: () => actions.navigate('/year'),
+    })
+    items.push({
+      id: 'route:/year/close',
+      group: 'Routes',
+      label: 'Close the year',
+      matchText: 'Close the year taxes missing receipts duplicates checklist',
+      run: () => actions.navigate(`/year/${yearToClose(localDateString())}/close`),
     })
 
     const routeCats = [

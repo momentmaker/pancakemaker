@@ -16,10 +16,11 @@ import { getChargesOfYear } from '../db/renewals'
 import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
 import { useTaxPack } from '../hooks/useTaxPack'
-import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
+import { useReceiptsToReview } from '../hooks/useUnlinkedReceipts'
 import { useYearCheck } from '../hooks/useYearCheck'
 import { formatDate } from '../lib/ai-values'
 import { countChanges, getMadePack } from '../lib/made-packs'
+import { countStepsLeft } from '../lib/year-check'
 import { useSync } from '../sync/SyncContext'
 
 function PackStep({ year, expenses }: { year: string; expenses: TaxExpense[] }): ReactNode {
@@ -84,12 +85,8 @@ function CloseYearPage({ year, isRunning }: { year: string; isRunning: boolean }
   const state = useYearCheck(year)
   const toCome = useChargesToCome(year, isRunning)
   const receipts = useReceipts()
-  const tray = useUnlinkedReceipts()
+  const toReview = useReceiptsToReview()
   const canCheckReceipts = receipts?.signedIn === true
-  const trayCount =
-    tray.length +
-    withoutStored(receipts?.waiting ?? [], tray).filter(({ expenseKey }) => expenseKey === null)
-      .length
 
   function content(): ReactNode {
     if (state.name === 'failed') {
@@ -114,13 +111,7 @@ function CloseYearPage({ year, isRunning }: { year: string; isRunning: boolean }
         </p>
       )
     }
-    const left = [
-      canCheckReceipts ? trayCount : 0,
-      canCheckReceipts ? check.withoutReceipt.length : 0,
-      check.duplicates.length,
-      check.unnamed.length,
-      check.withoutRate.length,
-    ].filter((count) => count > 0).length
+    const left = countStepsLeft(check, canCheckReceipts ? toReview : null)
     return (
       <>
         <p className="font-mono text-sm text-text-primary">
@@ -136,7 +127,7 @@ function CloseYearPage({ year, isRunning }: { year: string; isRunning: boolean }
         )}
         {canCheckReceipts ? (
           <>
-            <TrayStep count={trayCount} />
+            <TrayStep count={toReview} />
             <MissingReceiptsStep expenses={check.withoutReceipt} />
           </>
         ) : (
