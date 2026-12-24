@@ -83,13 +83,15 @@ describe('the sample expenses', () => {
     expect(last <= '2027-01-05').toBe(true)
   })
 
-  it('keep the reviews in this month', async () => {
-    const { db } = await demoOn('2027-07-15')
-    const rows = await db.query<{ date: string }>(
-      `SELECT e.date FROM expenses e ${EXPENSE_REVIEW_JOIN}
-       WHERE review.buy_again IS NOT NULL AND e.source_expense_id IS NULL`,
-    )
-    expect(rows.length).toBeGreaterThan(2)
-    expect(rows.every(({ date }) => date.startsWith('2027-07'))).toBe(true)
-  })
+  it.each(PERSONA_LIST.filter(({ thisMonth }) => thisMonth.some(({ review }) => review)))(
+    'keep all reviews of $name in this month, also on its first day',
+    async (persona) => {
+      const { db } = await demoOn('2027-07-01', persona)
+      const rows = await db.query<{ date: string }>(
+        `SELECT e.date FROM expenses e ${EXPENSE_REVIEW_JOIN} WHERE review.buy_again IS NOT NULL`,
+      )
+      const reviewed = persona.thisMonth.filter(({ review }) => review)
+      expect(rows.map(({ date }) => date)).toEqual(reviewed.map(() => '2027-07-01'))
+    },
+  )
 })

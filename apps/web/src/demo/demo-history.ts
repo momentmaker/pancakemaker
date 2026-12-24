@@ -84,7 +84,8 @@ export function demoSeries(persona: DemoPersona, today: string): DemoSeries[] {
     .filter((expense) => comesBack(persona, expense))
     .map((expense, index) => ({
       ...expense,
-      since: `${firstYear}-01-${twoDigits(1 + Math.floor(days() * 28))}`,
+      // A review shows only in the month of its charge, so that has to be there from the first day.
+      since: `${firstYear}-01-${expense.review ? '01' : twoDigits(1 + Math.floor(days() * 28))}`,
       olderPrices:
         index > 0
           ? []
