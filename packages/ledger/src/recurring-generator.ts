@@ -1,11 +1,13 @@
 import type { Database } from './interface.js'
 import { logSyncEntry, type ExpenseRow, type PanelRow } from './queries.js'
 import { localDateString } from './month.js'
-import { applySeriesEnds, PAST_END } from './series-end.js'
+import {
+  applySeriesRules,
+  EXTRA_CHARGES,
+  MAX_RECURRENCE_DAY,
+  OUT_OF_SERIES,
+} from './series-rules.js'
 import { derivedId } from './derived-id.js'
-
-// The highest day that is in every month, and that the database takes.
-export const MAX_RECURRENCE_DAY = 28
 
 // A series on the 29th-31st lands on the last day of any month that is too short.
 function dateInMonth(year: number, monthIndex: number, day: number): Date {
@@ -88,7 +90,7 @@ export async function generateRecurringExpenses(
   let generated = 0
 
   await db.transaction(async (db) => {
-    await applySeriesEnds(db)
+    await applySeriesRules(db)
 
     const recurringPanels = await db.query<PanelRow>(
       'SELECT * FROM panels WHERE recurrence_type IS NOT NULL',
@@ -222,27 +224,33 @@ export async function undoStopRecurring(
   stopped: StopRecurringResult,
 ): Promise<UndoStopRecurringResult> {
   const timestamp = new Date().toISOString()
-  // Charges that another device had already added are on the list too. Older versions of the app
-  // deleted those, and only bring them back when they are sent.
-  const removedByEnd = await db.query<{ id: string }>(
-    `SELECT id FROM expenses WHERE source_expense_id = ? AND deleted_at = ?
-       AND (? IS NULL OR date <= ?)`,
-    [stopped.original.id, PAST_END, stopped.previousEndDate, stopped.previousEndDate],
-  )
-  const restoredIds = [...stopped.deletedIds, ...removedByEnd.map((row) => row.id)]
+  let restoredIds: string[] = []
 
   await db.transaction(async (db) => {
+    const restore = async (ids: string[]): Promise<void> => {
+      for (const id of ids) {
+        await db.execute('UPDATE expenses SET deleted_at = NULL, updated_at = ? WHERE id = ?', [
+          timestamp,
+          id,
+        ])
+      }
+    }
     await db.execute('UPDATE expenses SET recurrence_end_date = ?, updated_at = ? WHERE id = ?', [
       stopped.previousEndDate,
       timestamp,
       stopped.original.id,
     ])
-    for (const id of restoredIds) {
-      await db.execute('UPDATE expenses SET deleted_at = NULL, updated_at = ? WHERE id = ?', [
-        timestamp,
-        id,
-      ])
-    }
+    await restore(stopped.deletedIds)
+    // Charges that another device had already added are on the list too. Older versions of the app
+    // deleted those, and only bring them back when they are sent.
+    const removedByEnd = await db.query<{ id: string }>(
+      `SELECT id FROM expenses WHERE source_expense_id = ? AND deleted_at = ?
+         AND (? IS NULL OR date <= ?) AND id NOT IN (${EXTRA_CHARGES})`,
+      [stopped.original.id, OUT_OF_SERIES, stopped.previousEndDate, stopped.previousEndDate],
+    )
+    const broughtBack = removedByEnd.map((row) => row.id)
+    await restore(broughtBack)
+    restoredIds = [...stopped.deletedIds, ...broughtBack]
   })
 
   return {

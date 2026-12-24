@@ -1,11 +1,12 @@
 import type { Database } from './interface.js'
 import { columnNames } from './column-names.js'
 import type { ExpenseRow } from './queries.js'
-import { PAST_END } from './series-end.js'
+import { OUT_OF_SERIES } from './series-rules.js'
 
 function isUntouched(row: ExpenseRow): boolean {
   return (
-    row.updated_at === row.created_at && (row.deleted_at === null || row.deleted_at === PAST_END)
+    row.updated_at === row.created_at &&
+    (row.deleted_at === null || row.deleted_at === OUT_OF_SERIES)
   )
 }
 

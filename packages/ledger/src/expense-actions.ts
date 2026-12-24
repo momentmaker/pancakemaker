@@ -17,11 +17,11 @@ import { localDateString } from './month.js'
 import { logExpenseChange, logRecurrenceDay, logSeriesEnd } from './expense-log.js'
 import { deletedMessage, repeatDayMessage, stoppedMessage } from './undo-messages.js'
 import {
-  MAX_RECURRENCE_DAY,
   stopRecurringFrom,
   undoStopRecurring,
   type StopRecurringResult,
 } from './recurring-generator.js'
+import { MAX_RECURRENCE_DAY } from './series-rules.js'
 import type { UndoEntry } from './undo-entry.js'
 
 export interface EditableExpense extends ReviewedExpense {
