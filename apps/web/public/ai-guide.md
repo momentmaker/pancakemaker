@@ -7,6 +7,7 @@
 - **Attach a receipt to an expense.** Open the expense and, under **Receipts**, choose **Add receipt** or **Use one from Receipts to review**. Attaching doesn't change the expense.
 - **Read receipts automatically.** This is optional, sends receipt files to Anthropic, and fills in the form for the user to check. The first receipt added with **Add receipt** from anywhere but an existing expense brings up the question: **Read my receipts** or **Just attach them**. Change it in **Settings** under **Receipts** with **Read receipts automatically**. The choice is per device. A receipt on an expense that hasn't been read has a **Scan** button while reading is on.
 - **Receipts and sync.** Receipts need cloud sync. Receipts added offline upload when the device is back online. A server without receipts set up hides these controls, and one without an Anthropic key offers no reading.
+- **Change the day a charge repeats on.** Open any charge of a monthly series, choose another day under **Repeats on day**, and save. It applies from the first month that has no charge yet. Charges already added keep their dates.
 - **Review spending.** Use **Upcoming** for scheduled recurring charges and **Lenses** for totals across expenses with the same tag. Open **Yearly review** on the dashboard to explore spending by month and day.
 - **See what changed.** Open **Monthly review** on the dashboard and expand a category to see the expenses for each period. The current month is compared through the same day of the previous month.
 - **Share a trip.** Open its Lens and choose **Share recap**. The preview includes totals by original currency and lets you add daily totals and the largest expense amount. Copy the recap text or download a PNG card to share.
@@ -76,13 +77,15 @@ The description of each tool has the details. These are the rules that matter mo
 - Use `undo_batch` only when the person asks for it.
 - If an answer gets lost, look at `list_activity` before you repeat the call.
 - Don't add the next charge of a monthly or annual series. The app does that when a device opens it.
+- When a bill moves to another day or ends, use `update_recurring` on any charge of its series. `day` applies from the first month that has no charge yet. `stop_after` keeps the charge you name as the last one and deletes later ones that were already added, with their receipts.
 
 **What you can't do**
 
 - Add refunds, income, or amounts of zero or less.
 - Change the currency of an expense, or convert amounts.
 - Create or change panels, or rename or delete categories. You can create a category.
-- Start or stop a recurring series, or delete the first charge of one that still runs.
+- Start a recurring series, or move an annual one to another day. A stopped series starts again only when the batch that stopped it is undone.
+- Delete the first charge of a series that still runs. Stop the series first.
 - Undo a batch that another connection started, or one that started more than 24 hours ago. Send the person to **AI activity** for those.
 
 **Receipts**
@@ -107,7 +110,7 @@ The description of each tool has the details. These are the rules that matter mo
 | Undo by the AI                              | 24 hours, same connection                      |
 | Undo by the person                          | 90 days                                        |
 
-Each expense added, changed or deleted is one change. So is each new category, each receipt file asked for, and each receipt linked or removed. Log entries matter only for jobs with many tags or receipts: each expense, tag and receipt counts as one, and a new tag as one more. Reading counts as calls too. The day starts at midnight UTC. If an account has more than 30,000 synced changes, or very large ones, a connected AI may not be able to read it, and **Undo** in **AI activity** may not work either.
+Each expense added, changed or deleted is one change, and so is moving or stopping a series. So is each new category, each receipt file asked for, and each receipt linked or removed. Log entries matter only for jobs with many tags or receipts: each expense, tag and receipt counts as one, and a new tag as one more. Reading counts as calls too. The day starts at midnight UTC. If an account has more than 30,000 synced changes, or very large ones, a connected AI may not be able to read it, and **Undo** in **AI activity** may not work either.
 
 ### Moving from Wave
 
