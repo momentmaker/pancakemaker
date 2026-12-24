@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { replaceContentIds, type LayoutPicture } from './email-content.js'
+import { escapeHtml } from './escape-html.js'
 
 export interface EmailText {
   from: string
@@ -19,9 +20,6 @@ const STYLE = `
   #plain { font: 13px/1.5 system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
   img { max-width: 100%; }
   iframe, object, embed, video, audio { display: none; }`
-
-const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
 
 function hasText(html: string): boolean {
   const text = html
