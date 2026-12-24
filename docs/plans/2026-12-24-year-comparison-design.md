@@ -70,7 +70,7 @@ Anything else stays separate. The page says that it goes by names, so a renamed 
 
 ## Price changes
 
-For each recurring charge with a charge in the year: its last price in the year against its last one before the year, or its first one in the year if it started then. Those that differ are listed with both prices, the date of the new one, and what it adds or saves per year. The biggest comes first.
+For each recurring charge with a charge in the year: its last price in the year against its last one before the year, or its first one in the year if it started then. Those that differ are listed with both prices, the date of the new one, and what it adds or saves per year. The biggest comes first. A series that was stopped isn't listed, because it adds nothing any more.
 
 ## Next year so far
 
