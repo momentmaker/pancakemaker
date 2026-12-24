@@ -156,6 +156,13 @@ describe('giving up', () => {
     expect(await start('a')).toBe('done')
   })
 
+  it('changes nothing once another try has started', async () => {
+    await start('a', later(11 * MINUTE))
+    await giveUpEmail(db, 'a', ['file-1'], NOW)
+
+    expect([await removedFiles(), await start('a', later(12 * MINUTE))]).toEqual([[], 'busy'])
+  })
+
   it('never touches the file of another person', async () => {
     await addFile('theirs', 'user-2')
     await giveUpEmail(db, 'a', ['theirs'], NOW)

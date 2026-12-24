@@ -55,24 +55,32 @@ export function finishEmail(db: D1Database, id: string, now: Date): D1PreparedSt
   return db.prepare('UPDATE inbox_emails SET done_at = ? WHERE id = ?').bind(now.toISOString(), id)
 }
 
-/** Lets the next try start at once. An email that is done keeps its files. */
+/**
+ * Lets the next try start at once. An email that is done keeps its files, and a try that was
+ * started again in the meantime isn't disturbed.
+ */
 export async function giveUpEmail(
   db: D1Database,
   id: string,
   fileIds: string[],
-  now: Date,
+  startedAt: Date,
 ): Promise<void> {
+  const time = startedAt.toISOString()
   await db.batch([
     db
       .prepare(
         `UPDATE receipt_files SET deleted_at = ?
          WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
-           AND user_id = (SELECT user_id FROM inbox_emails WHERE id = ? AND done_at IS NULL)`,
+           AND user_id = (SELECT user_id FROM inbox_emails
+                          WHERE id = ? AND done_at IS NULL AND started_at = ?)`,
       )
-      .bind(now.toISOString(), JSON.stringify(fileIds), id),
+      .bind(time, JSON.stringify(fileIds), id, time),
     db
-      .prepare('UPDATE inbox_emails SET started_at = NULL WHERE id = ? AND done_at IS NULL')
-      .bind(id),
+      .prepare(
+        `UPDATE inbox_emails SET started_at = NULL
+         WHERE id = ? AND done_at IS NULL AND started_at = ?`,
+      )
+      .bind(id, time),
   ])
 }
 
