@@ -204,6 +204,13 @@ describe('useKeyboardShortcuts', () => {
     expect(openPalette).toHaveBeenCalledOnce()
   })
 
+  it('opens the search on /, and keeps the key from being typed into it', () => {
+    const { openPalette } = renderWithPalette()
+    const wasLeftToTheBrowser = fireEvent.keyDown(document, { key: '/' })
+    expect(openPalette).toHaveBeenCalledTimes(1)
+    expect(wasLeftToTheBrowser).toBe(false)
+  })
+
   it('opens the command palette on Ctrl-K', () => {
     const { openPalette } = renderWithPalette()
     fireEvent.keyDown(document, { key: 'k', ctrlKey: true })

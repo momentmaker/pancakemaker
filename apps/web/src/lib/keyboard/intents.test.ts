@@ -46,8 +46,13 @@ describe('resolveIntent — single keys', () => {
     expect(resolveIntent(']').action).toBe('month-next')
   })
 
-  it('returns none for unmapped keys, including the deferred /', () => {
-    expect(resolveIntent('/').action).toBe('none')
+  it('maps / to search', () => {
+    expect(resolveIntent('/').action).toBe('search')
+    expect(resolveIntent('/', { fieldFocused: true }).action).toBe('none')
+    expect(resolveIntent('/', { pending: 'g' }).action).toBe('none')
+  })
+
+  it('returns none for unmapped keys', () => {
     expect(resolveIntent('x').action).toBe('none')
   })
 })

@@ -21,11 +21,11 @@ describe('KeyboardCheatsheet', () => {
     expect(screen.queryByText('Go to Dashboard')).toBeNull()
   })
 
-  it('does not advertise the deferred / filter key', () => {
+  it('lists / for the search', () => {
     const { container } = render(<KeyboardCheatsheet open onClose={() => {}} />)
     const keys = Array.from(container.querySelectorAll('kbd')).map((el) => el.textContent)
     expect(keys.length).toBeGreaterThan(0)
-    expect(keys).not.toContain('/')
+    expect(keys).toContain('/')
   })
 
   it('advertises the Phase 4 f-hint and month-scrub keys', () => {

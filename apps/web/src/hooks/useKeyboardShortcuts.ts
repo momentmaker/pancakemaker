@@ -117,6 +117,10 @@ export function useKeyboardShortcuts({ onCheatsheet }: KeyboardShortcutsOptions)
         case 'open-fhints':
           fhintsRef.current?.openFHints()
           return true
+        case 'search':
+          if (!paletteRef.current) return false
+          paletteRef.current.openPalette()
+          return true
         case 'month-prev':
           monthScrubRef.current?.scrub(-1)
           return true

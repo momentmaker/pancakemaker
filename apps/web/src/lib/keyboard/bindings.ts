@@ -1,6 +1,5 @@
 // Display source for the cheatsheet. Kept alongside the intent-mapper so the
-// advertised keys stay in step with what resolveIntent actually handles — the
-// deferred `/` is intentionally absent here and in the mapper.
+// advertised keys stay in step with what resolveIntent actually handles.
 
 export interface KeyBinding {
   keys: string
@@ -23,7 +22,8 @@ export const KEYBOARD_BINDINGS: KeyBinding[] = [
   { keys: ':', description: 'Quick capture — type an expense' },
   { keys: 'f', description: 'Hint mode — jump to a visible target' },
   { keys: '[ / ]', description: 'Previous / next month' },
-  { keys: '⌘K / Ctrl-K', description: 'Open the command palette' },
+  { keys: '/', description: 'Search expenses and pages' },
+  { keys: '⌘K / Ctrl-K', description: 'Search, also while typing in a field' },
   { keys: '?', description: 'Show this cheatsheet' },
   { keys: 'Esc', description: 'Clear cursor / close' },
 ]
