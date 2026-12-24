@@ -1,5 +1,6 @@
 import { derivedId } from '@pancakemaker/ledger/derived-id'
 import type { Attachment, Email } from 'postal-mime'
+import { detectContentType } from '../lib/receipt-files.js'
 
 export interface EmailFile {
   name: string
@@ -16,9 +17,7 @@ export interface LayoutPicture {
 
 const NO_NAME = 'A file without a name'
 const MAX_SUBJECT_CHARACTERS = 200
-const PDF = 'application/pdf'
 const HEIC = 'image/heic'
-const PICTURES = new Set(['image/jpeg', 'image/png', 'image/webp', HEIC])
 const HEIC_BRANDS = new Set(['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'mif1', 'msf1'])
 const RECEIPT_TYPE = /^(?:application\/(?:x-)?pdf|image\/(?:jpe?g|png|webp|hei[cf]))$/i
 const RECEIPT_NAME = /\.(?:pdf|jpe?g|png|webp|hei[cf])$/i
@@ -29,13 +28,9 @@ const text = (bytes: Uint8Array, from: number, to: number): string =>
   String.fromCharCode(...bytes.subarray(from, to))
 
 function typeOf(bytes: Uint8Array): string | null {
-  if (text(bytes, 0, 5) === '%PDF-') return PDF
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
-  if (text(bytes, 1, 4) === 'PNG') return 'image/png'
-  if (text(bytes, 0, 4) === 'RIFF' && text(bytes, 8, 12) === 'WEBP') return 'image/webp'
   if (text(bytes, 0, 4) === 'GIF8') return 'image/gif'
   if (text(bytes, 4, 8) === 'ftyp' && HEIC_BRANDS.has(text(bytes, 8, 12))) return HEIC
-  return null
+  return detectContentType(bytes)
 }
 
 const bytesOf = ({ content }: Attachment): Uint8Array =>
@@ -61,8 +56,8 @@ export function replaceContentIds(
 }
 
 function kindOf(type: string | null, attachment: Attachment): EmailFile['kind'] | null {
-  if (type === PDF) return 'pdf'
-  if (type && PICTURES.has(type)) return 'picture'
+  if (type === 'application/pdf') return 'pdf'
+  if (type && type !== 'image/gif') return 'picture'
   const claimsToBeOne =
     RECEIPT_TYPE.test(attachment.mimeType) || RECEIPT_NAME.test(attachment.filename ?? '')
   return claimsToBeOne ? 'unreadable' : null
