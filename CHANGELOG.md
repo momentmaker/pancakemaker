@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.20.0] - 2026-12-24
+
+### Added
+
+- **Close the year.** One page shows what is left before your taxes, for all Business expenses and Personal ones tagged `+deductible`:
+  - receipts that aren't on an expense yet
+  - expenses without a receipt, the most expensive first. **There is none** settles one that never had a receipt.
+  - possible duplicates, side by side, to delete one or keep both
+  - expenses without a name
+  - the Tax Pack of the year, with a note when something changed since you made it
+- Open it from the Yearly review, **Settings → Export Data** or the command palette. From December 15 to April 15 the dashboard leads there too.
+
+### Changed
+
+- The Tax Pack tells a missing receipt from one that doesn't exist.
+
 ## [1.19.0] - 2026-12-24
 
 ### Added
