@@ -606,7 +606,8 @@ describe('ReceiptForm', () => {
     await leaveWaiting()
     const amount = await openForm()
     uploadResponse = () => new Response('{"ok":true}')
-    await uploadWaitingReceipts(db, state.userId)
+    // The app may still be sending it from when it was offline.
+    await uploadWaitingReceipts(db, state.userId, { retry: true })
 
     // #when
     await fillByHand(amount)
