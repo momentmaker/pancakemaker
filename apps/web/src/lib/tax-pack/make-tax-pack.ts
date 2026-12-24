@@ -48,6 +48,7 @@ export interface TaxPackRun {
   fileAccess: () => Promise<FileAccess>
   signal: AbortSignal
   show: (step: TaxPackStep) => void
+  /** Rejects when cancelled, so that the run ends and lets go of its files. */
   ask: (question: TaxPackQuestion) => Promise<'retry' | 'continue'>
 }
 

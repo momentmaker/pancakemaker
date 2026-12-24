@@ -1,6 +1,8 @@
+import { useState, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createReceipt } from '@pancakemaker/ledger/receipts'
+import { AppStateContext, type AppState } from '../hooks/useAppState.js'
 import { ReceiptsContext, type ReceiptsContextValue } from '../hooks/useReceipts.js'
 import type { FinishedTaxPack, TaxPackQuestion, TaxPackRun } from '../lib/tax-pack/make-tax-pack.js'
 import { testExpense, testPack, testReceipt } from '../lib/tax-pack/test-pack.js'
@@ -72,16 +74,16 @@ afterEach(() => {
 })
 
 describe('ExportCard', () => {
-  it('exports everything when no dates are set', () => {
+  it('exports everything when no dates are set', async () => {
     renderWithProviders(<ExportCard />)
-    press('Download CSV')
+    await act(async () => press('Download CSV'))
     expect(exportData.mock.calls[0].slice(2)).toEqual(['csv', {}])
   })
 
-  it('fills in last year from its shortcut', () => {
+  it('fills in last year from its shortcut', async () => {
     renderWithProviders(<ExportCard />)
     press('Last year')
-    press('Download CSV')
+    await act(async () => press('Download CSV'))
     const lastYear = new Date().getFullYear() - 1
     expect(exportData.mock.calls[0].slice(2)).toEqual([
       'csv',
@@ -89,11 +91,11 @@ describe('ExportCard', () => {
     ])
   })
 
-  it('uses dates typed into the range', () => {
+  it('uses dates typed into the range', async () => {
     renderWithProviders(<ExportCard />)
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-04-01' } })
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-06-30' } })
-    press('Download JSON')
+    await act(async () => press('Download JSON'))
     expect(exportData.mock.calls[0].slice(2)).toEqual([
       'json',
       { from: '2026-04-01', to: '2026-06-30' },
@@ -143,10 +145,25 @@ describe('Tax Pack', () => {
     expect(screen.queryByText(/Getting receipts/)).not.toBeInTheDocument()
   })
 
+  it('ends the run on Cancel at a question, which lets go of the files so far', async () => {
+    // #given
+    const { run } = start()
+    let asked!: Promise<string>
+    act(() => {
+      asked = run.ask({ name: 'missing-files', missing: 3, total: 198 })
+    })
+
+    // #when
+    press('Cancel')
+
+    // #then
+    await expect(asked).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it.each(['Cancel', 'Try again'])('keeps the person’s place after %s', (name) => {
     // #given
     const { run } = start()
-    act(() => void run.ask({ name: 'no-rates' }))
+    act(() => void run.ask({ name: 'no-rates' }).catch(() => undefined))
     screen.getByRole('button', { name }).focus()
 
     // #when
@@ -314,6 +331,31 @@ describe('Tax Pack', () => {
     // #then
     expect(run.signal.aborted).toBe(true)
   })
+
+  it.each([{ userId: 'another-person' }, { baseCurrency: 'EUR' }])(
+    'stops when the person or their home currency changes to %o',
+    (change) => {
+      // #given
+      let setState!: (state: AppState) => void
+      function Changing(): ReactNode {
+        const [state, set] = useState(getTestDb().state)
+        setState = set
+        return (
+          <AppStateContext.Provider value={state}>
+            <ExportCard />
+          </AppStateContext.Provider>
+        )
+      }
+      renderWithProviders(<Changing />)
+      press('Tax Pack')
+
+      // #when
+      act(() => setState({ ...getTestDb().state, ...change }))
+
+      // #then
+      expect(runs[0].signal.aborted).toBe(true)
+    },
+  )
 
   it('has nothing to sync on a device that never signed in', async () => {
     expect(await start().run.sync()).toBe(true)

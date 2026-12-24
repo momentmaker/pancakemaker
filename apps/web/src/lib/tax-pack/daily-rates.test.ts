@@ -159,4 +159,15 @@ describe('findRate', () => {
   ])('uses %s', (_name, currency, date, expected) => {
     expect(findRate(rates, currency, date, '2026-03-13')).toEqual(expected)
   })
+
+  it.each([0, null])('uses the day before when the service sends %s as a rate', (rate) => {
+    // #given
+    const answer = JSON.parse(`[["2026-03-03",{"JPY":${rate}}],["2026-03-02",{"JPY":157.45}]]`)
+
+    // #then
+    expect(findRate(answer as DailyRates, 'JPY', '2026-03-03', TODAY)).toEqual({
+      rate: 157.45,
+      date: '2026-03-02',
+    })
+  })
 })

@@ -47,7 +47,7 @@ export function findRate(
 ): DayRate | null {
   const oldest = addDays(date < today ? date : today, -MAX_AGE_DAYS)
   const day = rates.find(
-    ([rateDate, onDay]) => rateDate <= date && rateDate >= oldest && currency in onDay,
+    ([rateDate, onDay]) => rateDate <= date && rateDate >= oldest && onDay[currency] > 0,
   )
   return day ? { rate: day[1][currency], date: day[0] } : null
 }

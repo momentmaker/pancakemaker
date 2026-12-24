@@ -17,6 +17,7 @@ describe('formatReadme', () => {
     'Total: 1361.58 USD',
     'Not in that total, because there was no exchange rate: 420.50 TWD',
     'Converted from another currency: 1',
+    'Expenses without an exchange rate: 1',
     'Receipt files: 1',
     'Expenses without a receipt: 2',
     'Receipt files that couldn’t be included: 1',

@@ -110,37 +110,27 @@ ${expenses.map((expense) => expenseRow(pack, expense)).join('\n')}
 </table></div>`
 }
 
-function attentionList(
-  pack: TaxPackContents,
-  heading: string,
-  count: number,
-  note: PackNote,
-): string {
-  if (count === 0) return ''
+function attentionList(pack: TaxPackContents, heading: string, note: PackNote): string {
   const items = pack.expenses
     .filter(({ notes }) => notes.includes(note))
     .map(
       ({ date, title, amount, currency }) =>
         `<li>${date} <bdi>${escape(title)}</bdi> ${formatMoney(amount, currency)}</li>`,
     )
-  return `<h3>${heading} (${count})</h3>
+  if (items.length === 0) return ''
+  return `<h3>${heading} (${items.length})</h3>
 <ul>
 ${items.join('\n')}
 </ul>`
 }
 
 export function formatSummaryHtml(pack: TaxPackContents): string {
-  const { counts, homeCurrency } = pack
+  const { homeCurrency } = pack
   const name = periodName(pack.period)
   const lists = [
-    attentionList(pack, 'Without a receipt', counts.withoutReceipt, 'No receipt'),
-    attentionList(
-      pack,
-      'Receipt files that couldn’t be included',
-      counts.missingFiles,
-      'Receipt not included',
-    ),
-    attentionList(pack, 'Not converted, no exchange rate', counts.withoutRate, 'No rate'),
+    attentionList(pack, 'Without a receipt', 'No receipt'),
+    attentionList(pack, 'With receipts that couldn’t be included', 'Receipt not included'),
+    attentionList(pack, 'Not converted, no exchange rate', 'No rate'),
   ].filter(Boolean)
   const notEnded =
     pack.madeOn < pack.period.to

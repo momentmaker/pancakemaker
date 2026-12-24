@@ -119,14 +119,17 @@ describe('formatSummaryHtml', () => {
     const pack = testPack(
       [
         testExpense({ description: 'No paper' }),
-        testExpense({ description: 'Lost file', receipts: [testReceipt('r1')] }),
+        testExpense({
+          description: 'Lost files',
+          receipts: [testReceipt('r1'), testReceipt('r3')],
+        }),
         testExpense({
           description: 'Night market',
           currency: 'TWD',
           receipts: [testReceipt('r2')],
         }),
       ],
-      { missingFiles: new Set(['r1']) },
+      { missingFiles: new Set(['r1', 'r3']) },
     )
 
     // #when
@@ -138,7 +141,7 @@ describe('formatSummaryHtml', () => {
     // #then
     expect(lists).toEqual([
       ['Without a receipt (1)', '2026-03-02 No paper 45.50 USD'],
-      ['Receipt files that couldn’t be included (1)', '2026-03-02 Lost file 45.50 USD'],
+      ['With receipts that couldn’t be included (1)', '2026-03-02 Lost files 45.50 USD'],
       ['Not converted, no exchange rate (1)', '2026-03-02 Night market 45.50 TWD'],
     ])
   })

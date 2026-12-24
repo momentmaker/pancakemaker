@@ -45,8 +45,7 @@ export function useTaxPack(): TaxPackMaker {
       userId,
       homeCurrency: baseCurrency,
       range,
-      sync: async () =>
-        getStoredToken() ? (await forceSync()) === 'synced' : status !== 'signed-out',
+      sync: async () => (getStoredToken() ? forceSync() : status !== 'signed-out'),
       fileAccess: async (): Promise<FileAccess> => {
         if (!getStoredToken()) return 'signed-out'
         if (receipts) return 'ok'
@@ -58,7 +57,8 @@ export function useTaxPack(): TaxPackMaker {
       signal: controller.signal,
       show: setStep,
       ask: (question) =>
-        new Promise((resolve) => {
+        new Promise((resolve, reject) => {
+          controller.signal.addEventListener('abort', () => reject(controller.signal.reason))
           giveAnswer.current = resolve
           setStep(question)
         }),

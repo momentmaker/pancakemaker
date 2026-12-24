@@ -42,6 +42,7 @@ ${totals.unconverted
       `- Not in that total, because there was no exchange rate: ${decimal(amount)} ${currency}\n`,
   )
   .join('')}- Converted from another currency: ${counts.converted}
+- Expenses without an exchange rate: ${counts.withoutRate}
 - Receipt files: ${pack.files.length}
 - Expenses without a receipt: ${counts.withoutReceipt}
 - Receipt files that couldn’t be included: ${counts.missingFiles}
