@@ -1,0 +1,117 @@
+import { formatCurrency, formatSpendingChange } from '@pancakemaker/ledger/format'
+import { formatMonth } from '@pancakemaker/ledger/month'
+import { reportMonthName } from '../reports'
+import type { StoryCard, StoryChange } from './cards'
+
+export interface CardView {
+  amounts: boolean
+  /** The names of expenses. Those of categories always show. */
+  names: boolean
+  /** "You" on the page, and "me" in a picture that the person shares. */
+  voice: 'you' | 'me'
+  /** The home currency. */
+  currency: string
+}
+
+export interface CardText {
+  title: string
+  lines: string[]
+}
+
+function longDay(date: string): string {
+  return `${reportMonthName(date.slice(0, 7))} ${Number(date.slice(8))}`
+}
+
+/** What a card says. The picture and a screen reader both get it from here. */
+export function cardText(card: StoryCard, view: CardView): CardText {
+  const { amounts, names, voice, currency } = view
+  const [who, whose] = voice === 'you' ? ['You', 'Your'] : ['I', 'My']
+  const only = (isShown: boolean, line: string): string[] => (isShown && line ? [line] : [])
+  const changeLine = (change: StoryChange | null, verb: string): string[] => {
+    if (!change) return []
+    const by = amounts ? `: ${formatSpendingChange(change.difference, currency)}` : ''
+    return [`${change.name} ${verb} the most${by}`]
+  }
+
+  switch (card.kind) {
+    case 'cover':
+      return {
+        title: `${card.year} in pancakes`,
+        lines: [
+          card.through ? `So far, up to ${longDay(card.through)}` : 'A whole year on the griddle',
+        ],
+      }
+    case 'flipped':
+      return {
+        title: `${who} flipped ${card.count} pancakes`,
+        lines: [
+          `${reportMonthName(card.busiest.month)} was the busiest month, with ${card.busiest.count}.`,
+          ...(card.before ? [`In ${card.before.year} it was ${card.before.count}.`] : []),
+        ],
+      }
+    case 'stack':
+      return {
+        title: `${whose} stack`,
+        lines: card.layers.map(({ name, amount }) =>
+          amounts ? `${name} ${formatCurrency(amount, currency)}` : name,
+        ),
+      }
+    case 'regular':
+      return {
+        title: `${whose} regular`,
+        lines: names
+          ? [card.name, `It came back ${card.count} times.`]
+          : [`One name came back ${card.count} times.`],
+      }
+    case 'biggest':
+      return {
+        title: `${whose} biggest pancake`,
+        lines: [
+          ...only(names, card.name),
+          ...only(amounts, formatCurrency(card.amount, card.currency)),
+          `It landed in ${reportMonthName(card.month)}, in ${card.category}.`,
+        ],
+      }
+    case 'quiet':
+      return {
+        title: 'The quiet griddle',
+        lines: [
+          `${card.days} days without a single pancake`,
+          `That was in ${reportMonthName(card.month)}.`,
+        ],
+      }
+    case 'changed':
+      return {
+        title: 'Risen and sunk',
+        lines: [
+          ...changeLine(card.risen, 'rose'),
+          ...changeLine(card.sunk, 'sank'),
+          `Since ${card.year}`,
+        ],
+      }
+    case 'steady': {
+      const since = `since ${formatMonth(card.oldest.since.slice(0, 7))}`
+      return {
+        title: 'The steady batter',
+        lines: [
+          card.count === 1
+            ? '1 charge keeps coming back.'
+            : `${card.count} charges keep coming back.`,
+          names ? `The oldest is ${card.oldest.name}, ${since}.` : `The oldest one ${since}.`,
+        ],
+      }
+    }
+    case 'summary':
+      return {
+        title: `${card.year} in pancakes`,
+        lines: [
+          `${card.count} pancakes`,
+          ...only(amounts, `${formatCurrency(card.total, currency)} in all`),
+          `Busiest month: ${reportMonthName(card.busiest)}`,
+          ...only(card.thickest !== null, `Thickest layer: ${card.thickest}`),
+          ...only(card.regular !== null, `The regular: ${card.regular} times`),
+          ...only(card.quietDays !== null, `Quietest stretch: ${card.quietDays} days`),
+        ],
+      }
+  }
+}
