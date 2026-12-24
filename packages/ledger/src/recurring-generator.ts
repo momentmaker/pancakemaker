@@ -20,6 +20,18 @@ function dateInMonth(year: number, monthIndex: number, day: number): Date {
   )
 }
 
+/** The date of the charge after the last one of a monthly series. */
+export function nextMonthlyDate(lastDate: string, day: number): string {
+  const last = new Date(lastDate + 'T00:00:00Z')
+  const next = dateInMonth(last.getUTCFullYear(), last.getUTCMonth() + 1, day)
+  return next.toISOString().split('T')[0]
+}
+
+/** The day that a series, given its first charge, repeats on. */
+export function recurrenceDayOf(first: Pick<ExpenseRow, 'recurrence_day' | 'date'>): number {
+  return first.recurrence_day ?? new Date(first.date + 'T00:00:00Z').getUTCDate()
+}
+
 export function calculateMissingDates(
   recurrenceType: 'monthly' | 'annual',
   recurrenceDay: number,
@@ -111,8 +123,7 @@ export async function generateRecurringExpenses(
         if (original.deleted_at !== null) continue
 
         const endDate = original.recurrence_end_date
-        const recurrenceDay =
-          original.recurrence_day ?? new Date(original.date + 'T00:00:00Z').getUTCDate()
+        const recurrenceDay = recurrenceDayOf(original)
 
         // Deleted copies are included so a month the user removed counts as
         // already generated and is not recreated.

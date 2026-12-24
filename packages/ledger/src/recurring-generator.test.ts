@@ -16,6 +16,7 @@ import {
 import {
   calculateMissingDates,
   generateRecurringExpenses,
+  nextMonthlyDate,
   stopRecurringFrom,
   undoStopRecurring,
 } from './recurring-generator.js'
@@ -82,6 +83,16 @@ describe('calculateMissingDates', () => {
   it('includes today if it matches recurrence day', () => {
     const dates = calculateMissingDates('monthly', 15, '2026-01-15', '2026-02-15', '2026-03-15')
     expect(dates).toEqual(['2026-03-15'])
+  })
+})
+
+describe('nextMonthlyDate', () => {
+  it.each([
+    ['2026-12-03', 23, '2027-01-23'],
+    ['2026-12-23', 3, '2027-01-03'],
+    ['2027-01-31', 31, '2027-02-28'],
+  ])('is in the month after %s, on day %i', (last, day, next) => {
+    expect(nextMonthlyDate(last, day)).toBe(next)
   })
 })
 

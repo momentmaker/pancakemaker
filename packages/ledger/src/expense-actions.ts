@@ -17,6 +17,7 @@ import { localDateString } from './month.js'
 import { logExpenseChange, logRecurrenceDay, logSeriesEnd } from './expense-log.js'
 import { deletedMessage, repeatDayMessage, stoppedMessage } from './undo-messages.js'
 import {
+  recurrenceDayOf,
   stopRecurringFrom,
   undoStopRecurring,
   type StopRecurringResult,
@@ -37,6 +38,7 @@ export interface ExpenseEdit {
   date: string
   panelId: string
   categoryId: string
+  recurrenceDay?: number // moves the charges to come of a monthly series
 }
 
 export async function getEditableExpense(
@@ -148,6 +150,7 @@ export async function editExpense(
   }
   let saved!: ExpenseRow
   let addedTags: string[] = []
+  let movedSeries: MovedSeries | undefined
   const moving = input.panelId !== original.panel_id
   await db.transaction(async (tx) => {
     const live = await unchangedExpense(tx, userId, original)
@@ -176,12 +179,17 @@ export async function editExpense(
       await tagExpense(tx, userId, live.id, addedTags)
     }
     await logExpenseChange(tx, userId, saved)
+    if (input.recurrenceDay !== undefined) {
+      movedSeries = await moveSeries(tx, userId, live, input.recurrenceDay)
+      if (movedSeries.saved.id === saved.id) saved = movedSeries.saved
+    }
   })
   return {
     message: moving ? 'Expense moved.' : 'Expense updated.',
     undo: () =>
       db.transaction(async (tx) => {
         await unchangedExpense(tx, userId, saved)
+        if (movedSeries) await moveSeriesBack(tx, userId, movedSeries)
         const restored = (await updateExpense(tx, original.id, {
           panelId: original.panel_id,
           categoryId: original.category_id,
@@ -318,8 +326,69 @@ export async function getRunningSeries(
   return first
 }
 
-const isRecurrenceDay = (day: number): boolean =>
-  Number.isInteger(day) && day >= 1 && day <= MAX_RECURRENCE_DAY
+export interface MonthlySeries {
+  day: number
+  lastDate: string
+}
+
+/** Null for a charge that isn't in a monthly series that still runs. */
+export async function getMonthlySeries(
+  db: Database,
+  userId: string,
+  charge: EditableExpense,
+): Promise<MonthlySeries | null> {
+  if (charge.panel_recurrence_type !== 'monthly') return null
+  const first = await getRunningSeries(db, userId, charge)
+  if (!first) return null
+  const [{ last }] = await db.query<{ last: string | null }>(
+    'SELECT MAX(date) AS last FROM expenses WHERE source_expense_id = ?',
+    [first.id],
+  )
+  return { day: recurrenceDayOf(first), lastDate: last ?? first.date }
+}
+
+interface MovedSeries {
+  saved: ExpenseRow
+  previousDay: number | null
+}
+
+async function saveRecurrenceDay(
+  tx: Database,
+  userId: string,
+  id: string,
+  recurrenceDay: number | null,
+): Promise<ExpenseRow> {
+  const saved = (await updateExpense(tx, id, { recurrenceDay }))!
+  await logRecurrenceDay(tx, userId, saved)
+  return saved
+}
+
+async function moveSeries(
+  tx: Database,
+  userId: string,
+  charge: EditableExpense,
+  day: number,
+): Promise<MovedSeries> {
+  if (!Number.isInteger(day) || day < 1 || day > MAX_RECURRENCE_DAY) {
+    throw new ExpenseEditError(`Choose a day from 1 to ${MAX_RECURRENCE_DAY}.`)
+  }
+  if (charge.panel_recurrence_type !== 'monthly') {
+    throw new ExpenseEditError('Only a monthly charge can move to another day.')
+  }
+  const first = await getRunningSeries(tx, userId, charge)
+  if (!first) throw new ExpenseEditError('This series was stopped, so it has no next charge.')
+  const saved = await saveRecurrenceDay(tx, userId, first.id, day)
+  return { saved, previousDay: first.recurrence_day }
+}
+
+async function moveSeriesBack(
+  tx: Database,
+  userId: string,
+  { saved, previousDay }: MovedSeries,
+): Promise<void> {
+  await unchangedExpense(tx, userId, saved)
+  await saveRecurrenceDay(tx, userId, saved.id, previousDay)
+}
 
 /** Moves the charges to come of a monthly series. Those already added keep their dates. */
 export async function changeRecurrenceDay(
@@ -328,35 +397,14 @@ export async function changeRecurrenceDay(
   charge: EditableExpense,
   day: number,
 ): Promise<UndoEntry> {
-  if (!isRecurrenceDay(day)) {
-    throw new ExpenseEditError(`Choose a day from 1 to ${MAX_RECURRENCE_DAY}.`)
-  }
-  const saveDay = async (tx: Database, id: string, value: number | null): Promise<ExpenseRow> => {
-    const saved = (await updateExpense(tx, id, { recurrenceDay: value }))!
-    await logRecurrenceDay(tx, userId, saved)
-    return saved
-  }
-  let first!: EditableExpense
-  let saved!: ExpenseRow
+  let moved!: MovedSeries
   await db.transaction(async (tx) => {
     const live = await unchangedExpense(tx, userId, charge)
     if (live.deleted_at) throw new ExpenseEditError('This expense was removed.')
-    if (live.panel_recurrence_type !== 'monthly') {
-      throw new ExpenseEditError('Only a monthly charge can move to another day.')
-    }
-    const running = await getRunningSeries(tx, userId, live)
-    if (!running) {
-      throw new ExpenseEditError('This series was stopped, so it has no next charge.')
-    }
-    first = running
-    saved = await saveDay(tx, first.id, day)
+    moved = await moveSeries(tx, userId, live, day)
   })
   return {
     message: repeatDayMessage(charge, day),
-    undo: () =>
-      db.transaction(async (tx) => {
-        await unchangedExpense(tx, userId, saved)
-        await saveDay(tx, first.id, first.recurrence_day)
-      }),
+    undo: () => db.transaction((tx) => moveSeriesBack(tx, userId, moved)),
   }
 }

@@ -3,6 +3,7 @@ import {
   changeRecurrenceDay,
   editExpense,
   getEditableExpense,
+  getMonthlySeries,
   removeExpense,
   removeRecurringSeries,
   type EditableExpense,
@@ -197,5 +198,111 @@ describe('changeRecurrenceDay', () => {
     await expect(changeRecurrenceDay(db, userId, opened, 23)).rejects.toThrow(
       'This expense changed.',
     )
+  })
+})
+
+describe('editExpense with another day for the series', () => {
+  const edited = ({ panel_id, category_id, date, description }: EditableExpense, day: number) => ({
+    panelId: panel_id,
+    categoryId: category_id,
+    amount: 1500,
+    date,
+    description: description ?? '',
+    recurrenceDay: day,
+  })
+
+  async function shown(): Promise<string[]> {
+    const rows = await db.query<ExpenseRow>(
+      'SELECT * FROM expenses WHERE deleted_at IS NULL ORDER BY date',
+    )
+    return rows.map((row) => `${row.date} ${row.amount}`)
+  }
+
+  it.each([
+    ['the first charge', '2026-11-03', ['2026-11-03 1500', '2026-12-03 1200', '2027-01-23 1200']],
+    ['a later charge', '2026-12-03', ['2026-11-03 1200', '2026-12-03 1500', '2027-01-23 1500']],
+  ])('saves both from %s', async (_name, date, expected) => {
+    // #given
+    await addFirstCharge('2026-11-03')
+    await generateRecurringExpenses(db, '2026-12-24')
+
+    // #when
+    const opened = await chargeOn(date)
+    await editExpense(db, userId, opened, edited(opened, 23))
+    await generateRecurringExpenses(db, '2027-01-31')
+
+    // #then
+    expect(await shown()).toEqual(expected)
+  })
+
+  it.each(['2026-11-03', '2026-12-03'])('takes both back with one undo, from %s', async (date) => {
+    // #given
+    await addFirstCharge('2026-11-03')
+    await generateRecurringExpenses(db, '2026-12-24')
+    const opened = await chargeOn(date)
+    const edit = await editExpense(db, userId, opened, edited(opened, 23))
+
+    // #when
+    await edit.undo()
+    await generateRecurringExpenses(db, '2027-01-31')
+
+    // #then
+    expect(await shown()).toEqual(['2026-11-03 1200', '2026-12-03 1200', '2027-01-03 1200'])
+  })
+
+  it('saves neither when the day is refused', async () => {
+    const first = await charge(await addFirstCharge('2026-12-03'))
+    await expect(editExpense(db, userId, first, edited(first, 31))).rejects.toThrow(
+      'Choose a day from 1 to 28.',
+    )
+    expect(await shown()).toEqual(['2026-12-03 1200'])
+  })
+})
+
+describe('getMonthlySeries', () => {
+  it('gives the day of the series and the date of its last charge', async () => {
+    // #given
+    await addFirstCharge('2026-10-31')
+    await generateRecurringExpenses(db, '2026-12-24')
+
+    // #then
+    expect(await getMonthlySeries(db, userId, await chargeOn('2026-10-31'))).toEqual({
+      day: 31,
+      lastDate: '2026-11-30',
+    })
+  })
+
+  it('counts a last charge that the person removed, because its month has had one', async () => {
+    // #given
+    const first = await addFirstCharge('2026-11-03')
+    await generateRecurringExpenses(db, '2026-12-24')
+    await removeExpense(db, userId, await chargeOn('2026-12-03'))
+    await changeRecurrenceDay(db, userId, await charge(first), 23)
+
+    // #then
+    expect(await getMonthlySeries(db, userId, await charge(first))).toEqual({
+      day: 23,
+      lastDate: '2026-12-03',
+    })
+  })
+
+  it('gives the date of the first charge when it is the only one', async () => {
+    const first = await charge(await addFirstCharge('2026-12-03'))
+    expect(await getMonthlySeries(db, userId, first)).toEqual({ day: 3, lastDate: '2026-12-03' })
+  })
+
+  it.each(['annual', null] as const)('is null in a panel with %s charges', async (type) => {
+    const first = await charge(await addFirstCharge('2026-12-03', type))
+    expect(await getMonthlySeries(db, userId, first)).toBeNull()
+  })
+
+  it('is null once the series was stopped', async () => {
+    // #given
+    const first = await addFirstCharge('2026-11-03')
+    await generateRecurringExpenses(db, '2026-12-24')
+    await removeRecurringSeries(db, userId, await chargeOn('2026-12-03'))
+
+    // #then
+    expect(await getMonthlySeries(db, userId, await charge(first))).toBeNull()
   })
 })
