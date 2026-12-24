@@ -72,6 +72,7 @@ describe('useCommandIndex', () => {
       'Upcoming',
       'Lenses',
       'Yearly review',
+      'Year in pancakes',
       'Close the year',
     ])
     // Personal (10) + Business (8) seeded categories are both indexed.
@@ -106,11 +107,15 @@ describe('useCommandIndex', () => {
     })
   })
 
-  it('opens the last year that can be closed', async () => {
+  it.each([
+    ['Close the year', 'close'],
+    ['Year in pancakes', 'pancakes'],
+  ])('%s opens the last year that is over, or almost', async (label, page) => {
     renderWithProviders(<Probe />, '/personal')
     await waitFor(() => expect(items.length).toBeGreaterThan(0))
-    find('Close the year').run()
-    expect(actions.navigate).toHaveBeenCalledWith(`/year/${yearToClose(localDateString())}/close`)
+    find(label).run()
+    const year = yearToClose(localDateString())
+    expect(actions.navigate).toHaveBeenCalledWith(`/year/${year}/${page}`)
   })
 
   it('action items run the injected effects', async () => {

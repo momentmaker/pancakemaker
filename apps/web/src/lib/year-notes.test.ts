@@ -3,7 +3,9 @@ import {
   countChanges,
   getMadePack,
   hideClosing,
+  hidePancakes,
   isClosingHidden,
+  isPancakesHidden,
   moveYearNotes,
   rememberPack,
 } from './year-notes.js'
@@ -80,6 +82,19 @@ it('moves the notes of a person to their new ID, and no others', () => {
   ])
   expect([getMadePack('local', '2026'), isClosingHidden('local', '2026')]).toEqual([null, false])
   expect([isClosingHidden('account', '2025'), isClosingHidden('local-2', '2025')]).toEqual([
+    false,
+    true,
+  ])
+})
+
+it('hides the look back of one year, and keeps that for a new ID', () => {
+  hidePancakes('local', '2026')
+  expect([isPancakesHidden('local', '2026'), isClosingHidden('local', '2026')]).toEqual([
+    true,
+    false,
+  ])
+  moveYearNotes('local', 'account')
+  expect([isPancakesHidden('local', '2026'), isPancakesHidden('account', '2026')]).toEqual([
     false,
     true,
   ])

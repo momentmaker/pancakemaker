@@ -7,7 +7,7 @@ import {
   type YearExpense,
 } from '../year-comparison'
 
-const FEWEST_EXPENSES = 10
+export const FEWEST_EXPENSES = 10
 const MOST_LAYERS = 5
 const FEWEST_VISITS = 3
 const SHORTEST_QUIET = 3

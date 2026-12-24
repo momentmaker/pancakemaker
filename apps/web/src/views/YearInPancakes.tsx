@@ -7,7 +7,7 @@ import { StoryCanvas, StoryText } from '../components/StoryCard'
 import { useAppState } from '../hooks/useAppState'
 import { useYearStory } from '../hooks/useYearStory'
 import { reportScope, type ReportScope } from '../lib/reports'
-import type { StoryCard } from '../lib/year-story/cards'
+import { FEWEST_EXPENSES, type StoryCard } from '../lib/year-story/cards'
 import type { CardSetting } from '../lib/year-story/draw-card'
 
 function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode {
@@ -176,7 +176,9 @@ function YearPage({ year, scope }: { year: string; scope: ReportScope }): ReactN
     if (story.cards.length === 0) {
       return (
         <Message>
-          <p>Too few pancakes in {year} to tell a story. It takes at least 10.</p>
+          <p>
+            Too few pancakes in {year} to tell a story. It takes at least {FEWEST_EXPENSES}.
+          </p>
         </Message>
       )
     }
