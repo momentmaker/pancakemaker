@@ -19,6 +19,7 @@ import { isMonth, localDateString } from '@pancakemaker/ledger/month'
 import { Button } from '../components/Button'
 import { ShareCardDialog, type Shown } from '../components/ShareCardDialog'
 import { StoryCanvas, StoryText } from '../components/StoryCard'
+import { useDemoContext, useRoutePrefix } from '../demo/demo-context'
 import { useAppState } from '../hooks/useAppState'
 import { useYearStory } from '../hooks/useYearStory'
 import { reportScope, type ReportScope } from '../lib/reports'
@@ -27,6 +28,7 @@ import type { CardSetting } from '../lib/year-story/draw-card'
 
 function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode {
   const { baseCurrency } = useAppState()
+  const owner = useDemoContext()?.name
   const [open, setOpen] = useState({ kind: cards[0].kind, place: 0 })
   const [isSharing, setIsSharing] = useState(false)
   const [shown, setShown] = useState<Shown>({ amounts: false, names: false })
@@ -37,8 +39,12 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
   const shareButton = useRef<HTMLButtonElement>(null)
   const scrollingTo = useRef<number | null>(null)
   const setting = useMemo<CardSetting>(
-    () => ({ year, view: { amounts: true, names: true, voice: 'you', currency: baseCurrency } }),
-    [year, baseCurrency],
+    () => ({
+      year,
+      owner,
+      view: { amounts: true, names: true, voice: 'you', currency: baseCurrency },
+    }),
+    [year, owner, baseCurrency],
   )
 
   const goTo = useCallback(
@@ -158,6 +164,7 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
         <ShareCardDialog
           card={cards[index]}
           year={year}
+          owner={owner}
           currency={baseCurrency}
           shown={shown}
           onChange={setShown}
@@ -177,6 +184,8 @@ function Message({ children }: { children: ReactNode }): ReactNode {
 function YearPage({ year, scope }: { year: string; scope: ReportScope }): ReactNode {
   const story = useYearStory(year, scope)
   const { search, key } = useLocation()
+  const prefix = useRoutePrefix()
+  const owner = useDemoContext()?.name
   const navigate = useNavigate()
 
   // Opening the review of another year moves the whole app to that year.
@@ -219,14 +228,17 @@ function YearPage({ year, scope }: { year: string; scope: ReportScope }): ReactN
   return (
     <main className="fixed inset-0 flex flex-col bg-bg-primary pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <header className="mx-auto flex w-full max-w-md items-center justify-between px-4">
-        <h1 className="font-mono text-sm font-semibold text-text-primary">{year} in pancakes</h1>
+        <h1 className="font-mono text-sm font-semibold text-text-primary">
+          {owner && `${owner}’s `}
+          {year} in pancakes
+        </h1>
         {scope !== 'all' && (
           <span className="ml-3 mr-auto text-xs text-text-secondary">
             {scope === 'business' ? 'Business' : 'Personal'}
           </span>
         )}
         <Link
-          to={`/year/${year}${search}`}
+          to={`${prefix}/year/${year}${search}`}
           replace
           onClick={goBack}
           aria-label="Close"
@@ -250,9 +262,10 @@ function YearPage({ year, scope }: { year: string; scope: ReportScope }): ReactN
 export function YearInPancakes(): ReactNode {
   const { year = '' } = useParams<{ year: string }>()
   const [params] = useSearchParams()
+  const prefix = useRoutePrefix()
   const scope = reportScope(params.get('scope'))
   if (!isMonth(`${year}-01`) || year > localDateString().slice(0, 4)) {
-    return <Navigate to="/year" replace />
+    return <Navigate to={`${prefix}/year`} replace />
   }
   return <YearPage key={`${year}/${scope}`} year={year} scope={scope} />
 }

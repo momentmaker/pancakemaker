@@ -45,7 +45,7 @@ export function DemoShareButton({ topExpense, topAmount }: ShareData) {
   return (
     <button
       onClick={handleShare}
-      className="fixed bottom-20 right-4 z-40 flex items-center gap-2 rounded-full bg-neon-magenta px-4 py-2.5 text-sm font-medium text-white shadow-lg shadow-neon-magenta/20 transition-transform hover:scale-105 active:scale-95 sm:static sm:shadow-none"
+      className="relative flex shrink-0 items-center gap-2 rounded-full bg-neon-magenta px-4 py-2.5 text-sm font-medium text-white transition-transform hover:scale-105 active:scale-95"
       aria-label="Share this persona"
     >
       <svg

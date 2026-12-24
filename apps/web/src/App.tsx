@@ -46,6 +46,7 @@ const DEMO_CHILD_ROUTES = (
     <Route path="lens/:name" element={<Lens />} />
     <Route path="year" element={<YearView />} />
     <Route path="year/:year" element={<YearView />} />
+    <Route path="year/:year/pancakes" element={<YearInPancakes />} />
     <Route path="review" element={<MonthlyReview />} />
   </>
 )

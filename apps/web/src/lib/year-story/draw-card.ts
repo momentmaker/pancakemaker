@@ -29,6 +29,8 @@ const ACCENTS: Record<StoryCard['kind'], string> = {
 
 export interface CardSetting {
   year: string
+  /** Whose year it is. Only the demo says so. */
+  owner?: string
   view: CardView
 }
 
@@ -36,7 +38,7 @@ export interface CardSetting {
 export function drawCard(
   context: CanvasRenderingContext2D,
   card: StoryCard,
-  { year, view }: CardSetting,
+  { year, owner, view }: CardSetting,
 ): void {
   const { title, lines } = cardText(card, view)
   const wrap = (text: string, style: typeof TITLE, indent = 0): string[] => {
@@ -98,7 +100,7 @@ export function drawCard(
     y += GAP.line
   }
 
-  const name = `${year} in pancakes`
+  const name = owner ? `${owner}, ${year}` : `${year} in pancakes`
   const site = 'pancakemaker.com'
   context.font = FOOTER.font
   context.fillStyle = '#8888aa'
