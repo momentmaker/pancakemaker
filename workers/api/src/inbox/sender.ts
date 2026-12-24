@@ -42,15 +42,17 @@ function passedDmarc(headers: Header[], domain: string): boolean {
   if (server.split(/\s/)[0] !== CHECKED_BY) return false
   const dmarc = results.filter((result) => /^dmarc\s*=/.test(result))
   if (dmarc.length !== 1 || !/^dmarc\s*=\s*pass(?:\s|$)/.test(dmarc[0])) return false
-  const checked = dmarc[0].match(/\sheader\.from\s*=\s*(\S*)/)?.[1]
-  return checked === undefined || checked === domain
+  return dmarc[0].match(/\sheader\.from\s*=\s*(\S*)/)?.[1] === domain
 }
+
+/** Mail programs may ignore a space in the name of a header, so it counts as the same header. */
+const isFrom = ({ key }: Header): boolean => key.replace(/[^!-~]/g, '') === 'from'
 
 /** The From address in lowercase, if Cloudflare says that its domain sent the email. */
 export function provenSender(headers: Header[]): string | null {
-  const from = headers.filter((header) => header.key === 'from')
+  const from = headers.filter(isFrom)
   const addresses = from.flatMap((header) => addressParser(header.value))
-  if (from.length !== 1 || addresses.length !== 1) return null
+  if (from.length !== 1 || from[0].key !== 'from' || addresses.length !== 1) return null
   const address = addresses[0].address?.toLowerCase() ?? ''
   const domain = address.match(ADDRESS)?.[1]
   return domain && passedDmarc(headers, domain) ? address : null

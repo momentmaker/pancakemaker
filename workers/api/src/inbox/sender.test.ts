@@ -5,6 +5,7 @@ import { PROVEN, rawEmail } from './test-emails.js'
 
 const FROM = 'From: A <a@example.com>'
 const SENDER = 'a@example.com'
+const PASS = 'dmarc=pass header.from=example.com'
 
 const senderOf = async (...headers: string[]): Promise<string | null> =>
   provenSender((await PostalMime.parse(rawEmail(headers))).headers)
@@ -19,8 +20,7 @@ describe('a proven sender', () => {
     ['a folded result', [PROVEN.replaceAll('; ', ';\r\n\t'), FROM]],
     ['a folded From', [PROVEN, 'From: A\r\n <a@example.com>']],
     ['a comma in the name', [PROVEN, 'From: "Doe, A" <a@example.com>']],
-    ['a result without a domain', [result('mx.cloudflare.net; spf=pass; dmarc=pass'), FROM]],
-    ['a version after the server', [result('mx.cloudflare.net 1; dmarc=pass'), FROM]],
+    ['a version after the server', [PROVEN.replace('net;', 'net 1;'), FROM]],
     ['a forged result under the real one', [PROVEN, result('mx.cloudflare.net; dmarc=fail'), FROM]],
   ])('is found with %s', async (_, headers) => {
     expect(await senderOf(...headers)).toBe(SENDER)
@@ -55,11 +55,11 @@ describe('an email whose sender isn’t proven', () => {
     ],
     [
       'the pass is in a quoted text',
-      [result('mx.cloudflare.net; spf=fail smtp.mailfrom="x; dmarc=pass; "@example.net'), FROM],
+      [result(`mx.cloudflare.net; spf=fail smtp.mailfrom="x; ${PASS}; "@example.net`), FROM],
     ],
-    ['a quote doesn’t end', [result('mx.cloudflare.net; spf=fail x="; dmarc=pass'), FROM]],
-    ['a comment doesn’t end', [result('mx.cloudflare.net; dmarc=pass (x'), FROM]],
-    ['a comment ends too often', [result('mx.cloudflare.net; x) ; dmarc=pass'), FROM]],
+    ['a quote doesn’t end', [result(`mx.cloudflare.net; spf=fail x="; ${PASS}`), FROM]],
+    ['a comment doesn’t end', [result(`mx.cloudflare.net; ${PASS} (x`), FROM]],
+    ['a comment ends too often', [result(`mx.cloudflare.net; x) ; ${PASS}`), FROM]],
     ['there are two results', [`${PROVEN}; dmarc=fail header.from=example.com`, FROM]],
     [
       'the result is for another domain',
@@ -69,7 +69,10 @@ describe('an email whose sender isn’t proven', () => {
       'the result is for no domain',
       [PROVEN.replace('header.from=example.com', 'header.from='), FROM],
     ],
+    ['the result names no domain', [PROVEN.replace(' header.from=example.com', ''), FROM]],
     ['there are two From headers', [PROVEN, FROM, 'From: b@example.com']],
+    ['another From header has a space after its name', [PROVEN, 'From : b@example.com', FROM]],
+    ['the only From header has a space after its name', [PROVEN, 'From : a@example.com']],
     ['From has two addresses', [PROVEN, 'From: a@example.com, b@example.com']],
     ['From is a group', [PROVEN, 'From: Team: a@example.com;']],
     ['there is no From', [PROVEN]],
