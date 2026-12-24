@@ -325,8 +325,11 @@ export function AiBatchCard({
   }, [foundUndone, syncAfterUndo])
 
   // Kept once it's reached, because later syncs have nothing to do with this undo.
-  const reachedStep = syncStep === 'waiting' && status === 'synced' ? 'synced' : syncStep
-  useEffect(() => setSyncStep(reachedStep), [reachedStep])
+  const isSynced = syncStep === 'waiting' && status === 'synced'
+  const reachedStep = isSynced ? 'synced' : syncStep
+  useEffect(() => {
+    if (isSynced) setSyncStep((step) => (step === 'waiting' ? 'synced' : step))
+  }, [isSynced])
 
   // The dialog and the button that had focus are gone by now.
   useLayoutEffect(() => {

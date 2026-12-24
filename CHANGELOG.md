@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.22.2] - 2026-12-24
+
+### Added
+
+- Press `/` on a desktop to search.
+
+### Changed
+
+- All dropdowns look alike. The arrow no longer sticks to the border, and in Chrome, Edge and Safari 27 or later the opened list has the style of the app too. Phones keep their own list.
+- The dropdown for the base currency is only as wide as it needs to be.
+
+### Fixed
+
+- When you choose a link by its letter with `f`, that letter no longer works as a shortcut too. For Settings, the letters came back on the next page.
+- After undoing what an AI did, the note no longer stays at "Syncing this device…" when the sync is very quick.
+
 ## [1.22.1] - 2026-12-24
 
 ### Changed

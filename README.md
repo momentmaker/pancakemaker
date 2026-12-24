@@ -13,7 +13,7 @@ The demo has seven sample personas with two years of expenses each. Choose **See
 ### Track and organize expenses
 
 - **Personal and business ledgers.** Keep categories and panels separate, track expenses in multiple currencies, and choose a base currency for reports. Panels can group daily spending, trips, projects, or recurring bills.
-- **Quick capture and search.** Use the **+** button on mobile or press `:` on desktop. Quick capture remembers categories for things you buy often. Search expenses from the header, or use the command palette with `⌘K` or `Ctrl+K`. Press `?` on desktop for the shortcut guide.
+- **Quick capture and search.** Use the **+** button on mobile or press `:` on desktop. Quick capture remembers categories for things you buy often. Search expenses from the header or by pressing `/`, or use the command palette with `⌘K` or `Ctrl+K`. Press `?` on desktop for the shortcut guide.
 - **Expense details and Undo.** Open an expense from a ledger, the dashboard, a Lens, or Monthly Review. Edit or move it, duplicate it for today, or remove it with Undo.
 - **Recurring expenses and renewals.** Set up monthly or annual charges. **Upcoming** shows renewal dates and price changes. Remove a single charge or stop the series from that charge forward.
 - **Receipts.** Add a photo, image or PDF of a receipt, then save it as an expense or attach it to one you already have. No expense is added until you confirm it. Receipts need cloud sync. Automatic reading, which fills in the form for you to check, is off until you turn it on, because it sends receipt files to Anthropic.

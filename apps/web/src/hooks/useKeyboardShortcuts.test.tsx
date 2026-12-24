@@ -24,6 +24,9 @@ function Harness({
     <>
       <LocationProbe />
       <input data-testid="field" onBlur={onFieldBlur} />
+      <select>
+        <option>2025</option>
+      </select>
     </>
   )
 }
@@ -84,6 +87,14 @@ describe('useKeyboardShortcuts', () => {
     fireEvent.keyDown(field, { key: 'g' })
     fireEvent.keyDown(field, { key: 'b' })
     expect(path()).toBe('/')
+  })
+
+  it('suppresses shortcuts while an open dropdown has the focus on an option', () => {
+    renderHarness('/personal')
+    const option = screen.getByRole('option')
+    fireEvent.keyDown(option, { key: 'g' })
+    fireEvent.keyDown(option, { key: 'b' })
+    expect(screen.getByTestId('path').textContent).toBe('/personal')
   })
 
   it('stands down on Escape while a field is focused — does not blur or save it', () => {
@@ -191,6 +202,13 @@ describe('useKeyboardShortcuts', () => {
     const { openPalette } = renderWithPalette()
     fireEvent.keyDown(document, { key: 'k', metaKey: true })
     expect(openPalette).toHaveBeenCalledOnce()
+  })
+
+  it('opens the search on /, and keeps the key from being typed into it', () => {
+    const { openPalette } = renderWithPalette()
+    const wasLeftToTheBrowser = fireEvent.keyDown(document, { key: '/' })
+    expect(openPalette).toHaveBeenCalledTimes(1)
+    expect(wasLeftToTheBrowser).toBe(false)
   })
 
   it('opens the command palette on Ctrl-K', () => {

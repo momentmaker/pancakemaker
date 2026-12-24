@@ -65,3 +65,75 @@
 [data-kbd-item-id]:focus {
   outline: none;
 }
+
+/* One look for every dropdown, because the browser's own arrow ignores the padding. */
+select {
+  appearance: none;
+  padding-inline-end: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238888aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-position: right 0.75rem center;
+  background-repeat: no-repeat;
+  background-size: 1rem;
+}
+
+select:focus {
+  border-color: var(--color-neon-cyan);
+  outline: none;
+}
+
+/*
+ * The opened list in the style of the app. On a touch screen the device's own list is easier to
+ * use, and a browser that can't do this shows its own too.
+ */
+@supports (appearance: base-select) {
+  @media (pointer: fine) {
+    select,
+    ::picker(select) {
+      appearance: base-select;
+    }
+
+    /* Some are blocks and some are flex boxes. */
+    select {
+      align-content: center;
+      align-items: center;
+      white-space: nowrap;
+      /* A long choice ends before the arrow. */
+      overflow: clip;
+      overflow-clip-margin: content-box;
+    }
+
+    select::picker-icon,
+    option::checkmark {
+      display: none;
+    }
+
+    ::picker(select) {
+      max-block-size: 20rem;
+      max-inline-size: min(32rem, 90vw);
+      margin-block: 0.25rem;
+      padding: 0.25rem 0;
+      border: 1px solid var(--color-border-dim);
+      border-radius: 0.375rem;
+      background: var(--color-bg-card);
+      box-shadow: 0 10px 20px rgb(0 0 0 / 0.5);
+    }
+
+    option {
+      padding: 0.5rem 0.75rem;
+      color: var(--color-text-secondary);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    option:hover,
+    option:focus {
+      outline: none;
+      background: var(--color-bg-elevated);
+      color: var(--color-text-primary);
+    }
+
+    option:checked {
+      color: var(--color-neon-cyan);
+    }
+  }
+}

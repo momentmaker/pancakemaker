@@ -143,7 +143,7 @@ export function Settings() {
           disabled={!setBaseCurrency || savingCurrency}
           aria-describedby="base-currency-help"
           onChange={(event) => void saveCurrency(event.target.value)}
-          className="mt-2 block min-h-11 w-full max-w-xs rounded-md border border-border-dim bg-bg-primary px-3 text-sm text-text-primary [color-scheme:dark] disabled:opacity-60"
+          className="mt-2 block min-h-11 w-fit rounded-md border border-border-dim bg-bg-primary px-3 text-sm text-text-primary [color-scheme:dark] disabled:opacity-60"
         >
           {SUPPORTED_CURRENCIES.map((currency) => (
             <option key={currency}>{currency}</option>

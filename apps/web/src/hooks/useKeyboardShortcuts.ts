@@ -22,10 +22,9 @@ export interface KeyboardShortcutsOptions {
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-    return true
-  }
-  return target.closest('[role="listbox"], [role="menu"]') !== null
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return true
+  // In an open dropdown, the focus can be on an option.
+  return target.closest('select, [role="listbox"], [role="menu"]') !== null
 }
 
 // A native dialog or a custom popover (which marks itself with
@@ -117,6 +116,10 @@ export function useKeyboardShortcuts({ onCheatsheet }: KeyboardShortcutsOptions)
           return true
         case 'open-fhints':
           fhintsRef.current?.openFHints()
+          return true
+        case 'search':
+          if (!paletteRef.current) return false
+          paletteRef.current.openPalette()
           return true
         case 'month-prev':
           monthScrubRef.current?.scrub(-1)

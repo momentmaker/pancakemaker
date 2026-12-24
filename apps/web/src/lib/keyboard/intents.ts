@@ -19,6 +19,7 @@ export type KeyAction =
   | 'open-quick-add'
   | 'open-capture'
   | 'open-fhints'
+  | 'search'
   | 'month-prev'
   | 'month-next'
   | 'escape'
@@ -71,6 +72,7 @@ const SINGLE_KEYS = new Map<string, KeyAction>([
   ['a', 'open-quick-add'],
   [':', 'open-capture'],
   ['f', 'open-fhints'],
+  ['/', 'search'],
   ['[', 'month-prev'],
   [']', 'month-next'],
   ['?', 'cheatsheet'],
