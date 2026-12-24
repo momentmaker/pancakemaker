@@ -87,4 +87,34 @@ describe('SyncProvider', () => {
     })
     unmount()
   })
+
+  it.each([
+    { name: 'synced', failPullNumber: undefined },
+    { name: 'pending', failPullNumber: 2 },
+  ])('tells who asks for a sync that it ended $name', async ({ name, failPullNumber }) => {
+    // #given
+    const signedIn = createTestDatabase()
+    await runMigrations(signedIn)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    installFakeSyncServer({ failPullNumber })
+    storeToken('test-token')
+    const { result, unmount } = renderHook(() => useSync(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DatabaseProvider database={signedIn}>
+          <SyncProvider>{children}</SyncProvider>
+        </DatabaseProvider>
+      ),
+    })
+    await waitFor(() => expect(result.current.status).toBe('synced'))
+
+    // #when
+    let ended: string | undefined
+    await act(async () => {
+      ended = await result.current.forceSync()
+    })
+
+    // #then
+    expect(ended).toBe(name)
+    unmount()
+  })
 })
