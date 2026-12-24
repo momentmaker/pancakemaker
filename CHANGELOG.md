@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 
 - When you choose a link by its letter with `f`, that letter no longer works as a shortcut too. For Settings, the letters came back on the next page.
+- After undoing what an AI did, the note no longer stays at "Syncing this device…" when the sync is very quick.
 
 ## [1.22.1] - 2026-12-24
 
