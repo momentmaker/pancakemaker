@@ -15,6 +15,7 @@ import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-genera
 import {
   getChargesOfYear,
   getRenewalRadar,
+  getRunningSeries,
   getYearPriceChanges,
   selectComingUp,
   type UpcomingCharge,
@@ -325,6 +326,24 @@ describe('the recurring charges of a year', () => {
       // #then
       expect(await pricesOf('2026')).toEqual([])
     })
+  })
+
+  it('lists the running series with their first day', async () => {
+    // #given
+    await addSeries('monthly', '2025-10-05', '2026-01-10')
+    await addSeries('annual', '2024-05-10', '2026-01-10', 'Example Domain')
+    const stopped = await addSeries('monthly', '2025-11-07', '2026-01-10', 'Gym')
+    await db.execute("UPDATE expenses SET recurrence_end_date = '2025-12-31' WHERE id = ?", [
+      stopped,
+    ])
+
+    // #then
+    const running = await getRunningSeries(db, routeIds)
+    expect(running.sort((a, b) => a.since.localeCompare(b.since))).toEqual([
+      { name: 'Example Domain', since: '2024-05-10' },
+      { name: 'Example Hosting', since: '2025-10-05' },
+    ])
+    expect(await getRunningSeries(db, ['other', 'other'])).toEqual([])
   })
 
   describe('getChargesOfYear', () => {
