@@ -80,9 +80,9 @@ These ran locally with invented data. Nothing touched Cloudflare.
 
 **Files:** Only in the scratch folder. The results go into this file under **Trial results**.
 
-- [ ] **Step 1:** Write the Worker with three routes: `picture` (what `info` says, then the JPEG at quality 80, 70 and 60, with sizes and times), `pdf` (the page of Task 6 through Browser Run) and `email` (parses a whole email and converts its pictures one after another). Compatibility date 2026-03-24, `npx wrangler@4.170.0`.
-- [ ] **Step 2:** Make the inputs: a generated 12-megapixel picture saved with `sips` as JPEG, PNG and HEIC, one of them turned with an orientation tag; a cut off JPEG; a text file named `.jpg`; a receipt page with a layout, Japanese and Cyrillic text, a picture inside, links to pictures and styles, a script and a form; the same page with 8 MB of pictures; an email of 25 MB with 20 photos.
-- [ ] **Step 3:** Deploy, run them, and read the log for requests that the page made.
+- [x] **Step 1:** Write the Worker with three routes: `picture` (what `info` says, then the JPEG at quality 80, 70 and 60, with sizes and times), `pdf` (the page of Task 6 through Browser Run) and `email` (parses a whole email and converts its pictures one after another). Compatibility date 2026-03-24, `npx wrangler@4.170.0`.
+- [x] **Step 2:** Make the inputs: a generated 12-megapixel picture saved with `sips` as JPEG, PNG and HEIC, one of them turned with an orientation tag; a cut off JPEG; a text file named `.jpg`; a receipt page with a layout, Japanese and Cyrillic text, a picture inside, links to pictures and styles, a script and a form; the same page with 8 MB of pictures; an email of 25 MB with 20 photos.
+- [x] **Step 3:** Deploy, run them, and read the log for requests that the page made.
 
 | Question                                                | Expected           | If not                                                                 |
 | ------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------- |
@@ -94,8 +94,20 @@ These ran locally with invented data. Nothing touched Cloudflare.
 | Does the 8 MB page print                                | Yes                | Lower `MAX_LAYOUT_BYTES` in Task 6                                     |
 | Does the 25 MB email fit in memory                      | Yes                | Set a lower limit for one email and reply when it's over               |
 
-- [ ] **Step 4:** Delete the Worker and check that it's gone.
-- [ ] **Step 5:** Write the results here and correct the tasks they change. Commit: `docs: results of the receipt inbox trial`.
+- [x] **Step 4:** Delete the Worker and check that it's gone.
+- [x] **Step 5:** Write the results here and correct the tasks they change. Commit: `docs: results of the receipt inbox trial`.
+
+**Trial results,** from 2026-12-24. The Worker is deleted.
+
+| Question            | Answer                                                                                                                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HEIC                | `info` and the conversion read it. Photos with a turn, JPEG and HEIC, come out upright. These were made on a Mac, so a real iPhone photo is still checked in Task 12                                                |
+| Codes               | 9516 for a cut off HEIC and a damaged JPEG, which was missing in Task 5. 9412 for text, 9413 for 110 megapixels. A cut off JPEG is converted as far as it goes                                                      |
+| Time for one photo  | 0.1 seconds for JPEG and 0.6 for HEIC, for each quality. A 12-megapixel photo has about 250 KB at quality 80, so one after another is fine                                                                          |
+| Loading anything    | No. The page made no request, with and without the pattern. The same email without our page made none with the pattern and scripts off, and 7 kinds without both. So each protection works by itself, and both stay |
+| Pictures in the PDF | They show with requests blocked. Japanese, Cyrillic, Korean, Chinese and Arabic text can be read                                                                                                                    |
+| The 8 MB page       | Prints in 1 to 2 seconds. One of 11 took 71 seconds with only 1 second in the browser, and it didn't happen again with 5 at once. That's well within the 10 minutes of a try                                        |
+| The 25 MB email     | Fits. With 20 photos it took 11 seconds                                                                                                                                                                             |
 
 ---
 
@@ -289,7 +301,7 @@ export function createTestBrowser(): {
 
 `testPicture` writes its size into the bytes after the signature, and the stand-in reads it from there. `bytes` are the sizes of the JPEG at quality 80, 70 and 60.
 
-- [ ] **Step 1: Write the failing tests.** 299 × 299 is `small`; 300 × 299 and 180 × 1,400 aren't. The JPEG at 80 is used if it has 500 KB or less, otherwise 70, otherwise 60 at any size. It asks for at most 2,000 × 2,000 without enlarging, and a white background. Errors 9402, 9412, 9413, 9520 and 9523 give `unreadable`, from `info` and from the conversion. Error 9422 and one without a code are thrown.
+- [ ] **Step 1: Write the failing tests.** 299 × 299 is `small`; 300 × 299 and 180 × 1,400 aren't. The JPEG at 80 is used if it has 500 KB or less, otherwise 70, otherwise 60 at any size. It asks for at most 2,000 × 2,000 without enlarging, and a white background. Errors 9402, 9412, 9413, 9516, 9520 and 9523 give `unreadable`, from `info` and from the conversion. Error 9422 and one without a code are thrown.
 - [ ] **Step 2:** Run it. Expected: FAIL, no such module.
 - [ ] **Step 3: Implement.**
 
@@ -298,7 +310,7 @@ const MAX_SIDE = 2000
 const MIN_SIDE = 300
 const TARGET_BYTES = 500 * 1024
 const QUALITIES = [80, 70, 60]
-const FILE_ERRORS = new Set([9402, 9412, 9413, 9520, 9523])
+const FILE_ERRORS = new Set([9402, 9412, 9413, 9516, 9520, 9523])
 
 const streamOf = (bytes: Uint8Array): ReadableStream<Uint8Array> => new Response(bytes).body!
 
