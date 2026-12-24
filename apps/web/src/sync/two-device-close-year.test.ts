@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { NO_RECEIPT_TAG, NOT_DUPLICATE_TAG } from '@pancakemaker/ledger/answer-tags'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
 import {
   createExpense,
@@ -7,7 +8,7 @@ import {
   logSyncEntry,
 } from '@pancakemaker/ledger/queries'
 import { getTaxExpenses } from '@pancakemaker/ledger/tax-expenses'
-import { checkYear, NO_RECEIPT_TAG, NOT_DUPLICATE_TAG, type YearCheck } from '../lib/year-check.js'
+import { checkYear, type YearCheck } from '../lib/year-check.js'
 import { setUpFakeServer, signedInDevice, sync, USER, type Device } from './test-devices.js'
 
 beforeEach(() => {
@@ -19,9 +20,7 @@ afterEach(() => {
 })
 
 async function checkOn({ db }: Device): Promise<YearCheck> {
-  const convert = (amount: number): number => amount
-  const options = { convert, canConvert: () => true, uploading: new Set<string>() }
-  return checkYear(await getTaxExpenses(db, USER.id), options)
+  return checkYear(await getTaxExpenses(db, USER.id), (amount) => amount)
 }
 
 async function spendTwice({ db }: Device): Promise<string[]> {

@@ -4,7 +4,7 @@ import { tagExpense } from '@pancakemaker/ledger/lenses'
 import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '@pancakemaker/ledger/queries'
 import { getTaxExpenses } from '@pancakemaker/ledger/tax-expenses'
 import { ReceiptsContext, type ReceiptsContextValue } from '../hooks/useReceipts.js'
-import { rememberPack } from '../lib/made-packs.js'
+import { rememberPack } from '../lib/year-notes.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { CloseYearCard } from './CloseYearCard.js'
 
@@ -70,6 +70,16 @@ describe('CloseYearCard', () => {
     await waitFor(() => expect(read).toHaveBeenCalled())
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('comes back when something changed since the pack', async () => {
+    const { state } = getTestDb()
+    await settle(await spend('2026-03-05'))
+    rememberPack(state.userId, { from: '2026-01-01', to: '2026-12-31' }, [])
+    show()
+    expect(
+      await screen.findByRole('link', { name: 'Close 2026: the Tax Pack is out of date' }),
+    ).toBeTruthy()
   })
 
   it('stays away from a year without such expenses', async () => {

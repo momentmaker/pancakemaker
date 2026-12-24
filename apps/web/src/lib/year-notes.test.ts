@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { countChanges, getMadePack, rememberPack } from './made-packs.js'
+import {
+  countChanges,
+  getMadePack,
+  hideClosing,
+  isClosingHidden,
+  moveYearNotes,
+  rememberPack,
+} from './year-notes.js'
 import { testExpense, testReceipt } from './tax-pack/test-pack.js'
 
 const WHOLE_YEAR = { from: '2026-01-01', to: '2026-12-31' }
@@ -55,6 +62,27 @@ describe('a remembered pack', () => {
     vi.spyOn(localStorage, 'getItem').mockReturnValue('{broken')
     expect(getMadePack('user-1', '2026')).toBeNull()
   })
+})
+
+it('moves the notes of a person to their new ID, and no others', () => {
+  // #given
+  rememberPack('local', WHOLE_YEAR, [hotel])
+  hideClosing('local', '2026')
+  hideClosing('local-2', '2025')
+
+  // #when
+  moveYearNotes('local', 'account')
+
+  // #then
+  expect([getMadePack('account', '2026')?.madeOn, isClosingHidden('account', '2026')]).toEqual([
+    '2027-01-12',
+    true,
+  ])
+  expect([getMadePack('local', '2026'), isClosingHidden('local', '2026')]).toEqual([null, false])
+  expect([isClosingHidden('account', '2025'), isClosingHidden('local-2', '2025')]).toEqual([
+    false,
+    true,
+  ])
 })
 
 describe('what changed since a pack', () => {

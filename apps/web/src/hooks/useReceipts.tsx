@@ -154,3 +154,13 @@ export function ReceiptsProvider({ children }: { children: ReactNode }): ReactNo
 export function useReceipts(): ReceiptsContextValue | null {
   return useContext(ReceiptsContext)
 }
+
+/** 'unknown' while the server hasn't said whether it stores receipts. */
+export type ReceiptStorage = 'yes' | 'no' | 'signed-out' | 'unknown'
+
+export function useReceiptStorage(): ReceiptStorage {
+  const receipts = useReceipts()
+  const { userId } = useAppState()
+  if (receipts) return receipts.signedIn ? 'yes' : 'signed-out'
+  return localStorage.getItem(configKey(userId)) === null ? 'unknown' : 'no'
+}

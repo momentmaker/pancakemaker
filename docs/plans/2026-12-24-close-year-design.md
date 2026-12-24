@@ -48,13 +48,9 @@ Two expenses with the same currency and amount within 5 days, when at least one 
 
 The ones without a description. Pressing one opens the editor.
 
-### 5. Missing exchange rates
+### 5. Tax Pack
 
-Only shown when there is a currency without a rate, with the expenses in it.
-
-### 6. Tax Pack
-
-The same button, progress and questions as on the Export Data card, for January 1 to December 31. It can be used at any time, also with points left.
+The same button, progress and questions as on the Export Data card, for January 1 to December 31. It can be used at any time, also with points left. An amount without an exchange rate is no point of its own: nobody can settle it, and the pack names it with its own total.
 
 After a pack is saved, the page says when: "You made a pack on January 12." When something in it has changed since, it says so: "3 expenses changed since the pack you made on January 12." That is remembered on this device only, and the page says that too.
 
@@ -64,17 +60,17 @@ The page says that the year isn't over, and how many recurring charges are still
 
 ## Receipts that can't be stored
 
-Steps 1 and 2 need a server that stores receipts, and someone who is signed in. Without that, both are replaced by one sentence that says why. The other steps work offline.
+Steps 1 and 2 need a server that stores receipts, and someone who is signed in. Without that, both are replaced by one sentence that says why. They stay while the server can't be asked, because the device knows its own receipts. The other steps work offline.
 
 ## The card on the dashboard
 
 From December 15 to April 15, the dashboard shows "Close 2026: 3 steps left" with a link. In December that is the running year, and from January the year before. It only shows when that year has expenses that belong in a pack.
 
-It goes away when nothing is left and a pack was made, or with **Hide**, which counts for that year on this device.
+It goes away when nothing is left and a pack was made, and comes back when something changed since. **Hide** counts for that year on this device.
 
 ## In the Tax Pack
 
-An expense with `+no-receipt` and no receipt gets the note `No receipt exists` instead of `No receipt`. The summary lists both apart, and the README explains the difference. The card counts only the ones that are missing.
+An expense with `+no-receipt` and no receipt gets the note `No receipt exists` instead of `No receipt`. The summary lists them in a section of their own, not under what needs attention, and the README explains the difference. The card counts only the ones that are missing. A copy of an expense gets neither of the two tags.
 
 ## Testing
 

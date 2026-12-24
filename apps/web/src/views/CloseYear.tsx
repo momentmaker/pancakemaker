@@ -14,12 +14,12 @@ import { TaxPackStatus } from '../components/TaxPackStatus'
 import { useDatabase } from '../db/DatabaseContext'
 import { getChargesOfYear } from '../db/renewals'
 import { useAppState } from '../hooks/useAppState'
-import { useReceipts } from '../hooks/useReceipts'
+import { useReceiptStorage } from '../hooks/useReceipts'
 import { useTaxPack } from '../hooks/useTaxPack'
 import { useReceiptsToReview } from '../hooks/useUnlinkedReceipts'
 import { useYearCheck } from '../hooks/useYearCheck'
 import { formatDate } from '../lib/ai-values'
-import { countChanges, getMadePack } from '../lib/made-packs'
+import { countChanges, getMadePack } from '../lib/year-notes'
 import { countStepsLeft } from '../lib/year-check'
 import { useSync } from '../sync/SyncContext'
 
@@ -84,9 +84,9 @@ function useChargesToCome(year: string, isRunning: boolean): number {
 function CloseYearPage({ year, isRunning }: { year: string; isRunning: boolean }): ReactNode {
   const state = useYearCheck(year)
   const toCome = useChargesToCome(year, isRunning)
-  const receipts = useReceipts()
+  const storage = useReceiptStorage()
   const toReview = useReceiptsToReview()
-  const canCheckReceipts = receipts?.signedIn === true
+  const canCheckReceipts = storage === 'yes' || storage === 'unknown'
 
   function content(): ReactNode {
     if (state.name === 'failed') {
@@ -132,7 +132,7 @@ function CloseYearPage({ year, isRunning }: { year: string; isRunning: boolean }
           </>
         ) : (
           <p className="text-sm text-text-secondary">
-            {receipts
+            {storage === 'signed-out'
               ? 'Sign in under Cloud Sync to check your receipts too.'
               : 'This server doesn’t store receipts, so missing ones aren’t checked.'}
           </p>
@@ -144,14 +144,6 @@ function CloseYearPage({ year, isRunning }: { year: string; isRunning: boolean }
           whatToDo="Open one to say what it was for."
           whenDone="Every expense has a name."
         />
-        {check.withoutRate.length > 0 && (
-          <ExpenseListStep
-            title="Missing exchange rates"
-            expenses={check.withoutRate}
-            whatToDo="There is no rate for these currencies, so the Tax Pack adds them up apart."
-            whenDone=""
-          />
-        )}
         <PackStep year={year} expenses={expenses} />
       </>
     )

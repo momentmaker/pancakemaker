@@ -8,21 +8,17 @@ const RECEIPT = testReceipt('receipt')
 const expense = (changes: Partial<TaxExpense> = {}): TaxExpense =>
   testExpense({ date: '2026-03-05', amount: 1000, ...changes })
 
-const RATES = {
-  convert: (amount: number, currency: string): number =>
-    currency === 'JPY' ? amount / 150 : currency === 'XYZ' ? 0 : amount,
-  canConvert: (currency: string): boolean => currency !== 'XYZ',
-}
+const convert = (amount: number, currency: string): number =>
+  currency === 'JPY' ? amount / 150 : currency === 'XYZ' ? 0 : amount
 
-const check = (expenses: TaxExpense[], uploading: string[] = []): YearCheck =>
-  checkYear(expenses, { ...RATES, uploading: new Set(uploading) })
+const check = (expenses: TaxExpense[]): YearCheck => checkYear(expenses, convert)
 
 const pairs = (expenses: TaxExpense[]): [string, string][] =>
   check(expenses).duplicates.map(({ earlier, later }) => [earlier.id, later.id])
 
 describe('expenses without a receipt', () => {
-  const missing = (expenses: TaxExpense[], uploading?: string[]): string[] =>
-    check(expenses, uploading).withoutReceipt.map(({ id }) => id)
+  const missing = (expenses: TaxExpense[]): string[] =>
+    check(expenses).withoutReceipt.map(({ id }) => id)
 
   it('lists them by what they cost, and those without a rate last', () => {
     const [yen, unknown, small, large] = [
@@ -39,11 +35,6 @@ describe('expenses without a receipt', () => {
     ['is known to have none', { tags: '+client +no-receipt' }],
   ])('leaves out one that %s', (_what, changes) => {
     expect(missing([expense(changes)])).toEqual([])
-  })
-
-  it('leaves out one whose receipt is still uploading', () => {
-    const waiting = expense({ key: 'series:2026-03-05' })
-    expect(missing([waiting], ['series:2026-03-05'])).toEqual([])
   })
 
   it('doesn’t mistake another tag for the answer', () => {
@@ -77,11 +68,6 @@ describe('possible duplicates', () => {
     expect(pairs([{ ...a, receipts: [RECEIPT] }, b])).toEqual([])
   })
 
-  it('counts a receipt that is still uploading', () => {
-    const [a, b] = two({ receipts: [RECEIPT] })
-    expect(check([a, b], [a.key]).duplicates).toEqual([])
-  })
-
   it('takes the answer only from the later one', () => {
     const [a, b] = two({})
     expect(pairs([{ ...a, tags: '+not-duplicate' }, b])).toHaveLength(1)
@@ -94,6 +80,15 @@ describe('possible duplicates', () => {
       [b.id, c.id],
     ])
     expect(pairs([a, { ...b, tags: '+not-duplicate' }, c])).toEqual([[b.id, c.id]])
+  })
+
+  it('finds the one it is like behind others that have a receipt', () => {
+    const [a, b, c] = [
+      expense(),
+      expense({ date: '2026-03-06', receipts: [RECEIPT], tags: '+not-duplicate' }),
+      expense({ date: '2026-03-07', receipts: [RECEIPT] }),
+    ]
+    expect(pairs([a, b, c])).toEqual([[a.id, c.id]])
   })
 
   it('never pairs charges of one series', () => {
@@ -109,9 +104,4 @@ it('lists expenses without a name', () => {
     expense(),
   ]
   expect(check([empty, blank, named]).unnamed).toEqual([empty, blank])
-})
-
-it('lists expenses in a currency without a rate', () => {
-  const unknown = expense({ currency: 'XYZ' })
-  expect(check([expense(), unknown]).withoutRate).toEqual([unknown])
 })

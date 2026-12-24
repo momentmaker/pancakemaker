@@ -1,6 +1,7 @@
+import { NO_RECEIPT_TAG } from '@pancakemaker/ledger/answer-tags'
 import type { ExportRange } from '@pancakemaker/ledger/queries'
 import type { TaxExpense } from '@pancakemaker/ledger/tax-expenses'
-import { hasTag, NO_RECEIPT_TAG } from '../year-check'
+import { hasTag } from '../year-check'
 import { findRate, type DailyRates, type DayRate } from './daily-rates'
 import { packFileName, receiptPath } from './file-names'
 

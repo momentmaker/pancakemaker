@@ -11,11 +11,13 @@ import {
 } from '@pancakemaker/ledger/queries'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
 import { createReceipt } from '@pancakemaker/ledger/receipts'
-import { getTaxExpenses } from '@pancakemaker/ledger/tax-expenses'
 import { ReceiptsContext, type ReceiptsContextValue } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
 import type { TaxPackRun } from '../lib/tax-pack/make-tax-pack.js'
+import { readPackExpenses } from '../lib/tax-pack/pack-expenses.js'
 import { testPack } from '../lib/tax-pack/test-pack.js'
+import { storeToken } from '../sync/api-client.js'
+import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 
 const openEditor = vi.fn()
@@ -227,23 +229,63 @@ describe('missing receipts', () => {
     expect(itemsOf(missing)).toHaveLength(12)
   })
 
-  it('leaves out one whose receipt is still uploading', async () => {
-    const { id } = await spend('Example Hotel')
-    const waiting = [{ id: 'r1', expenseKey: id }]
-    show(YEAR, { ...STORES_RECEIPTS, waiting } as unknown as ReceiptsContextValue)
-    expect(within(await step('Missing receipts')).getByText('Done')).toBeTruthy()
-  })
-
   it.each([
     ['signed out', { ...STORES_RECEIPTS, signedIn: false }, /Sign in under Cloud Sync/],
     ['without storage for receipts', null, /This server doesn’t store receipts/],
   ])('says why receipts aren’t checked %s', async (_when, receipts, reason) => {
     await spend('Example Hotel')
+    storeToken('test-token')
+    localStorage.setItem(`pancakemaker_receipts_config:${getTestDb().state.userId}`, 'null')
     show(YEAR, receipts)
     expect(await screen.findByText(reason)).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Missing receipts' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Receipts to review' })).toBeNull()
   })
+})
+
+it('checks receipts also when it can’t ask the server whether it stores them', async () => {
+  await spend('Example Hotel')
+  storeToken('test-token')
+  show(YEAR, null)
+  expect(itemsOf(await step('Missing receipts'))).toHaveLength(1)
+})
+
+describe('a receipt that still waits for its upload', () => {
+  async function wait(expense: ExpenseRow): Promise<void> {
+    await waitingReceipts.put({
+      id: 'waiting-1',
+      userId: getTestDb().state.userId,
+      expenseKey: expense.id,
+      contentType: 'image/jpeg',
+      bytes: new ArrayBuffer(8),
+      createdAt: '2025-03-05T00:00:00.000Z',
+    })
+  }
+
+  afterEach(async () => {
+    await waitingReceipts.remove('waiting-1')
+  })
+
+  it('counts as one', async () => {
+    await wait(await spend('Example Hotel'))
+    show()
+    expect(within(await step('Missing receipts')).getByText('Done')).toBeTruthy()
+  })
+
+  it('shows next to a possible duplicate', async () => {
+    await wait(await spend('Example Hotel'))
+    await spend('hotel', { date: `${YEAR}-03-06` })
+    show()
+    const [pair] = itemsOf(await step('Possible duplicates'))
+    expect(pair.textContent).toMatch(/Example Hotel.*Has a receipt.*hotel.*No receipt/)
+  })
+})
+
+it('leaves nothing to do for a currency without a rate, which nobody can settle', async () => {
+  const { id } = await spend('Example Hotel', { currency: 'XYZ' })
+  await tagExpense(getTestDb().db, getTestDb().state.userId, id, ['no-receipt'])
+  show()
+  expect(await screen.findByText('1 expense, nothing left to do')).toBeTruthy()
 })
 
 it('counts the receipts to review, whatever their year', async () => {
@@ -308,6 +350,27 @@ describe('possible duplicates', () => {
     await waitFor(() => expect(itemsOf(duplicates).length).toBeGreaterThan(0))
   })
 
+  it('takes a double tap as one', async () => {
+    // #given
+    await twoAlike()
+    await spend('Example Airline', { date: `${YEAR}-08-01`, amount: 5000 })
+    await spend('airline', { date: `${YEAR}-08-02`, amount: 5000 })
+    show()
+    const duplicates = await step('Possible duplicates')
+    const button = within(duplicates).getByRole('button', { name: /^Delete Example Hotel/ })
+
+    // #when
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(itemsOf(duplicates)).toHaveLength(1))
+    fireEvent.click(within(duplicates).getByRole('button', { name: /^Delete Example Airline/ }))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    // #then
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(itemsOf(duplicates)).toHaveLength(1)
+  })
+
   it('opens the first charge of a running series instead of deleting it', async () => {
     // #given
     const { db, state } = getTestDb()
@@ -342,26 +405,11 @@ it('lists expenses without a name, and opens them', async () => {
   expect(openEditor).toHaveBeenCalledWith(id)
 })
 
-describe('missing exchange rates', () => {
-  it('are a step only when there are any', async () => {
-    await spend('Example Hotel')
-    show()
-    await step('Missing receipts')
-    expect(screen.queryByRole('heading', { name: 'Missing exchange rates' })).toBeNull()
-  })
-
-  it('lists the expenses in such a currency', async () => {
-    await spend('Example Hotel', { currency: 'XYZ' })
-    show()
-    expect(itemsOf(await step('Missing exchange rates'))).toHaveLength(1)
-  })
-})
-
 describe('the Tax Pack of the year', () => {
   async function savePack(): Promise<void> {
     fireEvent.click(await screen.findByRole('button', { name: 'Make Tax Pack' }))
     const { db, state } = getTestDb()
-    const expenses = await getTaxExpenses(db, state.userId)
+    const { expenses } = await readPackExpenses(db, state.userId, {})
     act(() =>
       runs.at(-1)!.show({
         name: 'ready',
@@ -389,6 +437,18 @@ describe('the Tax Pack of the year', () => {
     show()
     await savePack()
     expect(await screen.findByText(/^You made a pack on .* Nothing changed since\.$/)).toBeTruthy()
+  })
+
+  it('counts no change for a receipt that waits for its upload', async () => {
+    const { id } = await spend('Example Hotel')
+    const { userId } = getTestDb().state
+    const file = { contentType: 'image/jpeg', bytes: new ArrayBuffer(8) } as const
+    const createdAt = '2025-03-05T00:00:00.000Z'
+    await waitingReceipts.put({ id: 'waiting-2', userId, expenseKey: id, createdAt, ...file })
+    show()
+    await savePack()
+    expect(await screen.findByText(/Nothing changed since/)).toBeTruthy()
+    await waitingReceipts.remove('waiting-2')
   })
 
   it('says how many expenses changed since', async () => {

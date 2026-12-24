@@ -20,6 +20,7 @@ import {
 } from '@pancakemaker/ledger/queries'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { createReceipt } from '@pancakemaker/ledger/receipts'
+import { hideClosing, isClosingHidden } from '../lib/year-notes.js'
 import { reconcileAfterAuth, AccountSwitchBlockedError } from './reconcile.js'
 import { installFakeSyncServer, type FakeSyncServer } from './test-sync-server.js'
 import { getStoredSyncCursor, storeToken } from './api-client.js'
@@ -336,6 +337,19 @@ describe('reconcileAfterAuth', () => {
 })
 
 describe('reconcileAfterAuth merging into an account with data', () => {
+  it('keeps what the device remembers of its years', async () => {
+    // #given
+    await createAccount(installFakeSyncServer())
+    const seed = await seedDefaultData(db, 'local@pancakemaker.app', 'USD')
+    hideClosing(seed.userId, '2026')
+
+    // #when
+    await reconcileAfterAuth(db, SERVER_USER)
+
+    // #then
+    expect(isClosingHidden(SERVER_USER.id, '2026')).toBe(true)
+  })
+
   it('queues a device receipt for the account', async () => {
     // #given
     const server = installFakeSyncServer()
