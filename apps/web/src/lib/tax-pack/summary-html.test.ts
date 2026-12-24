@@ -114,6 +114,15 @@ describe('formatSummaryHtml', () => {
     ])
   })
 
+  it('lists apart what has no receipt because there is none', () => {
+    const page = read(
+      testPack([testExpense({ description: 'Bank fee', tags: '+no-receipt' }), testExpense()]),
+    )
+    const headings = [...page.querySelectorAll('h3')].map((heading) => heading.textContent)
+    expect(headings).toContain('Without a receipt (1)')
+    expect(headings).toContain('Without a receipt, because there is none (1)')
+  })
+
   it('lists what needs attention', () => {
     // #given
     const pack = testPack(

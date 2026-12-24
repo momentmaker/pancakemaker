@@ -30,7 +30,7 @@ This file is for an AI that helps with the person’s taxes. A person can start 
 - \`Rate\`, \`Rate date\`: units of that currency in 1 ${homeCurrency}, and the day of that rate. Empty for ${homeCurrency}.
 - \`Amount in ${homeCurrency}\`: \`Amount\` divided by \`Rate\`, rounded to the cent. Empty when there was no rate.
 - \`Receipts\`: paths of its receipt files, separated by \`; \`.
-- \`Note\`: \`No receipt\`, \`Receipt not included\` or \`No rate\`, separated by \`; \`.
+- \`Note\`: \`No receipt\`, \`No receipt exists\`, \`Receipt not included\` or \`No rate\`, separated by \`; \`. With \`No receipt exists\`, the person said that there is none, for example for a bank fee.
 
 ## Check your reading
 
@@ -45,6 +45,7 @@ ${totals.unconverted
 - Expenses without an exchange rate: ${counts.withoutRate}
 - Receipt files: ${pack.files.length}
 - Expenses without a receipt: ${counts.withoutReceipt}
+- Expenses for which no receipt exists: ${counts.noReceiptExists}
 - Receipt files that couldn’t be included: ${counts.missingFiles}
 
 Count the rows and add up \`Amount in ${homeCurrency}\` before you use them. If you get something else, read the file again.

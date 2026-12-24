@@ -138,6 +138,19 @@ describe('describeTaxPack', () => {
     ])
   })
 
+  it('tells a missing receipt from one that doesn’t exist', () => {
+    // #when
+    const { expenses, counts } = testPack([
+      testExpense({ tags: '+no-receipt' }),
+      testExpense({ tags: '+no-receipt', receipts: [testReceipt('r1')] }),
+      testExpense(),
+    ])
+
+    // #then
+    expect(expenses.map(({ notes }) => notes)).toEqual([['No receipt exists'], [], ['No receipt']])
+    expect(counts).toMatchObject({ withoutReceipt: 1, noReceiptExists: 1 })
+  })
+
   it('counts what was converted and what is missing', () => {
     // #when
     const { counts } = testPack(
@@ -150,7 +163,13 @@ describe('describeTaxPack', () => {
     )
 
     // #then
-    expect(counts).toEqual({ converted: 1, withoutReceipt: 2, missingFiles: 2, withoutRate: 1 })
+    expect(counts).toEqual({
+      converted: 1,
+      withoutReceipt: 2,
+      noReceiptExists: 0,
+      missingFiles: 2,
+      withoutRate: 1,
+    })
   })
 
   it.each([

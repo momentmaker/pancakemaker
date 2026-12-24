@@ -129,6 +129,7 @@ export function formatSummaryHtml(pack: TaxPackContents): string {
   const name = periodName(pack.period)
   const lists = [
     attentionList(pack, 'Without a receipt', 'No receipt'),
+    attentionList(pack, 'Without a receipt, because there is none', 'No receipt exists'),
     attentionList(pack, 'With receipts that couldn’t be included', 'Receipt not included'),
     attentionList(pack, 'Not converted, no exchange rate', 'No rate'),
   ].filter(Boolean)
