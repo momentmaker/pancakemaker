@@ -615,6 +615,25 @@ describe('a charge past the end of a stopped series', () => {
     expect([...sent, ...backedUp].filter((value) => !isTimeOrNull(value))).toEqual([])
   })
 
+  it('is marked with the same valid time on every device', async () => {
+    // #given
+    const { laptop, phone } = await stoppedSeries()
+
+    // #when
+    const times = await Promise.all(
+      [laptop, phone, await signedInDevice()].map(({ db }) =>
+        db.query<{ deleted_at: string }>(
+          "SELECT deleted_at FROM expenses WHERE date = '2027-01-05'",
+        ),
+      ),
+    )
+
+    // #then
+    const deletedAt = times.flat().map((row) => row.deleted_at)
+    expect(new Set(deletedAt).size).toBe(1)
+    expect(new Date(deletedAt[0]).toISOString()).toBe(deletedAt[0])
+  })
+
   it('is hidden as soon as a backup is restored', async () => {
     // #given
     const { phone } = await stoppedSeries()
@@ -688,4 +707,20 @@ describe('a charge past the end of a stopped series', () => {
       expect(await settle([laptop, phone], '2027-01-22')).toEqual(STOPPED)
     },
   )
+
+  it('stays hidden after a restore once its series is not in a recurring panel any more', async () => {
+    // #given
+    const { laptop, phone } = await stoppedSeries()
+    await moveOutOfRecurringPanel(laptop)
+    await settle([laptop, phone], '2027-01-22')
+
+    // #when
+    const restored = await restoredDevice(phone)
+    const beforeSignIn = await liveCharges(restored)
+    await signIn(restored)
+
+    // #then
+    expect(beforeSignIn).toEqual(STOPPED)
+    expect(await settle([restored, laptop, phone], '2027-01-22')).toEqual(STOPPED)
+  })
 })

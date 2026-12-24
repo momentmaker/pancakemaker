@@ -1,14 +1,10 @@
 import type { Database } from './interface.js'
 import { changeReceipt } from './receipts.js'
 
-// In deleted_at instead of a time, for a charge that is gone only because its series ended
-// before it. Each device works that out for itself, so it can come back when the end changes.
-export const PAST_END = 'past-end'
-
-/** For a backup or the log. Nobody deleted the charge, and who reads it works out the end again. */
-export function withoutPastEnd<T extends { deleted_at?: unknown }>(row: T): T {
-  return row.deleted_at === PAST_END ? { ...row, deleted_at: null } : row
-}
+// The deleted_at of a charge that is gone only because its series ended before it. Each device
+// works that out for itself, so it can come back when the end changes. Nothing was really deleted
+// at this time, and older versions and backups take it like any other.
+export const PAST_END = '1970-01-01T00:00:00.000Z'
 
 /**
  * Removes the charges past the end of their series, and brings them back when it goes on. Version
