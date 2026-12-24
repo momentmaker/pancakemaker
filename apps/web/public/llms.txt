@@ -2,7 +2,9 @@
 
 > Pancakemaker is an open-source, offline-first expense tracker for personal and business spending. It stores expenses in your browser and offers optional cloud sync. An account is optional for local use.
 
-Track recurring expenses and upcoming renewals, group expenses with tags and Lenses, and explore spending in Monthly review and Yearly review. Settings offers AI-assisted import, date-range exports, and restore from Pancakemaker-generated `.pancake` backups.
+Track recurring expenses and upcoming renewals, group expenses with tags and Lenses, and explore spending in Monthly review and Yearly review, which compares any two years. Year in pancakes looks back at a year in cards that can be shared as pictures.
+
+With cloud sync, expenses can have receipts, added in the app or sent by email. Close the year lists what is missing before taxes, and the Tax Pack is one ZIP for an accountant or an AI. Settings offers AI-assisted import, date-range exports, and restore from Pancakemaker-generated `.pancake` backups.
 
 People can connect their own AI app over MCP, to read their expenses or also to change them, and undo what it did. The address is in Settings under AI connection, if the server has it turned on.
 
@@ -16,4 +18,4 @@ People can connect their own AI app over MCP, to read their expenses or also to 
 
 ## Optional
 
-- [Demo](https://demo.pancakemaker.com/) — Explore the app with sample data and no account.
+- [Demo](https://demo.pancakemaker.com/) — Explore the app with two years of sample data and no account.
