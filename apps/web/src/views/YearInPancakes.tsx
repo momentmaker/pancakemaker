@@ -1,5 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom'
 import { isMonth, localDateString } from '@pancakemaker/ledger/month'
 import { Button } from '../components/Button'
 import { ShareCardDialog, type Shown } from '../components/ShareCardDialog'
@@ -12,11 +28,12 @@ import type { CardSetting } from '../lib/year-story/draw-card'
 
 function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode {
   const { baseCurrency } = useAppState()
-  const [chosen, setChosen] = useState(0)
+  const [open, setOpen] = useState({ kind: cards[0].kind, place: 0 })
   const [isSharing, setIsSharing] = useState(false)
   const [shown, setShown] = useState<Shown>({ amounts: false, names: false })
-  // A sync can take a card away.
-  const index = Math.min(chosen, cards.length - 1)
+  // A sync or a new exchange rate can add or take away the cards before it, or the card itself.
+  const found = cards.findIndex(({ kind }) => kind === open.kind)
+  const index = found === -1 ? Math.min(open.place, cards.length - 1) : found
   const list = useRef<HTMLDivElement>(null)
   const shareButton = useRef<HTMLButtonElement>(null)
   const scrollingTo = useRef<number | null>(null)
@@ -30,10 +47,14 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
       if (next < 0 || next >= cards.length || !list.current) return
       scrollingTo.current = next
       list.current.scrollLeft = next * list.current.clientWidth
-      setChosen(next)
+      setOpen({ kind: cards[next].kind, place: next })
     },
-    [cards.length],
+    [cards],
   )
+
+  useLayoutEffect(() => {
+    if (index !== open.place) goTo(index)
+  }, [index, open.place, goTo])
 
   useEffect(() => {
     if (isSharing) return
@@ -58,11 +79,12 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
   function onScroll(): void {
     const { scrollLeft = 0, clientWidth = 0 } = list.current ?? {}
     if (clientWidth === 0) return
-    const place = Math.round(scrollLeft / clientWidth)
+    // A hard swipe pulls past the first or last card.
+    const place = Math.min(Math.max(0, Math.round(scrollLeft / clientWidth)), cards.length - 1)
     // On the way to a card, the ones it passes don't count.
     if (scrollingTo.current !== null && scrollingTo.current !== place) return
     scrollingTo.current = null
-    setChosen(place)
+    setOpen({ kind: cards[place].kind, place })
   }
   const onTouch = (): void => {
     scrollingTo.current = null
@@ -154,7 +176,16 @@ function Message({ children }: { children: ReactNode }): ReactNode {
 
 function YearPage({ year, scope }: { year: string; scope: ReportScope }): ReactNode {
   const story = useYearStory(year, scope)
-  const { search } = useLocation()
+  const { search, key } = useLocation()
+  const navigate = useNavigate()
+
+  // Opening the review of another year moves the whole app to that year.
+  function goBack(event: MouseEvent): void {
+    const isFirstPage = key === 'default'
+    if (isFirstPage) return
+    event.preventDefault()
+    navigate(-1)
+  }
 
   function content(): ReactNode {
     if (story.name === 'loading') {
@@ -197,6 +228,7 @@ function YearPage({ year, scope }: { year: string; scope: ReportScope }): ReactN
         <Link
           to={`/year/${year}${search}`}
           replace
+          onClick={goBack}
           aria-label="Close"
           className="-mr-2 inline-flex size-11 items-center justify-center rounded text-text-secondary hover:text-neon-cyan"
         >

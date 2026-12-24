@@ -138,6 +138,7 @@ describe('the biggest', () => {
       month: '2026-06',
       amount: 90000,
       currency: 'USD',
+      withoutRate: false,
     })
   })
 
@@ -156,7 +157,23 @@ describe('the quiet griddle', () => {
 
   it('is the longest run of days between two expenses, with its first month', () => {
     const expenses = on('2026-06-01', '2026-06-05', '2026-06-30', '2026-07-10')
-    expect(card(tell(expenses), 'quiet')).toEqual({ kind: 'quiet', days: 24, month: '2026-06' })
+    expect(card(tell(expenses), 'quiet')).toEqual({
+      kind: 'quiet',
+      days: 24,
+      from: '2026-06',
+      to: '2026-06',
+    })
+  })
+
+  it('knows its last month too', () => {
+    expect(card(tell(on('2026-01-30', '2026-03-10')), 'quiet')).toMatchObject({
+      from: '2026-01',
+      to: '2026-03',
+    })
+    expect(card(tell(on('2026-01-20', '2026-02-01')), 'quiet')).toMatchObject({
+      from: '2026-01',
+      to: '2026-01',
+    })
   })
 
   it('doesn’t count the days before the first and after the last one', () => {
@@ -201,6 +218,7 @@ describe('risen and sunk', () => {
       through: null,
       risen: { name: 'Travel', difference: 6000 },
       sunk: { name: 'Hosting', difference: -12000 },
+      withoutRate: false,
     })
   })
 
@@ -220,12 +238,42 @@ describe('the steady batter', () => {
     { name: 'Later', since: '2027-01-02' },
   ]
 
+  it('leaves out one that starts later in the running year', () => {
+    const cards = tell(eachMonth('2026'), { through: '2026-02-02', series: [series[0]] })
+    expect(card(cards, 'steady')).toBeUndefined()
+  })
+
   it('counts the ones that ran in that year, with the oldest', () => {
     expect(card(tell(eachMonth('2026'), { series }), 'steady')).toEqual({
       kind: 'steady',
       count: 2,
       oldest: { name: 'Gym', since: '2024-05-01' },
     })
+  })
+})
+
+describe('amounts without an exchange rate', () => {
+  const foreign = { ...HOSTING, currency: 'XYZ' }
+
+  it('are named by every card that would have used them', () => {
+    const before = { year: '2025', expenses: eachMonth('2025', 12, { amount: 500 }) }
+    const hosting = eachMonth('2026', 12, HOSTING)
+    const cards = tell([...eachMonth('2026'), ...hosting, storyExpense('2026-05-01', foreign)], {
+      before,
+    })
+    const flags = cards.flatMap((one) =>
+      'withoutRate' in one ? [[one.kind, one.withoutRate]] : [],
+    )
+    expect(flags).toEqual([
+      ['stack', true],
+      ['biggest', true],
+      ['changed', true],
+      ['summary', true],
+    ])
+  })
+
+  it('leave no total when there are no others', () => {
+    expect(card(tell(eachMonth('2026', 12, foreign)), 'summary')?.total).toBeNull()
   })
 })
 
@@ -245,5 +293,6 @@ it('sums up the best of the other cards', () => {
     regular: 3,
     quietDays: 30,
     total: 39000,
+    withoutRate: false,
   })
 })

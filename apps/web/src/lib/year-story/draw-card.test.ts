@@ -25,16 +25,25 @@ const allCards = (name: string): StoryCard[] => {
       before: { year: '2025', count: 12345, through: '2025-09-30' },
       busiest: { month: '2026-09', count: 1234 },
     },
-    { kind: 'stack', layers },
+    { kind: 'stack', layers, withoutRate: true },
     { kind: 'regular', name, count: 365 },
-    { kind: 'biggest', name, category: name, month: '2026-09', amount: 987654321, currency: 'JPY' },
-    { kind: 'quiet', days: 120, month: '2026-09' },
+    {
+      kind: 'biggest',
+      name,
+      category: name,
+      month: '2026-09',
+      amount: 987654321,
+      currency: 'JPY',
+      withoutRate: true,
+    },
+    { kind: 'quiet', days: 120, from: '2026-05', to: '2026-09' },
     {
       kind: 'changed',
       year: '2025',
       through: '2025-09-30',
       risen: { name, difference: 123456789 },
       sunk: { name, difference: -123456789 },
+      withoutRate: true,
     },
     { kind: 'steady', count: 40, oldest: { name, since: '2019-09-01' } },
     {
@@ -46,6 +55,7 @@ const allCards = (name: string): StoryCard[] => {
       layers,
       regular: 365,
       quietDays: 120,
+      withoutRate: true,
     },
   ]
 }
@@ -95,7 +105,9 @@ describe('drawCard', () => {
   })
 
   it('says which year a single card is about', () => {
-    const texts = draw({ kind: 'quiet', days: 9, month: '2026-03' }).map(({ text }) => text)
+    const texts = draw({ kind: 'quiet', days: 9, from: '2026-03', to: '2026-03' }).map(
+      ({ text }) => text,
+    )
     expect(texts).toContain('2026 in pancakes')
     expect(texts).toContain('pancakemaker.com')
   })

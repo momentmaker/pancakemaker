@@ -30,6 +30,8 @@ function short(name: string): string {
   return wrapText(name, ({ length }) => length <= LONGEST_NAME, 1)[0] ?? ''
 }
 
+const WITHOUT_RATE = 'Without amounts that have no exchange rate'
+
 function inThousands(count: number): string {
   return count.toLocaleString('en-US')
 }
@@ -71,9 +73,11 @@ export function cardText(card: StoryCard, view: CardView): CardText {
     case 'stack':
       return {
         title: `${whose} stack`,
-        lines: card.layers.map(({ name, amount }) =>
-          amounts ? `${short(name)} ${formatCurrency(amount, currency)}` : short(name),
-        ),
+        lines: card.layers
+          .map(({ name, amount }) =>
+            amounts ? `${short(name)} ${formatCurrency(amount, currency)}` : short(name),
+          )
+          .concat(only(card.withoutRate, WITHOUT_RATE)),
       }
     case 'regular':
       return {
@@ -89,6 +93,7 @@ export function cardText(card: StoryCard, view: CardView): CardText {
           ...only(names, short(card.name)),
           ...only(amounts, formatCurrency(card.amount, card.currency)),
           `It landed in ${reportMonthName(card.month)}, in ${short(card.category)}.`,
+          ...only(card.withoutRate, WITHOUT_RATE),
         ],
       }
     case 'quiet':
@@ -96,7 +101,9 @@ export function cardText(card: StoryCard, view: CardView): CardText {
         title: 'The quiet griddle',
         lines: [
           `${card.days} days without a single pancake`,
-          `That was in ${reportMonthName(card.month)}.`,
+          card.from === card.to
+            ? `That was in ${reportMonthName(card.from)}.`
+            : `That was from ${reportMonthName(card.from)} to ${reportMonthName(card.to)}.`,
         ],
       }
     case 'changed':
@@ -106,6 +113,7 @@ export function cardText(card: StoryCard, view: CardView): CardText {
           ...changeLine(card.risen, 'rose'),
           ...changeLine(card.sunk, 'sank'),
           `Compared with ${card.year}${card.through ? `, up to ${longDay(card.through)}` : ''}`,
+          ...only(card.withoutRate, WITHOUT_RATE),
         ],
       }
     case 'steady': {
@@ -127,11 +135,15 @@ export function cardText(card: StoryCard, view: CardView): CardText {
         title: `${card.year} in pancakes`,
         lines: [
           `${inThousands(card.count)} pancakes`,
-          ...only(amounts, `${formatCurrency(card.total, currency)} in all`),
+          ...only(
+            amounts && card.total !== null,
+            `${formatCurrency(card.total ?? 0, currency)} in all`,
+          ),
           `Busiest month: ${reportMonthName(card.busiest)}`,
           ...only(card.layers.length > 1, `Thickest layer: ${short(card.layers[0]?.name ?? '')}`),
           ...only(card.regular !== null, `The regular: ${inThousands(card.regular ?? 0)} times`),
           ...only(card.quietDays !== null, `Quietest stretch: ${card.quietDays} days`),
+          ...only(card.withoutRate && (amounts || card.layers.length > 1), WITHOUT_RATE),
         ],
       }
   }

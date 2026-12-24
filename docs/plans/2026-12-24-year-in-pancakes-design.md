@@ -24,7 +24,7 @@ The goal is a short, playful look back that is fun to swipe through and safe to 
 
 ## The page
 
-`/year/2026/pancakes`, opened from the Yearly review, which hands over the chosen scope. It covers the app from edge to edge, with a button to close it. One card shows at a time. A person swipes, uses the arrow keys, or presses Back and Next. Dots show the place.
+`/year/2026/pancakes`, opened from the Yearly review, which hands over the chosen scope. It covers the app from edge to edge, with a button to close it, which leads back to where it was opened. One card shows at a time. A person swipes, uses the arrow keys, or presses Back and Next. Dots show the place.
 
 With **reduced motion**, cards change without sliding. A screen reader gets each card as text, with its place, such as "2 of 8".
 
@@ -48,7 +48,7 @@ An expense is a pancake, as on the dashboard. A card without anything to say is 
 
 - **The year before** counts only when both years can be compared, by the rule for partly logged years. "Flipped" then adds the number of the year before.
 - **Names** are matched like in What changed, so "Example Hosting, Inc." and "example hosting" are one.
-- **Amounts** are converted at the latest rates. One without a rate counts as a pancake, but not toward sizes.
+- **Amounts** are converted at the latest rates. One without a rate counts as a pancake, but not toward sizes, and the cards that show sizes say so.
 
 ## Sharing
 

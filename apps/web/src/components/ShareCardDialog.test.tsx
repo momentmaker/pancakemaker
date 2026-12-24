@@ -18,8 +18,9 @@ const BIGGEST: StoryCard = {
   month: '2026-06',
   amount: 90000,
   currency: 'USD',
+  withoutRate: false,
 }
-const QUIET: StoryCard = { kind: 'quiet', days: 9, month: '2026-03' }
+const QUIET: StoryCard = { kind: 'quiet', days: 9, from: '2026-03', to: '2026-03' }
 
 let drawn: DrawnText[]
 let pictures: ((blob: Blob | null) => void)[]

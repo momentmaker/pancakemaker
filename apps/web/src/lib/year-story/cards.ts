@@ -29,7 +29,10 @@ export interface RunningSeries {
   since: string
 }
 
-/** Months are YYYY-MM. Amounts are in the home currency, except for the biggest expense. */
+/**
+ * Months are YYYY-MM. Amounts are in the home currency, except for the biggest expense.
+ * `withoutRate` says that amounts are missing, because their currency has no exchange rate.
+ */
 export type StoryCard =
   | { kind: 'cover'; year: string; through: string | null; layers: StoryLayer[] }
   | {
@@ -38,7 +41,7 @@ export type StoryCard =
       before: { year: string; count: number; through: string | null } | null
       busiest: { month: string; count: number }
     }
-  | { kind: 'stack'; layers: StoryLayer[] }
+  | { kind: 'stack'; layers: StoryLayer[]; withoutRate: boolean }
   | { kind: 'regular'; name: string; count: number }
   | {
       kind: 'biggest'
@@ -47,8 +50,9 @@ export type StoryCard =
       month: string
       amount: number
       currency: string
+      withoutRate: boolean
     }
-  | { kind: 'quiet'; days: number; month: string }
+  | { kind: 'quiet'; days: number; from: string; to: string }
   | {
       kind: 'changed'
       /** The year it is compared with, and the last day of it that counts. */
@@ -56,17 +60,19 @@ export type StoryCard =
       through: string | null
       risen: StoryChange | null
       sunk: StoryChange | null
+      withoutRate: boolean
     }
   | { kind: 'steady'; count: number; oldest: RunningSeries }
   | {
       kind: 'summary'
       year: string
       count: number
-      total: number
+      total: number | null
       busiest: string
       layers: StoryLayer[]
       regular: number | null
       quietDays: number | null
+      withoutRate: boolean
     }
 
 type CardOf<K extends StoryCard['kind']> = Extract<StoryCard, { kind: K }>
@@ -105,6 +111,14 @@ function tallyBy(
   return tallies
 }
 
+const isWithoutRate = ({ expenses, canConvert }: YearStoryInput): boolean =>
+  expenses.some(({ currency }) => !canConvert(currency))
+
+function totalOf({ expenses, convert, canConvert }: YearStoryInput): number | null {
+  if (!expenses.some(({ currency }) => canConvert(currency))) return null
+  return expenses.reduce((sum, { amount, currency }) => sum + convert(amount, currency), 0)
+}
+
 function layersOf(input: YearStoryInput): StoryLayer[] {
   return [...tallyBy(input, ({ category_id }) => category_id).values()]
     .filter(({ total }) => total > 0)
@@ -133,7 +147,8 @@ function theRegular(input: YearStoryInput): CardOf<'regular'> | null {
   return { kind: 'regular', name: regular.newest.description!.trim(), count: regular.count }
 }
 
-function theBiggest({ expenses, convert }: YearStoryInput): CardOf<'biggest'> | null {
+function theBiggest(input: YearStoryInput): CardOf<'biggest'> | null {
+  const { expenses, convert } = input
   let biggest: { expense: YearExpense; amount: number } | null = null
   for (const expense of expenses) {
     const amount = convert(expense.amount, expense.currency)
@@ -142,8 +157,12 @@ function theBiggest({ expenses, convert }: YearStoryInput): CardOf<'biggest'> | 
   if (!biggest) return null
   const { description, category_name: category, date, amount, currency } = biggest.expense
   const name = description?.trim() ?? ''
-  return { kind: 'biggest', name, category, month: date.slice(0, 7), amount, currency }
+  const what = { name, category, month: date.slice(0, 7), amount, currency }
+  return { kind: 'biggest', ...what, withoutRate: isWithoutRate(input) }
 }
+
+const dayAfter = (date: string, days: number): string =>
+  new Date(Date.parse(date) + days * DAY_MS).toISOString()
 
 // Only between two expenses, because before the first one nobody may have logged any.
 function theQuietDays({ expenses }: YearStoryInput): CardOf<'quiet'> | null {
@@ -152,8 +171,8 @@ function theQuietDays({ expenses }: YearStoryInput): CardOf<'quiet'> | null {
   for (let index = 1; index < dates.length; index++) {
     const days = Math.round((Date.parse(dates[index]) - Date.parse(dates[index - 1])) / DAY_MS) - 1
     if (days < SHORTEST_QUIET || days <= (quiet?.days ?? 0)) continue
-    const firstDay = new Date(Date.parse(dates[index - 1]) + DAY_MS).toISOString()
-    quiet = { kind: 'quiet', days, month: firstDay.slice(0, 7) }
+    const [from, to] = [dayAfter(dates[index - 1], 1), dayAfter(dates[index], -1)]
+    quiet = { kind: 'quiet', days, from: from.slice(0, 7), to: to.slice(0, 7) }
   }
   return quiet
 }
@@ -169,12 +188,13 @@ function whatChanged(
     return change ? { name: change.name, difference: change.difference } : null
   }
   const [risen, sunk] = [most(1), most(-1)]
-  return risen || sunk ? { kind: 'changed', ...before, risen, sunk } : null
+  const withoutRate = comparison.unconverted.length > 0
+  return risen || sunk ? { kind: 'changed', ...before, risen, sunk, withoutRate } : null
 }
 
-function theSteady({ series, year }: YearStoryInput): CardOf<'steady'> | null {
+function theSteady({ series, year, through }: YearStoryInput): CardOf<'steady'> | null {
   const running = series
-    .filter(({ since }) => since <= `${year}-12-31`)
+    .filter(({ since }) => since <= (through ?? `${year}-12-31`))
     .sort((a, b) => a.since.localeCompare(b.since))
   return running.length === 0 ? null : { kind: 'steady', count: running.length, oldest: running[0] }
 }
@@ -194,9 +214,10 @@ function comparable(input: YearStoryInput): YearComparison | null {
 
 /** The cards of a year, or none when there is too little to tell. */
 export function tellYear(input: YearStoryInput): StoryCard[] {
-  const { year, through, expenses, before, convert } = input
+  const { year, through, expenses, before } = input
   if (expenses.length < FEWEST_EXPENSES) return []
   const layers = layersOf(input)
+  const withoutRate = isWithoutRate(input)
   const busiest = busiestMonth(input)
   const regular = theRegular(input)
   const quiet = theQuietDays(input)
@@ -214,7 +235,7 @@ export function tellYear(input: YearStoryInput): StoryCard[] {
       before: earlier && before && { ...earlier, count: before.expenses.length },
       busiest,
     },
-    layers.length > 1 ? { kind: 'stack', layers } : null,
+    layers.length > 1 ? { kind: 'stack', layers, withoutRate } : null,
     regular,
     theBiggest(input),
     quiet,
@@ -224,11 +245,12 @@ export function tellYear(input: YearStoryInput): StoryCard[] {
       kind: 'summary',
       year,
       count,
-      total: expenses.reduce((sum, { amount, currency }) => sum + convert(amount, currency), 0),
+      total: totalOf(input),
       busiest: busiest.month,
       layers,
       regular: regular?.count ?? null,
       quietDays: quiet?.days ?? null,
+      withoutRate,
     },
   ]
   return cards.filter((card) => card !== null)

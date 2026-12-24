@@ -141,7 +141,7 @@ export function cardText(card: StoryCard, shown: Shown, currency: string): CardT
 ### Task 7: Docs and checks
 
 - [x] `README.md`, `apps/web/public/ai-guide.md` and `CHANGELOG.md`.
-- [ ] All suites, types and Prettier.
-- [ ] A real browser: 375 px and desktop, a year of 400 expenses, a look at every card and every picture, open and hidden, with long names.
-- [ ] `/code-review`, and fixes in one pass.
+- [x] All suites, types and Prettier.
+- [x] A real browser: 375 px and desktop, a year of 400 expenses, a look at every card and every picture, open and hidden, with long names.
+- [x] `/code-review`, and fixes in one pass.
 - [ ] Ask before pushing, merging and releasing 1.21.0. Then the owner tries the share menu on their iPhone.

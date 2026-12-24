@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import { Route, Routes, useLocation } from 'react-router-dom'
+import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '@pancakemaker/ledger/queries'
 import { recordingContext, type DrawnText } from '../lib/year-story/test-canvas.js'
@@ -22,13 +22,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function spend(date: string, { route = 'personal', name = 'Corner Cafe' } = {}) {
+async function spend(
+  date: string,
+  { route = 'personal', name = 'Corner Cafe', currency = 'USD', category = 0 } = {},
+) {
   const { db, state } = getTestDb()
   const routeId = route === 'personal' ? state.personalRouteId : state.businessRouteId
   const [panel] = await getPanelsByRoute(db, routeId)
-  const [category] = await getCategoriesByRoute(db, routeId)
-  const place = { panelId: panel.id, categoryId: category.id }
-  await createExpense(db, { ...place, amount: 1000, currency: 'USD', date, description: name })
+  const categories = await getCategoriesByRoute(db, routeId)
+  const place = { panelId: panel.id, categoryId: categories[category].id }
+  await createExpense(db, { ...place, amount: 1000, currency, date, description: name })
 }
 
 async function spendEachMonth(year: string, options = {}): Promise<void> {
@@ -49,7 +52,7 @@ function show(address = '/year/2025/pancakes'): void {
       <Routes>
         <Route path="/year/:year/pancakes" element={<YearInPancakes />} />
         <Route path="/year/:year" element={<YearView />} />
-        <Route path="/year" element={<p>Some year</p>} />
+        <Route path="/year" element={<Link to="/year/2025/pancakes">Look back</Link>} />
       </Routes>
     </>,
     address,
@@ -131,6 +134,24 @@ describe('moving through the cards', () => {
     expect(screen.getByText('3 of 6')).toBeInTheDocument()
   })
 
+  it.each([
+    [-200, '1 of 6'],
+    [1700, '6 of 6'],
+  ])('stays on a card when it is pulled past the end, to %s', async (left, place) => {
+    // #given
+    show()
+    await first()
+    const cards = screen.getByTestId('cards')
+    Object.defineProperty(cards, 'clientWidth', { value: 300 })
+    Object.defineProperty(cards, 'scrollLeft', { value: left })
+
+    // #when
+    fireEvent.scroll(cards)
+
+    // #then
+    expect(screen.getByText(place)).toBeInTheDocument()
+  })
+
   it('isn’t thrown back by the scrolling that Next starts', async () => {
     // #given
     show()
@@ -210,6 +231,34 @@ describe('sharing a card', () => {
   })
 })
 
+describe('when the exchange rates come later', () => {
+  it('stays on the open card, also while it is being shared', async () => {
+    // #given
+    let answer = (_response: Response): void => undefined
+    const rates = new Promise<Response>((resolve) => (answer = resolve))
+    vi.spyOn(globalThis, 'fetch').mockReturnValue(rates)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(() => undefined)
+    await spendEachMonth('2025', { currency: 'EUR' })
+    await spend('2025-03-01', { currency: 'EUR', category: 1 })
+    show()
+    await screen.findByText('1 of 5')
+    const cards = screen.getByTestId('cards')
+    Object.defineProperty(cards, 'clientWidth', { value: 300 })
+    press('Next')
+    press('Next')
+    press('Share this card')
+    expect(screen.getByText('One name came back 13 times.')).toBeInTheDocument()
+
+    // #when
+    answer(Response.json({ base: 'USD', date: '2026-12-24', rates: { EUR: 0.8 } }))
+
+    // #then
+    expect(await screen.findByText('4 of 7')).toBeInTheDocument()
+    expect(screen.getByText('One name came back 13 times.')).toBeInTheDocument()
+    expect(cards.scrollLeft).toBe(900)
+  })
+})
+
 describe('the way in and out', () => {
   beforeEach(async () => {
     await spendEachMonth('2025', { route: 'business' })
@@ -230,6 +279,26 @@ describe('the way in and out', () => {
     expect(screen.getByTestId('address')).toHaveTextContent(
       '/year/2025?scope=business&month=2025-06',
     )
+  })
+
+  it('leads back to any other page it was opened from', async () => {
+    // #given
+    show('/year')
+    fireEvent.click(screen.getByRole('link', { name: 'Look back' }))
+    await screen.findByText(/^1 of/)
+
+    // #when
+    fireEvent.click(screen.getByRole('link', { name: 'Close' }))
+
+    // #then
+    expect(screen.getByTestId('address')).toHaveTextContent(/^\/year$/)
+  })
+
+  it('leads to the Yearly review when it was the first page', async () => {
+    show('/year/2025/pancakes?scope=business')
+    await first()
+    fireEvent.click(screen.getByRole('link', { name: 'Close' }))
+    expect(screen.getByTestId('address')).toHaveTextContent('/year/2025?scope=business')
   })
 
   it('counts only the chosen scope', async () => {
@@ -270,7 +339,7 @@ describe('without a story', () => {
 
   it.each(['x', '2025-01', '9999'])('leaves for the Yearly review from the year %s', (year) => {
     show(`/year/${year}/pancakes`)
-    expect(screen.getByText('Some year')).toBeInTheDocument()
+    expect(screen.getByText('Look back')).toBeInTheDocument()
   })
 
   it('says when it couldn’t be loaded', async () => {

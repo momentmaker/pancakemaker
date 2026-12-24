@@ -19,6 +19,7 @@ const summary: StoryCard = {
   layers: LAYERS,
   regular: 41,
   quietDays: 9,
+  withoutRate: false,
 }
 
 const show = (card: StoryCard, view: CardView): string[] => {
@@ -53,7 +54,7 @@ describe('cardText', () => {
     ],
     [
       'the stack',
-      { kind: 'stack', layers: LAYERS },
+      { kind: 'stack', layers: LAYERS, withoutRate: false },
       ['Your stack', 'Travel $900.00', 'Meals $300.00'],
       ['My stack', 'Travel', 'Meals'],
     ],
@@ -72,13 +73,14 @@ describe('cardText', () => {
         month: '2026-06',
         amount: 90000,
         currency: 'USD',
+        withoutRate: false,
       },
       ['Your biggest pancake', 'Example Hotel', '$900.00', 'It landed in June, in Travel.'],
       ['My biggest pancake', 'It landed in June, in Travel.'],
     ],
     [
       'the quiet griddle',
-      { kind: 'quiet', days: 9, month: '2026-03' },
+      { kind: 'quiet', days: 9, from: '2026-03', to: '2026-03' },
       ['The quiet griddle', '9 days without a single pancake', 'That was in March.'],
       ['The quiet griddle', '9 days without a single pancake', 'That was in March.'],
     ],
@@ -90,6 +92,7 @@ describe('cardText', () => {
         through: null,
         risen: { name: 'Travel', difference: 60000 },
         sunk: { name: 'Meals', difference: -20000 },
+        withoutRate: false,
       },
       [
         'Risen and sunk',
@@ -149,11 +152,33 @@ describe('cardText', () => {
         through: null,
         risen: { name: 'Travel', difference: 1 },
         sunk: null,
+        withoutRate: false,
       },
       'Travel rose the most',
     ],
   ])('fits %s', (_what, card, line) => {
     expect(cardText(card, HIDDEN).lines).toContain(line)
+  })
+
+  it('names both months of a quiet stretch over the end of one', () => {
+    const quiet = { kind: 'quiet', days: 38, from: '2026-01', to: '2026-03' } as const
+    expect(cardText(quiet, HIDDEN).lines).toContain('That was from January to March.')
+  })
+
+  it.each<[string, StoryCard, CardView, boolean]>([
+    ['the stack', { kind: 'stack', layers: LAYERS, withoutRate: true }, HIDDEN, true],
+    ['the total', { ...summary, withoutRate: true }, OPEN, true],
+    ['the thickest layer', { ...summary, withoutRate: true }, HIDDEN, true],
+    ['a summary without either', { ...summary, layers: [], withoutRate: true }, HIDDEN, false],
+  ])('says for %s when amounts are missing: %#', (_what, card, view, says) => {
+    expect(cardText(card, view).lines.includes('Without amounts that have no exchange rate')).toBe(
+      says,
+    )
+  })
+
+  it('has no total when no amount could be converted', () => {
+    const { lines } = cardText({ ...summary, total: null, withoutRate: true }, OPEN)
+    expect(lines.join()).not.toMatch(/in all|\$/)
   })
 
   it('says up to which day the year before counts', () => {
@@ -166,13 +191,20 @@ describe('cardText', () => {
       busiest: { month: '2026-08', count: 55 },
     } as const
     const risen = { name: 'Travel', difference: 1 }
-    const changed = { kind: 'changed', year: '2025', through, risen, sunk: null } as const
+    const year = { year: '2025', through, withoutRate: false }
+    const changed = { kind: 'changed', ...year, risen, sunk: null } as const
     expect(cardText(flipped, HIDDEN).lines).toContain('By December 24, 2025, it was 196.')
     expect(cardText(changed, HIDDEN).lines).toContain('Compared with 2025, up to December 24')
   })
 
   it('says the place of a biggest one without a name', () => {
-    const card = { kind: 'biggest', name: '', category: 'Travel', month: '2026-06' } as const
+    const card = {
+      kind: 'biggest',
+      name: '',
+      category: 'Travel',
+      month: '2026-06',
+      withoutRate: false,
+    } as const
     expect(cardText({ ...card, amount: 100, currency: 'USD' }, OPEN).lines).toEqual([
       '$1.00',
       'It landed in June, in Travel.',
@@ -194,7 +226,11 @@ const SECRETS: Record<StoryCard['kind'], StoryCard> = {
     before: null,
     busiest: { month: '2026-08', count: 3 },
   },
-  stack: { kind: 'stack', layers: [{ name: 'Travel', color: '#fff', amount: 987654 }] },
+  stack: {
+    kind: 'stack',
+    layers: [{ name: 'Travel', color: '#fff', amount: 987654 }],
+    withoutRate: true,
+  },
   regular: { kind: 'regular', name: 'SECRET-NAME', count: 5 },
   biggest: {
     kind: 'biggest',
@@ -203,14 +239,16 @@ const SECRETS: Record<StoryCard['kind'], StoryCard> = {
     month: '2026-06',
     amount: 987654,
     currency: 'USD',
+    withoutRate: true,
   },
-  quiet: { kind: 'quiet', days: 9, month: '2026-03' },
+  quiet: { kind: 'quiet', days: 9, from: '2026-03', to: '2026-03' },
   changed: {
     kind: 'changed',
     year: '2025',
     through: null,
     risen: { name: 'Travel', difference: 987654 },
     sunk: { name: 'Meals', difference: -987654 },
+    withoutRate: true,
   },
   steady: { kind: 'steady', count: 2, oldest: { name: 'SECRET-NAME', since: '2021-03-04' } },
   summary: {
@@ -223,7 +261,7 @@ const SECRETS: Record<StoryCard['kind'], StoryCard> = {
 describe('the words of a card', () => {
   it('shorten a name, so that the amount after it still fits', () => {
     const layers = [{ name: 'Long '.repeat(100), color: '#fff', amount: 90000 }]
-    const [line] = cardText({ kind: 'stack', layers }, OPEN).lines
+    const [line] = cardText({ kind: 'stack', layers, withoutRate: false }, OPEN).lines
     expect(line).toMatch(/^Long Long .*… \$900\.00$/)
     expect(line.length).toBeLessThanOrEqual(50)
   })
