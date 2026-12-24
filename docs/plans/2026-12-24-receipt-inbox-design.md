@@ -64,7 +64,7 @@ In order:
 1. **Every attached PDF and picture.** The type comes from the file's content, not its name. JPEG, PNG, WebP and HEIC pictures work.
 2. **The email itself,** only if step 1 found nothing.
 
-Pictures inside the layout of an email, such as logos, belong to the email and aren't receipts. If the email is saved as a PDF, they are in it. An attached picture smaller than 300 by 300 pixels is skipped too, because it's probably a logo from a signature. A long, narrow receipt isn't.
+Pictures inside the layout of an email, such as logos, belong to the email and aren't receipts. If the email is saved as a PDF, they are in it. A HEIC picture is always a receipt of its own, because it's a photo and the browser that makes the PDF can't show it. An attached picture smaller than 300 by 300 pixels is skipped too, because it's probably a logo from a signature. A long, narrow receipt isn't.
 
 Other files, such as calendar entries or Word files, are ignored.
 
@@ -100,13 +100,13 @@ A connected AI sees emailed receipts in the tray and can put them on expenses, a
 
 ## Limits
 
-| What                               | Limit                                                  |
-| ---------------------------------- | ------------------------------------------------------ |
-| One email                          | 25 MB, set by Cloudflare                               |
-| Files from one email               | 20                                                     |
-| Emails from one person             | 50 in 24 hours                                         |
-| Emails made into PDFs, all persons | 300 a day, about the paid plan's 10 free hours a month |
-| Storage                            | The person's normal limit                              |
+| What                               | Limit                                                        |
+| ---------------------------------- | ------------------------------------------------------------ |
+| One email                          | 25 MB, set by Cloudflare                                     |
+| Files from one email               | 20                                                           |
+| Emails from one person             | 50 in 24 hours                                               |
+| Emails made into PDFs, all persons | 300 tries a day, about the paid plan's 10 free hours a month |
+| Storage                            | The person's normal limit                                    |
 
 ## When something fails
 
@@ -130,7 +130,7 @@ A mail service may deliver an email again if it isn't sure that it arrived, and 
 - While one copy is being worked on, another is refused for now. After 10 minutes the work counts as given up.
 - The IDs of the receipts are made from the ID of the email and the content of the file, so a second try finishes the first one and adds nothing twice.
 
-The table also gives the count for the daily limit. It holds the ID, the account and the times, not the sender, subject or content. The daily clean-up erases rows after 30 days.
+The table also gives the count for the daily limit. It holds the ID, the account, the times and whether the email was over the limit, not the sender, subject or content. The daily clean-up erases rows after 30 days.
 
 ## Privacy
 
@@ -169,9 +169,9 @@ Other ways that were considered:
 
 Each step that changes the Cloudflare account or the domain needs the owner's OK at that time.
 
-1. **A trial** on a temporary Worker, deleted afterwards, answers what can't be tested locally: HEIC photos, the PDF of a real layout, that nothing is loaded from the internet, names in other scripts, and whether the deploy token needs more permissions.
+1. **A trial** on a temporary Worker, deleted afterwards, answers what can't be tested locally: HEIC photos, the PDF of a real layout, that nothing is loaded from the internet, names in other scripts, and whether the largest emails fit in memory.
 2. **A newer compatibility date** for the Worker, from 2025-02-01 to at least 2026-03-24, which Browser Run needs, with a newer Wrangler. This changes how the whole Worker runs, so it's a change of its own, released and checked before the inbox.
-3. **The release** with `INBOX_ADDRESS` not set. Nothing shows in the app.
+3. **The release** with `INBOX_ADDRESS` not set. Nothing shows in the app. If the deploy token may not use Images or Browser Run, the deploy is refused and changes nothing. Then the owner adds the permission and it runs again.
 4. **Email for the domain.** Cloudflare adds MX, SPF and DKIM records to `pancakemaker.com`, which has no MX or SPF record today. Sign-in emails use records of their own under `send.` and `resend._domainkey.`, so they shouldn't be affected. One is sent and checked right after.
 5. **Two rules** that send `receipts@` and `receipt@` to the Worker. Mail to any other address of the domain is refused. It can't be delivered today either.
 6. **Real emails** from the owner's phone.
@@ -179,7 +179,7 @@ Each step that changes the Cloudflare account or the domain needs the owner's OK
 
 To turn it off, the two rules are switched off. Nothing else depends on them.
 
-Receiving emails is free. Pictures cost nothing up to 5,000 a month, then $0.50 per 1,000. PDFs are included up to 10 browser hours a month, then $0.09 an hour.
+Receiving emails is free. Pictures cost nothing up to 5,000 conversions a month, with one to three for each picture. After that, Cloudflare refuses them until the next month, unless the account has the paid Images plan at $0.50 per 1,000. An email with a picture is then refused for now, like any other failure. PDFs are included up to 10 browser hours a month, then $0.09 an hour.
 
 ## Testing
 
