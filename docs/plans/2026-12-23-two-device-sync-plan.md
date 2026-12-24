@@ -34,6 +34,8 @@ These causes come from reading the code. Confirm them.
 - Undoing a stop brings the charges back on every device.
 - When expenses were moved out of a deleted category or panel, a charge that another device added or changed goes where they went. When they were deleted, it is gone everywhere.
 
+**Outcome:** Bug 1 is fixed. Bug 2 happens less often but isn't gone: in rare cases a charge that one device adds or changes still shows on one device only, when another deletes a category or panel of its series before they sync. Two fixes were built and taken out. The first made devices disagree more often with ones on 1.14.0. In the second, devices wrote deletes on their own, which could delete a series again after someone restored it from a backup. The random test names what is left as a known difference.
+
 - [ ] **Step 1:** Remove the exclusions for cases 1 and 2 from the random test (`syncAll` around them in `test-random-steps.ts`, `hasSeries`). Run a few thousand seeds, split over processes, and record how many differ. Group the failures by cause.
 - [ ] **Step 2:** For each cause, write a small failing test in `apps/web/src/sync/two-device-recurring.test.ts` or `two-device-deletes.test.ts`.
 - [ ] **Step 3:** Fix one cause at a time.
@@ -45,6 +47,8 @@ These causes come from reading the code. Confirm them.
 **The bug:** A receipt is added to an expense, or linked to it, while another device that hasn't synced deletes that expense, or the category or panel it is in. The receipt stays attached to something nobody can open.
 
 **What should happen:** The receipt goes to Receipts to review on every device. That includes a file that arrives on the server for an AI's batch. An expense's own receipts still go and come back with it, on Undo too. A receipt of a recurring charge that a device simply hasn't generated yet stays where it is.
+
+**Outcome:** Every device works out from its own rows that a receipt whose expense is gone belongs in Receipts to review, and sends nothing. The receipt is back on its expense when the expense comes back. Receipts lost in 1.14.0 show after the update. Still open: a receipt that someone moves from review to another expense is deleted when a device that hadn't synced deletes the first expense too.
 
 - [ ] **Step 1:** Write failing two-device tests: deleted expense; expense deleted with its category and with its panel; a charge of a series; both orders of syncing; Undo of the delete afterwards; the receipt was there before the delete (goes with it, as today); the same entries on one page and on many.
 - [ ] **Step 2:** Fix it in one place that every device runs after applying entries. Two devices that both notice must end the same.
