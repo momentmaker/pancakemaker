@@ -23,6 +23,7 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 
 - **Pancake Stack and spending pace.** Tap a layer to see its share of spending, compare it with the previous month, or open the expenses behind it. Spending pace compares the current month with your usual month.
 - **Monthly and yearly reviews.** See which categories changed, open the transactions behind those changes, and compare recurring and one-off spending. Yearly Review compares any two years and shows why each category changed, which recurring charges cost more, and what the next year already costs. It includes a daily activity calendar and links back to each month.
+- **Year in pancakes.** Look back at a year in a few playful cards, and share one as a picture. It leaves out amounts and the names of expenses unless you switch them on.
 - **Purchase satisfaction and cost per use.** Open an expense and answer **Would you buy it again?** with **Yes**, **Maybe**, or **No**. Category views show how much spending you reviewed and let you filter by answer. You can also enter planned and actual use counts or tap **+1** to update the cost per use.
 - **Lenses and trip recaps.** Add a tag like `+japan-trip` to track related expenses across categories and months. Share a Lens recap as text or download it as a PNG.
 

@@ -166,9 +166,11 @@ describe('moving through the cards', () => {
   it('draws every card with its names and amounts', async () => {
     show()
     await first()
-    const texts = drawn.map(({ text }) => text)
-    expect(texts).toContain('Corner Cafe')
-    expect(texts).toContain('$10.00')
+    await waitFor(() => {
+      const texts = drawn.map(({ text }) => text)
+      expect(texts).toContain('Corner Cafe')
+      expect(texts).toContain('$10.00')
+    })
   })
 })
 

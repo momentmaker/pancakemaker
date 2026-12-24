@@ -1,6 +1,6 @@
 # Year in Pancakes Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A short, playful look back at a year, with pictures that are safe to share.
 
@@ -82,8 +82,8 @@ export async function getRunningSeries(
 ): Promise<{ name: string; since: string }[]>
 ```
 
-- [ ] Tests, one each: every card with what it says, and every reason to leave one out. Two months or names with the same count give the earlier month and the larger total. The year before only when no route is left out. The running year has the date it goes to. An expense without a rate counts, but is never the biggest.
-- [ ] Implement, run, commit: `feat: find what to say about a year`.
+- [x] Tests, one each: every card with what it says, and every reason to leave one out. Two months or names with the same count give the earlier month and the larger total. The year before only when no route is left out. The running year has the date it goes to. An expense without a rate counts, but is never the biggest.
+- [x] Implement, run, commit: `feat: find what to say about a year`.
 
 ### Task 2: The words
 
@@ -103,44 +103,44 @@ export interface CardText {
 export function cardText(card: StoryCard, shown: Shown, currency: string): CardText
 ```
 
-- [ ] Tests: each card, open and hidden. "I flipped 312 pancakes" in the picture and "You flipped" on the page. One pancake, one day and one charge in the singular.
-- [ ] One test over all cards with the name `SECRET-NAME` and amounts of `987654`: with both off, neither is in any text.
-- [ ] Implement, run, commit: `feat: tell a year in pancakes`.
+- [x] Tests: each card, open and hidden. "I flipped 312 pancakes" in the picture and "You flipped" on the page. One pancake, one day and one charge in the singular.
+- [x] One test over all cards with the name `SECRET-NAME` and amounts of `987654`: with both off, neither is in any text.
+- [x] Implement, run, commit: `feat: tell a year in pancakes`.
 
 ### Task 3: The drawing
 
 **Files:** Create `lib/wrap-text.ts` and `lib/year-story/draw-card.ts` with tests. Modify `lib/lens-recap.ts`.
 
-- [ ] Move the line breaking of the lens recap to `wrapText`, unchanged for the recap. Tests: long words, emoji that belong together, and a last line that ends in "…".
-- [ ] Draw on 1080 × 1920: a dark background, the title, the lines and the pancakes. The stack takes the colors of the categories, with 5 layers at most and the thickness by share. A small "pancakemaker.com" at the bottom.
-- [ ] Tests with a recorded canvas: all text stays inside the margins, also with a name of 500 characters, and nothing that `cardText` leaves out is drawn.
-- [ ] Implement, run, commit: `feat: draw the cards of a year`.
+- [x] Move the line breaking of the lens recap to `wrapText`, unchanged for the recap. Tests: long words, emoji that belong together, and a last line that ends in "…".
+- [x] Draw on 1080 × 1920: a dark background, the title, the lines and the pancakes. The stack takes the colors of the categories, with 5 layers at most and the thickness by share. A small "pancakemaker.com" at the bottom.
+- [x] Tests with a recorded canvas: all text stays inside the margins, also with a name of 500 characters, and nothing that `cardText` leaves out is drawn.
+- [x] Implement, run, commit: `feat: draw the cards of a year`.
 
 ### Task 4: The page
 
 **Files:** Create `hooks/useYearStory.ts`, `components/StoryCard.tsx`, `views/YearInPancakes.tsx` and tests. Modify `App.tsx`, `views/YearView.tsx`.
 
-- [ ] Tests: Next, Back, arrow keys and dots. The first and last card have no Back and no Next. The text for a screen reader has the place. Close goes back to the Yearly review with the same scope. Too few expenses, a year that isn't one, and a failed load.
-- [ ] Cards sit side by side and snap when swiped. With reduced motion they change at once.
-- [ ] Implement, run, commit: `feat: swipe through a year in pancakes`.
+- [x] Tests: Next, Back, arrow keys and dots. The first and last card have no Back and no Next. The text for a screen reader has the place. Close goes back to the Yearly review with the same scope. Too few expenses, a year that isn't one, and a failed load.
+- [x] Cards sit side by side and snap when swiped. With reduced motion they change at once.
+- [x] Implement, run, commit: `feat: swipe through a year in pancakes`.
 
 ### Task 5: Sharing
 
 **Files:** Create `components/ShareCardDialog.tsx` and its test.
 
-- [ ] Tests: both switches start off, and change the preview. Share gets a PNG with a neutral file name, and nothing else. It stays disabled until the picture is ready. A canceled menu is no error. Without a menu for pictures it's Download. After two quick changes, the last one wins.
-- [ ] Implement, run, commit: `feat: share a card without amounts or names`.
+- [x] Tests: both switches start off, and change the preview. Share gets a PNG with a neutral file name, and nothing else. It stays disabled until the picture is ready. A canceled menu is no error. Without a menu for pictures it's Download. After two quick changes, the last one wins.
+- [x] Implement, run, commit: `feat: share a card without amounts or names`.
 
 ### Task 6: The way there
 
 **Files:** Create `components/PancakesCard.tsx` and its test. Modify `lib/year-notes.ts`, `lib/closing-year.ts`, `views/Dashboard.tsx`, the command palette and tests.
 
-- [ ] Tests: December 15 to January 31 with the right year, at least 10 expenses, Hide, and neither card nor link in the demo.
-- [ ] Implement, run, commit: `feat: lead to the year in pancakes`.
+- [x] Tests: December 15 to January 31 with the right year, at least 10 expenses, Hide, and neither card nor link in the demo.
+- [x] Implement, run, commit: `feat: lead to the year in pancakes`.
 
 ### Task 7: Docs and checks
 
-- [ ] `README.md`, `apps/web/public/ai-guide.md` and `CHANGELOG.md`.
+- [x] `README.md`, `apps/web/public/ai-guide.md` and `CHANGELOG.md`.
 - [ ] All suites, types and Prettier.
 - [ ] A real browser: 375 px and desktop, a year of 400 expenses, a look at every card and every picture, open and hidden, with long names.
 - [ ] `/code-review`, and fixes in one pass.
