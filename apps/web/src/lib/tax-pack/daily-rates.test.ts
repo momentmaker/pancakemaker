@@ -151,11 +151,12 @@ describe('findRate', () => {
   it.each([
     ['the day itself', 'JPY', '2026-03-02', { rate: 157.45, date: '2026-03-02' }],
     ['Friday’s on a Sunday', 'JPY', '2026-03-01', { rate: 156.1, date: '2026-02-27' }],
-    ['the newest after it', 'EUR', '2026-12-31', { rate: 0.87, date: '2026-03-03' }],
-    ['the last day that has it', 'JPY', '2026-03-03', { rate: 157.45, date: '2026-03-02' }],
+    ['the newest for a date after today', 'EUR', '2026-12-31', { rate: 0.87, date: '2026-03-03' }],
     ['nothing before the first', 'EUR', '2026-02-26', null],
     ['nothing for a currency without rates', 'TWD', '2026-03-02', null],
+    ['a rate that is 10 days old', 'JPY', '2026-03-12', { rate: 157.45, date: '2026-03-02' }],
+    ['nothing once a currency has had no rates for longer', 'JPY', '2026-03-13', null],
   ])('uses %s', (_name, currency, date, expected) => {
-    expect(findRate(rates, currency, date)).toEqual(expected)
+    expect(findRate(rates, currency, date, '2026-03-13')).toEqual(expected)
   })
 })

@@ -83,6 +83,18 @@ describe('receiptPath', () => {
     ])
   })
 
+  it.each([
+    ['straße', 'STRASSE'],
+    ['ﬁsh', 'fish'],
+  ])('numbers %s and %s, which are one name on a Mac', (first, second) => {
+    // #given
+    const taken = new Set<string>()
+    pathOf({ title: first }, taken)
+
+    // #then
+    expect(pathOf({ title: second }, taken)).toContain('(2)')
+  })
+
   it('numbers clashes across folders that differ only by capitals', () => {
     // #given
     const taken = new Set<string>()

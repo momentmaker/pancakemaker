@@ -50,9 +50,10 @@ export function useTaxPack(): TaxPackMaker {
       fileAccess: async (): Promise<FileAccess> => {
         if (!getStoredToken()) return 'signed-out'
         if (receipts) return 'ok'
-        // The settings may still be loading. Only a 404 means that there are no receipts.
+        // The settings may still be loading, so ask. Without an answer, try the downloads.
         const config = await getReceiptsConfig()
-        return !config.success && config.status === 404 ? 'not-set-up' : 'ok'
+        const storesReceipts = config.success ? config.data.receipts : config.status !== 404
+        return storesReceipts ? 'ok' : 'not-set-up'
       },
       signal: controller.signal,
       show: setStep,

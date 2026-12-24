@@ -345,19 +345,27 @@ describe('Tax Pack', () => {
   it.each([
     { access: 'signed-out', when: 'signed out', token: null, receipts: {}, answer: 404 },
     { access: 'ok', when: 'receipts are set up', receipts: { signedIn: true, waiting: [] } },
-    { access: 'not-set-up', when: 'the server has no receipts', receipts: null, answer: 404 },
+    { access: 'not-set-up', when: 'the server is too old', receipts: null, answer: 404 },
+    { access: 'not-set-up', when: 'the server has no storage', receipts: null, stores: false },
+    { access: 'ok', when: 'the settings weren’t loaded yet', receipts: null, stores: true },
     { access: 'ok', when: 'the server couldn’t be asked', receipts: null, answer: 500 },
-  ])('has file access “$access” when $when', async ({ access, token, receipts, answer }) => {
-    // #given
-    vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    vi.spyOn(globalThis, 'fetch').mockImplementation(
-      async () => new Response('{}', { status: answer ?? 500 }),
-    )
-    if (token !== null) storeToken('test-token')
+  ])(
+    'has file access “$access” when $when',
+    async ({ access, token, receipts, answer, stores }) => {
+      // #given
+      vi.spyOn(console, 'log').mockImplementation(() => undefined)
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ receipts: stores }), {
+            status: answer ?? (stores === undefined ? 500 : 200),
+          }),
+      )
+      if (token !== null) storeToken('test-token')
 
-    // #then
-    expect(await start(receipts).run.fileAccess()).toBe(access)
-  })
+      // #then
+      expect(await start(receipts).run.fileAccess()).toBe(access)
+    },
+  )
 
   it('is focused when the command palette opens it', async () => {
     // #given

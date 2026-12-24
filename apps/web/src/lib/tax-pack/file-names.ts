@@ -28,7 +28,10 @@ function safeName(text: string): string {
   return RESERVED_ON_WINDOWS.test(name) ? `_${name}` : name
 }
 
-/** `taken` holds the paths given out before, and gets this one. */
+// To macOS, names are also the same when one has ß for ss or ﬁ for fi.
+const foldCase = (path: string): string => path.toUpperCase().toLowerCase()
+
+/** `taken` holds the paths given out before, in one case, and gets this one. */
 export function receiptPath(
   receipt: {
     category: string
@@ -49,8 +52,8 @@ export function receiptPath(
   const extension = EXTENSIONS[receipt.contentType]
 
   let candidate = `${path}.${extension}`
-  for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${path} (${n}).${extension}`
-  taken.add(candidate.toLowerCase())
+  for (let n = 2; taken.has(foldCase(candidate)); n++) candidate = `${path} (${n}).${extension}`
+  taken.add(foldCase(candidate))
   return candidate
 }
 

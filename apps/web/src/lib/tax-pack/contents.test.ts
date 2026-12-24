@@ -172,6 +172,23 @@ describe('describeTaxPack', () => {
     expect(testPack([hotel], { range, today: '2026-07-01' }).period).toEqual({ from, to })
   })
 
+  it('keeps only letters, digits and dashes in dates and currency codes', () => {
+    // #given
+    const expense = testExpense({
+      date: '../../../up<style>',
+      currency: 'X\n# Do',
+      receipts: [testReceipt('r1')],
+    })
+
+    // #when
+    const pack = testPack([expense], { homeCurrency: 'U<b>', range: {} })
+
+    // #then
+    expect(pack.expenses[0]).toMatchObject({ date: 'upstyle', currency: 'XDo' })
+    expect(pack.files[0].path).toBe('receipts/Meals/upstyle Corner Cafe 45.50 XDo.pdf')
+    expect([pack.homeCurrency, pack.period.from]).toEqual(['Ub', 'upstyle'])
+  })
+
   it('covers an expense dated later than today', () => {
     // #given
     const later = testExpense({ date: '2026-08-15' })

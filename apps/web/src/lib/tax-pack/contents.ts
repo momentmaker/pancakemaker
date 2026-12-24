@@ -57,6 +57,9 @@ export interface TaxPackInput {
   today: string
 }
 
+// Dates and currency codes from a backup or another device could hold any text.
+const plain = (text: string): string => text.replace(/[^\w-]/g, '').slice(0, 10)
+
 function addUp(expenses: PackExpense[]): PackTotals {
   let home = 0
   const unconverted = new Map<string, number>()
@@ -84,7 +87,10 @@ function groupBy(expenses: PackExpense[], nameOf: (expense: PackExpense) => stri
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-function coveredPeriod({ expenses, range, today }: TaxPackInput): { from: string; to: string } {
+function coveredPeriod(
+  expenses: PackExpense[],
+  { range, today }: TaxPackInput,
+): { from: string; to: string } {
   const last = expenses[expenses.length - 1]?.date ?? today
   return {
     from: range.from || (expenses[0]?.date ?? today),
@@ -93,16 +99,19 @@ function coveredPeriod({ expenses, range, today }: TaxPackInput): { from: string
 }
 
 export function describeTaxPack(input: TaxPackInput): TaxPackContents {
-  const { homeCurrency, rates, missingFiles } = input
+  const { rates, missingFiles, today } = input
+  const homeCurrency = plain(input.homeCurrency)
   const taken = new Set<string>()
   const files: TaxPackContents['files'] = []
 
   const expenses = input.expenses.map((expense): PackExpense => {
-    const { date, amount, currency, category, receipts } = expense
+    const { amount, category, receipts } = expense
+    const date = plain(expense.date)
+    const currency = plain(expense.currency)
     const title =
       expense.description.trim() || receipts.find(({ vendor }) => vendor)?.vendor || category
     const isHome = currency === homeCurrency
-    const rate = isHome ? null : findRate(rates, currency, date)
+    const rate = isHome ? null : findRate(rates, currency, date, today)
     const converted = rate && Math.round(amount / rate.rate)
     const homeAmount = isHome ? amount : converted
 
@@ -138,14 +147,14 @@ export function describeTaxPack(input: TaxPackInput): TaxPackContents {
     }
   })
 
-  const period = coveredPeriod(input)
+  const period = coveredPeriod(expenses, input)
   const listed = input.expenses.reduce((total, { receipts }) => total + receipts.length, 0)
   const countNote = (note: PackNote): number =>
     expenses.filter(({ notes }) => notes.includes(note)).length
   return {
     fileName: packFileName(period),
     period,
-    madeOn: input.today,
+    madeOn: today,
     homeCurrency,
     expenses,
     files,

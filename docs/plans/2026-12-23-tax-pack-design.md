@@ -106,6 +106,7 @@ Totals are in the home currency from Settings. Each other expense is converted a
 The rules:
 
 - A day without a rate uses the last working day before it. A date after the newest rate uses the newest.
+- A rate more than 10 days old isn't used. Rates of a currency can end, as those of the Bulgarian lev did when 2025 ended, and an old one would give a wrong total without a warning.
 - The request asks from the home currency, so that one request covers every other currency.
 - It starts some days before the first date, or before today if that is earlier. The service answers a range without any rate yet with the same 404 as an unknown currency.
 - Each expense is rounded to the cent, and totals add up the rounded amounts. So the CSV adds up to exactly what the summary shows.
