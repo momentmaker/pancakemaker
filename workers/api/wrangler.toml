@@ -1,6 +1,6 @@
 name = "pancakemaker-api"
 main = "src/worker.ts"
-compatibility_date = "2025-02-01"
+compatibility_date = "2026-03-24"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public", "enhanced_error_serialization"]
 
 [vars]
