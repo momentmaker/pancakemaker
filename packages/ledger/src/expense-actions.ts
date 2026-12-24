@@ -297,22 +297,38 @@ export async function removeRecurringSeries(
             throw new ExpenseEditError('The recurring series changed before Undo could restore it.')
           }
         }
-        const restored = await undoStopRecurring(tx, stopped)
-        await restoreReceiptsWithExpenses(
-          tx,
-          userId,
-          restored.restoredIds,
-          stopped.original.updated_at,
-        )
-        await logSeriesEnd(tx, userId, restored.original)
-        for (const id of restored.restoredIds)
-          await logSyncEntry(tx, userId, 'expenses', id, 'update', {
-            id,
-            deleted_at: null,
-            updated_at: restored.original.updated_at,
-          })
+        await resumeSeries(tx, userId, stopped)
       }),
   }
+}
+
+/** Lets a stopped series go on, with the charges that its stop took away. */
+export async function resumeSeries(
+  tx: Database,
+  userId: string,
+  stopped: StopRecurringResult,
+): Promise<void> {
+  const { original, restoredIds } = await undoStopRecurring(tx, stopped)
+  await restoreReceiptsWithExpenses(tx, userId, restoredIds, stopped.original.updated_at)
+  await logSeriesEnd(tx, userId, original)
+  for (const id of restoredIds) {
+    await logSyncEntry(tx, userId, 'expenses', id, 'update', {
+      id,
+      deleted_at: null,
+      updated_at: original.updated_at,
+    })
+  }
+}
+
+/** Ends a series, given its first charge, on the date of the last charge to keep. */
+export async function endSeries(
+  tx: Database,
+  userId: string,
+  id: string,
+  lastDate: string,
+): Promise<void> {
+  const saved = await updateExpense(tx, id, { recurrenceEndDate: lastDate })
+  await logSeriesEnd(tx, userId, saved!)
 }
 
 /** The first charge of a series that still runs, found from any of its charges. */
@@ -352,7 +368,8 @@ interface MovedSeries {
   previousDay: number | null
 }
 
-async function saveRecurrenceDay(
+/** Moves a series, given its first charge. Without a day, it repeats on the day of that charge. */
+export async function saveRecurrenceDay(
   tx: Database,
   userId: string,
   id: string,

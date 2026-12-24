@@ -56,6 +56,7 @@ function editLedger(env: AiBindings, person: Person, connectionId: string): Edit
     addExpenses: (items, options) => copy.addExpenses(person, connectionId, items, options),
     updateExpenses: (items, options) => copy.updateExpenses(person, connectionId, items, options),
     deleteExpenses: (items, options) => copy.deleteExpenses(person, connectionId, items, options),
+    updateRecurring: (items, options) => copy.updateRecurring(person, connectionId, items, options),
     createCategory: (item, options) => copy.createCategory(person, connectionId, item, options),
     undo: (batch) => copy.undoOwn(person, connectionId, batch),
   }

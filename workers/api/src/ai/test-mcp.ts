@@ -22,6 +22,7 @@ type CopyMethod =
   | 'addExpenses'
   | 'updateExpenses'
   | 'deleteExpenses'
+  | 'updateRecurring'
   | 'createCategory'
   | 'expectReceipts'
   | 'linkReceipt'
@@ -50,6 +51,7 @@ function fakeCopy(): FakeCopy {
     addExpenses: vi.fn(),
     updateExpenses: vi.fn(),
     deleteExpenses: vi.fn(),
+    updateRecurring: vi.fn(),
     createCategory: vi.fn(),
     expectReceipts: vi.fn(),
     linkReceipt: vi.fn(),

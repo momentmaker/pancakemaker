@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
+import { MAX_RECURRENCE_DAY } from '@pancakemaker/ledger/series-rules'
 import { z } from 'zod'
 import { MAX_BATCH_CHANGES, MAX_BATCH_ENTRIES, OWN_BATCH_HOURS, UNDO_DAYS } from './batches.js'
 import { MAX_CHANGES_PER_DAY, MAX_ENTRIES_PER_DAY } from './connections.js'
@@ -19,6 +20,7 @@ import {
   type NewExpense,
 } from './edits.js'
 import { AMOUNT_FORMAT } from './plain-amount.js'
+import type { RecurringChange } from './plan-recurring.js'
 import { answer, textBlock, toolRunner } from './tool-answers.js'
 import type { UndoResult } from './undo.js'
 
@@ -27,6 +29,7 @@ export interface EditLedger {
   addExpenses(items: NewExpense[], options: EditOptions): Promise<EditResult>
   updateExpenses(items: ExpenseChange[], options: EditOptions): Promise<EditResult>
   deleteExpenses(items: ExpenseRef[], options: EditOptions): Promise<EditResult>
+  updateRecurring(items: RecurringChange[], options: EditOptions): Promise<EditResult>
   createCategory(item: NewCategory, options: EditOptions): Promise<EditResult>
   undo(batch: string): Promise<UndoResult>
 }
@@ -164,6 +167,30 @@ const deletionsInput = z.strictObject({
   ...options,
 })
 
+const recurringInput = z.strictObject({
+  items: listOf(
+    z.strictObject({
+      id: z
+        .string()
+        .describe('ID of any charge of the series, or for stop_after, of the last to keep.'),
+      version,
+      day: z
+        .int()
+        .min(1)
+        .max(MAX_RECURRENCE_DAY)
+        .optional()
+        .describe(
+          `New day of the month for a monthly series, 1 to ${MAX_RECURRENCE_DAY}. Leave it out with stop_after.`,
+        ),
+      stop_after: z
+        .boolean()
+        .optional()
+        .describe('true makes this charge the last one of its series. Leave it out with day.'),
+    }),
+  ),
+  ...options,
+})
+
 const categoryInput = z.strictObject({
   route: z.enum(['personal', 'business']).describe('The route to add it to.'),
   name: z.string().describe(`Name, up to ${MAX_NAME_LENGTH} characters.`),
@@ -249,7 +276,8 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
         'expenses. Give only what should change. Returns the fields that changed, before and ' +
         `after, and the new version. An item that changes nothing is skipped as no_change. ` +
         `${STALE}The currency can’t change, and nothing is converted. A charge of a recurring ` +
-        'series can change only its amount, description, category and tags. New charges copy the ' +
+        'series can change only its amount, description, category and tags; update_recurring moves a ' +
+        'monthly series to another day, or stops a series. New charges copy the ' +
         'newest one except for its tags, so changing that also changes the ones after it. ' +
         `${ITEMS}${SKIPS}${BATCH}`,
       inputSchema: changesInput,
@@ -266,8 +294,8 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
       description:
         `Deletes up to ${MAX_ITEMS} expenses with their receipts. Returns each as it was before. ` +
         `${STALE}The first ` +
-        'charge of a recurring series that still runs can’t be deleted here, because that would ' +
-        'stop the series. New charges copy the newest one left, so deleting the newest changes the ' +
+        'charge of a recurring series that still runs can’t be deleted, because that would stop the ' +
+        'series; stop it with update_recurring first. New charges copy the newest one left, so deleting the newest changes the ' +
         `ones after it. The person can undo a deletion for ${UNDO_DAYS} days, but receipt files ` +
         `are erased after 30. ${ITEMS}${BATCH}`,
       inputSchema: deletionsInput,
@@ -275,6 +303,30 @@ export function registerEditTools(server: McpServer, ledger: EditLedger | null):
     },
     ({ items, ...rest }) =>
       run('delete_expenses', async (to) => answer(await to.deleteExpenses(items, rest))),
+  )
+
+  server.registerTool(
+    'update_recurring',
+    {
+      title: 'Update recurring series',
+      description:
+        `Moves up to ${MAX_ITEMS} recurring series to another day, or stops them. Give the id and ` +
+        'version of a charge of each, and either day or stop_after. day applies from the first ' +
+        'month that has no charge yet; charges already added keep their dates. stop_after keeps ' +
+        'that charge as the last one: later charges already added are deleted with their receipts, ' +
+        'and the app adds no more. To remove a whole series, stop it after its first charge and ' +
+        'then delete that charge with delete_expenses. The only way to start a stopped series ' +
+        'again is to undo the batch; otherwise the person adds a new one in the app. What changes ' +
+        'is kept with the first charge of the series, so the answer has the id and the new version ' +
+        'of that one, with repeats_on_day or last_charge before and after. To see on which day a ' +
+        'series repeats now, preview a change. A series that already repeats on that day, or that ' +
+        'already ended with that charge, is skipped as no_change. ' +
+        `${STALE}${ITEMS}${SKIPS}${BATCH}`,
+      inputSchema: recurringInput,
+      annotations: CHANGE,
+    },
+    ({ items, ...rest }) =>
+      run('update_recurring', async (to) => answer(await to.updateRecurring(items, rest))),
   )
 
   server.registerTool(
