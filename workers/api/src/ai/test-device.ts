@@ -19,6 +19,7 @@ export interface TestDevice {
   db: Database
   userId: string
   cursor: string | null
+  readBefore?: Map<string, string> // how far it had read the log when it wrote each entry
 }
 
 const STARTING_TABLES = ['users', 'routes', 'categories', 'panels']
@@ -163,6 +164,7 @@ export async function syncDevice(
 
 async function push(d1: D1Database, device: TestDevice): Promise<void> {
   const entries = (await getUnsyncedEntries(device.db)) as (SyncLogRow & LogEntry)[]
+  for (const { id } of entries) device.readBefore?.set(id, device.cursor ?? '')
   for (let i = 0; i < entries.length; i += MAX_PUSH_ENTRIES) {
     const batch = entries.slice(i, i + MAX_PUSH_ENTRIES)
     await d1.batch(appendToLog(d1, device.userId, batch, new Date().toISOString()))
@@ -173,9 +175,12 @@ async function push(d1: D1Database, device: TestDevice): Promise<void> {
   }
 }
 
+export const positionOf = ({ server_timestamp, id }: SyncPullEntry): string =>
+  `${server_timestamp}|${id}`
+
 function cursorAfter(entries: SyncPullEntry[]): string | null {
   const last = entries.at(-1)
-  return last ? `${last.server_timestamp}|${last.id}` : null
+  return last ? positionOf(last) : null
 }
 
 export async function readWholeLog(d1: D1Database, person: Person): Promise<SyncPullEntry[]> {

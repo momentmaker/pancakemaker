@@ -13,7 +13,7 @@ import {
   type ExpenseOccurrence,
 } from '@pancakemaker/ledger/expense-key'
 import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
-import { deleteGroup, type GroupTable } from '@pancakemaker/ledger/group-deletes'
+import { deleteGroup, GROUPS, type GroupTable } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { tagExpense, untagExpense } from '@pancakemaker/ledger/lenses'
 import {
@@ -29,7 +29,7 @@ import type { EditOptions, EditResult } from './edits.js'
 import type { Person } from './ledger-copy.js'
 import type { TestDevice } from './test-device.js'
 import type { ExpenseView } from './reads.js'
-import { hasSeries, isRefusedUndo, needsCategory } from './test-known-differences.js'
+import { isRefusedUndo, needsCategory } from './test-known-differences.js'
 import type { Random } from './test-random.js'
 
 const DESCRIPTIONS = ['Shoes', 'Bus', 'Tea', 'Milk']
@@ -44,8 +44,6 @@ export interface PersonDevice extends TestDevice {
 
 export interface PersonDevices {
   all: PersonDevice[]
-  alwaysOnline: TestDevice // has what the others will get
-  syncAll: () => Promise<void>
   seriesEnds: Set<string> // the log entries that stopped a series, or undid that
 }
 
@@ -64,6 +62,17 @@ const categoriesOf = (db: Database): Promise<Group[]> =>
 
 const panelsOf = (db: Database): Promise<Group[]> =>
   db.query('SELECT id, route_id FROM panels WHERE recurrence_type IS NULL ORDER BY id')
+
+const allPanelsOf = (db: Database): Promise<Group[]> =>
+  db.query('SELECT id, route_id FROM panels ORDER BY id')
+
+const groupsWithCharges = (db: Database, table: GroupTable): Promise<Group[]> =>
+  db.query(
+    `SELECT id, route_id FROM ${table} WHERE id IN (
+       SELECT e.${GROUPS[table].column} FROM expenses e JOIN panels p ON p.id = e.panel_id
+       WHERE p.recurrence_type IS NOT NULL
+     ) ORDER BY id`,
+  )
 
 // Half of the time the newest, which are often the AI's.
 const newestOrAll = <T>(random: Random, newestFirst: T[]): T[] =>
@@ -286,13 +295,12 @@ const rename: Action = async ({ db, userId }, random) => {
   return { text: `changes ${short(id)} to ${JSON.stringify(values)}` }
 }
 
-const removeGroup: Action = async ({ db, userId }, random, devices) => {
+const removeGroup: Action = async ({ db, userId }, random) => {
   const table = categoriesOrPanels(random)
-  const groupsOf = table === 'panels' ? panelsOf : categoriesOf
-  const { id } = random.pick(await groupsOf(db))
-  const mustBeOnline = await hasSeries([...devices.all, devices.alwaysOnline], table, id)
-  if (mustBeOnline) await devices.syncAll()
-
+  const groupsOf = table === 'panels' ? allPanelsOf : categoriesOf
+  const withCharges = await groupsWithCharges(db, table)
+  const isOfSeries = withCharges.length > 0 && random.isOneIn(2)
+  const { id } = random.pick(isOfSeries ? withCharges : await groupsOf(db))
   const [group] = await db.query<Group & { is_default?: number }>(
     `SELECT * FROM ${table} WHERE id = ?`,
     [id],
@@ -305,7 +313,6 @@ const removeGroup: Action = async ({ db, userId }, random, devices) => {
   if (others.length === 0) return null
   const target = random.isOneIn(2) ? random.pick(others).id : null
   await deleteGroup(db, userId, table, id, target)
-  if (mustBeOnline) await devices.syncAll()
   const expenses = target ? `moves its expenses to ${short(target)}` : 'its expenses'
   return { text: `deletes ${short(id)} from the ${table} and ${expenses}` }
 }

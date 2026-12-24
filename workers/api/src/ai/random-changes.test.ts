@@ -17,7 +17,11 @@ import {
   syncDevice,
   testPerson,
 } from './test-device.js'
-import { isTagOfGoneExpense, withoutKnownDifferences } from './test-known-differences.js'
+import {
+  isTagOfGoneExpense,
+  withoutCrossedCharges,
+  withoutKnownDifferences,
+} from './test-known-differences.js'
 import { trackLastWriter } from './test-last-writer.js'
 import { copyAsDatabase, createStorage } from './test-ledger.js'
 import { aSecondPasses, onFakeClock, seededRandom } from './test-random.js'
@@ -128,16 +132,17 @@ async function run(seed: number, steps: string[]): Promise<void> {
 
   const first = await firstDevice(d1, PERSON)
   await addSeries(first)
-  const laptop: PersonDevice = { ...first, name: 'laptop', undoLast: null }
+  const laptop: PersonDevice = { ...first, name: 'laptop', undoLast: null, readBefore: new Map() }
   await sync(laptop)
-  const phone = { ...(await anotherDevice(d1, PERSON)), name: 'phone', undoLast: null }
+  const phone: PersonDevice = {
+    ...(await anotherDevice(d1, PERSON)),
+    name: 'phone',
+    undoLast: null,
+    readBefore: new Map(),
+  }
   const alwaysOnline = await anotherDevice(d1, PERSON)
   const devices: PersonDevices = {
     all: [laptop, phone],
-    alwaysOnline,
-    syncAll: async () => {
-      for (const device of [laptop, phone, laptop, phone]) await sync(device)
-    },
     seriesEnds: new Set(),
   }
 
@@ -266,12 +271,15 @@ async function run(seed: number, steps: string[]): Promise<void> {
   }
   totals.steps += steps.length
 
-  await devices.syncAll()
-  await devices.syncAll()
+  for (let round = 0; round < 4; round++) {
+    for (const device of devices.all) await sync(device)
+  }
   await syncAlwaysOnline()
   const log = await readWholeLog(d1, PERSON)
-  const rowsOf = async (db: Database): Promise<Awaited<ReturnType<typeof ledgerRows>>> =>
-    withoutKnownDifferences(await ledgerRows(db, log), log)
+  const rowsOf = async (db: Database): ReturnType<typeof ledgerRows> => {
+    const rows = withoutCrossedCharges(await ledgerRows(db, log), log, devices.all)
+    return withoutKnownDifferences(rows, log)
+  }
   const rowsOfCopy = async (): ReturnType<typeof rowsOf> => {
     await applyingEveryEntry(() => ledger.overview(PERSON), isExpected)
     return rowsOf(copyAsDatabase(laptop, storage))
@@ -289,9 +297,12 @@ async function run(seed: number, steps: string[]): Promise<void> {
     },
   }
   const expected = await rowsOf(laptop.db)
-  expect(endsOf(expected.expenses), 'Ends of the series').toEqual(
-    endsOf(expected.expenses, lastEnds(log, devices.seriesEnds)),
-  )
+  for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
+    const { expenses } = await ledgerRows(db, log)
+    expect(endsOf(expenses), 'Ends of the series').toEqual(
+      endsOf(expenses, lastEnds(log, devices.seriesEnds)),
+    )
+  }
   expect(log.filter(hasOtherDeletedAt), 'Entries whose deleted_at is not a time').toEqual([])
   for (const [name, rows] of Object.entries(others)) {
     expect(await rows(), `Rows of the ${name}, compared with the laptop`).toEqual(expected)
