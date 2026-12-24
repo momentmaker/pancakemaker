@@ -101,6 +101,21 @@ describe('moving through the cards', () => {
     expect(screen.getByText('5 of 6')).toBeInTheDocument()
   })
 
+  it('keeps the focus among the buttons when Next goes away', async () => {
+    // #given
+    show()
+    await first()
+    for (let each = 0; each < 4; each++) press('Next')
+
+    // #when
+    screen.getByRole('button', { name: 'Next' }).focus()
+    press('Next')
+
+    // #then
+    expect(screen.getByText('6 of 6')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Share this card' })).toHaveFocus()
+  })
+
   it('follows a swipe', async () => {
     // #given
     show()
@@ -154,6 +169,42 @@ describe('moving through the cards', () => {
     const texts = drawn.map(({ text }) => text)
     expect(texts).toContain('Corner Cafe')
     expect(texts).toContain('$10.00')
+  })
+})
+
+describe('sharing a card', () => {
+  const box = (name: string): HTMLInputElement =>
+    screen.getByRole('checkbox', { name, hidden: true })
+
+  beforeEach(async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(() => undefined)
+    await spendEachMonth('2025')
+    show()
+    await first()
+    press('Next')
+    press('Next')
+  })
+
+  it('shows the card that is open, and keeps it there', () => {
+    press('Share this card')
+    expect(screen.getByText('One name came back 12 times.')).toBeInTheDocument()
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    expect(screen.getByText('3 of 6')).toBeInTheDocument()
+  })
+
+  it('remembers the switches for the next card', () => {
+    // #given
+    press('Share this card')
+    fireEvent.click(box('Show names'))
+    fireEvent.click(screen.getByRole('button', { name: 'Close', hidden: true }))
+
+    // #when
+    press('Next')
+    press('Share this card')
+
+    // #then
+    expect(box('Show names').checked).toBe(true)
+    expect(box('Show amounts').checked).toBe(false)
   })
 })
 

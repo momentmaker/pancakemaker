@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { isMonth, localDateString } from '@pancakemaker/ledger/month'
 import { Button } from '../components/Button'
+import { ShareCardDialog, type Shown } from '../components/ShareCardDialog'
 import { StoryCanvas, StoryText } from '../components/StoryCard'
 import { useAppState } from '../hooks/useAppState'
 import { useYearStory } from '../hooks/useYearStory'
@@ -12,9 +13,12 @@ import type { CardSetting } from '../lib/year-story/draw-card'
 function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode {
   const { baseCurrency } = useAppState()
   const [chosen, setChosen] = useState(0)
+  const [isSharing, setIsSharing] = useState(false)
+  const [shown, setShown] = useState<Shown>({ amounts: false, names: false })
   // A sync can take a card away.
   const index = Math.min(chosen, cards.length - 1)
   const list = useRef<HTMLDivElement>(null)
+  const shareButton = useRef<HTMLButtonElement>(null)
   const scrollingTo = useRef<number | null>(null)
   const setting = useMemo<CardSetting>(
     () => ({ year, view: { amounts: true, names: true, voice: 'you', currency: baseCurrency } }),
@@ -32,6 +36,7 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
   )
 
   useEffect(() => {
+    if (isSharing) return
     const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 }
     function onKeyDown(event: KeyboardEvent): void {
       const step = steps[event.key]
@@ -41,7 +46,14 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [goTo, index])
+  }, [goTo, index, isSharing])
+
+  function press(step: number): void {
+    const next = index + step
+    goTo(next)
+    // The button goes away at both ends, and the focus with it.
+    if (next === 0 || next === cards.length - 1) shareButton.current?.focus()
+  }
 
   function onScroll(): void {
     const { scrollLeft = 0, clientWidth = 0 } = list.current ?? {}
@@ -100,26 +112,36 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
           </div>
         ))}
       </div>
-      <div className="mx-auto grid w-full max-w-md grid-cols-2 gap-2 px-4">
+      <div className="mx-auto grid w-full max-w-md grid-cols-[1fr_auto_1fr] gap-2 px-4">
         {index > 0 && (
-          <Button
-            variant="ghost"
-            className="min-h-11 justify-self-start"
-            onClick={() => goTo(index - 1)}
-          >
+          <Button variant="ghost" className="min-h-11 justify-self-start" onClick={() => press(-1)}>
             Back
           </Button>
         )}
+        <Button
+          ref={shareButton}
+          variant="secondary"
+          className="col-start-2 min-h-11"
+          onClick={() => setIsSharing(true)}
+        >
+          Share this card
+        </Button>
         {index < cards.length - 1 && (
-          <Button
-            variant="ghost"
-            className="col-start-2 min-h-11 justify-self-end"
-            onClick={() => goTo(index + 1)}
-          >
+          <Button variant="ghost" className="min-h-11 justify-self-end" onClick={() => press(1)}>
             Next
           </Button>
         )}
       </div>
+      {isSharing && (
+        <ShareCardDialog
+          card={cards[index]}
+          year={year}
+          currency={baseCurrency}
+          shown={shown}
+          onChange={setShown}
+          onClose={() => setIsSharing(false)}
+        />
+      )}
     </>
   )
 }

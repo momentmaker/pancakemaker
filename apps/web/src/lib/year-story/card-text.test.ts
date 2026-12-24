@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StoryCard } from './cards.js'
-import { cardText, type CardText, type CardView } from './card-text.js'
+import { cardText, hasCategories, type CardText, type CardView } from './card-text.js'
 
 const OPEN: CardView = { amounts: true, names: true, voice: 'you', currency: 'USD' }
 const HIDDEN: CardView = { amounts: false, names: false, voice: 'me', currency: 'USD' }
@@ -256,4 +256,11 @@ describe('a hidden card', () => {
     expect(all({ amounts: true })).toContain('$9,876.54')
     expect(all({ amounts: true })).not.toContain('SECRET-NAME')
   })
+})
+
+it('knows which cards name a category', () => {
+  for (const card of Object.values(SECRETS)) {
+    const { lines } = cardText(card, HIDDEN)
+    expect(hasCategories(card), card.kind).toBe(/Travel|Meals/.test(lines.join()))
+  }
 })

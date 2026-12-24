@@ -136,3 +136,9 @@ export function cardText(card: StoryCard, view: CardView): CardText {
       }
   }
 }
+
+/** Whether the names of categories are in it, which no setting hides. */
+export function hasCategories(card: StoryCard): boolean {
+  if (card.kind === 'summary') return card.layers.length > 1
+  return card.kind === 'stack' || card.kind === 'biggest' || card.kind === 'changed'
+}

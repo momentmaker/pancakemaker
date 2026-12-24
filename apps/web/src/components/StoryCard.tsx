@@ -12,25 +12,28 @@ import {
 interface StoryCanvasProps {
   card: StoryCard
   setting: CardSetting
+  onDrawn?: (canvas: HTMLCanvasElement) => void
   className?: string
 }
 
 /** The drawing of a card. Give it a StoryText too, because nobody can read a drawing out loud. */
-export function StoryCanvas({ card, setting, className }: StoryCanvasProps): ReactNode {
+export function StoryCanvas({ card, setting, onDrawn, className }: StoryCanvasProps): ReactNode {
   const canvas = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
     let active = true
     const draw = (): void => {
       const context = canvas.current?.getContext('2d')
-      if (active && context) drawCard(context, card, setting)
+      if (!active || !canvas.current || !context) return
+      drawCard(context, card, setting)
+      onDrawn?.(canvas.current)
     }
     draw()
     void loadCardFonts(card, setting).then(draw)
     return () => {
       active = false
     }
-  }, [card, setting])
+  }, [card, setting, onDrawn])
 
   return (
     <canvas
