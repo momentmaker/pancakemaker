@@ -72,7 +72,7 @@ One row per expense, oldest first:
 | `Receipts`      | Paths in the ZIP, joined with `; `                                  |
 | `Note`          | `No receipt`, `Receipt not included` or `No rate`, joined with `; ` |
 
-`Rate` and `Rate date` are empty for expenses in the home currency. Text that looks like a formula stays text, as in the other exports.
+`Rate` and `Rate date` are empty for expenses in the home currency. Text that looks like a formula stays text, as in the other exports. The file starts with a byte order mark, because Excel garbles names in other scripts without one.
 
 ### Receipt files
 
@@ -106,7 +106,8 @@ Totals are in the home currency from Settings. Each other expense is converted a
 The rules:
 
 - A day without a rate uses the last working day before it. A date after the newest rate uses the newest.
-- The request always asks from the home currency, because the opposite direction is rounded too much for currencies such as the yen.
+- The request asks from the home currency, so that one request covers every other currency.
+- It starts some days before the first date, or before today if that is earlier. The service answers a range without any rate yet with the same 404 as an unknown currency.
 - Each expense is rounded to the cent, and totals add up the rounded amounts. So the CSV adds up to exactly what the summary shows.
 - A currency without a rate keeps its own amounts and gets its own total, next to the converted one.
 - The service gets the date range and the currency codes, never amounts or names. If everything is in the home currency, nothing is requested.
