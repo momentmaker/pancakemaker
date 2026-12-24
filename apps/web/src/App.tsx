@@ -6,6 +6,7 @@ import { Dashboard } from './views/Dashboard'
 import { RouteView } from './views/RouteView'
 import { PanelDetail } from './views/PanelDetail'
 import { CategoryDetail } from './views/CategoryDetail'
+import { CloseYear } from './views/CloseYear'
 import { Settings } from './views/Settings'
 import { AiActivity } from './views/AiActivity'
 import { Upcoming } from './views/Upcoming'
@@ -90,6 +91,7 @@ export function App() {
           <Route path="/lens/:name" element={<Lens />} />
           <Route path="/year" element={<YearView />} />
           <Route path="/year/:year" element={<YearView />} />
+          <Route path="/year/:year/close" element={<CloseYear />} />
           <Route path="/review" element={<MonthlyReview />} />
           <Route
             path="/import"
