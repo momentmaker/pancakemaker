@@ -106,3 +106,11 @@ export function drawCard(
   const siteWidth = context.measureText(site).width
   context.fillText(site, CARD_WIDTH - CARD_MARGIN - siteWidth, FOOTER.y)
 }
+
+/** The app loads a font only once it is used, and a canvas doesn't wait for that. */
+export async function loadCardFonts(card: StoryCard, { view }: CardSetting): Promise<void> {
+  if (!document.fonts) return
+  const { title, lines } = cardText(card, view)
+  const text = [title, ...lines].join(' ')
+  await Promise.allSettled([TITLE, LINE, FOOTER].map(({ font }) => document.fonts.load(font, text)))
+}

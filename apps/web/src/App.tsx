@@ -12,6 +12,7 @@ import { AiActivity } from './views/AiActivity'
 import { Upcoming } from './views/Upcoming'
 import { Lenses } from './views/Lenses'
 import { Lens } from './views/Lens'
+import { YearInPancakes } from './views/YearInPancakes'
 import { YearView } from './views/YearView'
 import { MonthlyReview } from './views/MonthlyReview'
 import { Receipts } from './views/Receipts'
@@ -112,6 +113,7 @@ export function App() {
           <Route path="/settings" element={<Settings />} />
           <Route path="/settings/ai-activity" element={<AiActivity />} />
         </Route>
+        <Route path="/year/:year/pancakes" element={<YearInPancakes />} />
         <Route path="/auth/login" element={<Login />} />
         <Route path="/auth/verify" element={<AuthVerify />} />
         <Route path="/demo" element={<Navigate to="/demo/chaos-goblin" replace />} />

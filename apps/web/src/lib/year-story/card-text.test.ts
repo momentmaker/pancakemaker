@@ -45,7 +45,7 @@ describe('cardText', () => {
       {
         kind: 'flipped',
         count: 312,
-        before: { year: '2025', count: 280 },
+        before: { year: '2025', count: 280, through: null },
         busiest: { month: '2026-08', count: 55 },
       },
       ['You flipped 312 pancakes', 'August was the busiest, with 55.', 'In 2025 it was 280.'],
@@ -87,6 +87,7 @@ describe('cardText', () => {
       {
         kind: 'changed',
         year: '2025',
+        through: null,
         risen: { name: 'Travel', difference: 60000 },
         sunk: { name: 'Meals', difference: -20000 },
       },
@@ -94,9 +95,9 @@ describe('cardText', () => {
         'Risen and sunk',
         'Travel rose the most: +$600.00',
         'Meals sank the most: −$200.00',
-        'Since 2025',
+        'Compared with 2025',
       ],
-      ['Risen and sunk', 'Travel rose the most', 'Meals sank the most', 'Since 2025'],
+      ['Risen and sunk', 'Travel rose the most', 'Meals sank the most', 'Compared with 2025'],
     ],
     [
       'the steady batter',
@@ -142,11 +143,32 @@ describe('cardText', () => {
     ],
     [
       'only a rise',
-      { kind: 'changed', year: '2025', risen: { name: 'Travel', difference: 1 }, sunk: null },
+      {
+        kind: 'changed',
+        year: '2025',
+        through: null,
+        risen: { name: 'Travel', difference: 1 },
+        sunk: null,
+      },
       'Travel rose the most',
     ],
   ])('fits %s', (_what, card, line) => {
     expect(cardText(card, HIDDEN).lines).toContain(line)
+  })
+
+  it('says up to which day the year before counts', () => {
+    const through = '2025-12-24'
+    const before = { year: '2025', count: 196, through }
+    const flipped = {
+      kind: 'flipped',
+      count: 312,
+      before,
+      busiest: { month: '2026-08', count: 55 },
+    } as const
+    const risen = { name: 'Travel', difference: 1 }
+    const changed = { kind: 'changed', year: '2025', through, risen, sunk: null } as const
+    expect(cardText(flipped, HIDDEN).lines).toContain('By December 24, 2025, it was 196.')
+    expect(cardText(changed, HIDDEN).lines).toContain('Compared with 2025, up to December 24')
   })
 
   it('says the place of a biggest one without a name', () => {
@@ -186,6 +208,7 @@ const SECRETS: Record<StoryCard['kind'], StoryCard> = {
   changed: {
     kind: 'changed',
     year: '2025',
+    through: null,
     risen: { name: 'Travel', difference: 987654 },
     sunk: { name: 'Meals', difference: -987654 },
   },
@@ -207,7 +230,7 @@ describe('the words of a card', () => {
 
   it('split a large count into thousands', () => {
     const busiest = { month: '2026-08', count: 1055 }
-    const before = { year: '2025', count: 2345 }
+    const before = { year: '2025', count: 2345, through: null }
     expect(show({ kind: 'flipped', count: 12345, before, busiest }, HIDDEN)).toEqual([
       'I flipped 12,345 pancakes',
       'August was the busiest, with 1,055.',

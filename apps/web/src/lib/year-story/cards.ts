@@ -1,4 +1,5 @@
 import { nameKey } from '../expense-names'
+import { yearDateAtCutoff } from '../year'
 import {
   compareWithYear,
   type CategoryChange,
@@ -34,7 +35,7 @@ export type StoryCard =
   | {
       kind: 'flipped'
       count: number
-      before: { year: string; count: number } | null
+      before: { year: string; count: number; through: string | null } | null
       busiest: { month: string; count: number }
     }
   | { kind: 'stack'; layers: StoryLayer[] }
@@ -48,7 +49,14 @@ export type StoryCard =
       currency: string
     }
   | { kind: 'quiet'; days: number; month: string }
-  | { kind: 'changed'; year: string; risen: StoryChange | null; sunk: StoryChange | null }
+  | {
+      kind: 'changed'
+      /** The year it is compared with, and the last day of it that counts. */
+      year: string
+      through: string | null
+      risen: StoryChange | null
+      sunk: StoryChange | null
+    }
   | { kind: 'steady'; count: number; oldest: RunningSeries }
   | {
       kind: 'summary'
@@ -150,7 +158,10 @@ function theQuietDays({ expenses }: YearStoryInput): CardOf<'quiet'> | null {
   return quiet
 }
 
-function whatChanged(comparison: YearComparison, year: string): CardOf<'changed'> | null {
+function whatChanged(
+  comparison: YearComparison,
+  before: { year: string; through: string | null },
+): CardOf<'changed'> | null {
   const most = (sign: 1 | -1): StoryChange | null => {
     const changes = comparison.categories.filter(({ difference }) => difference * sign > 0)
     // They come sorted by the size of the difference.
@@ -158,7 +169,7 @@ function whatChanged(comparison: YearComparison, year: string): CardOf<'changed'
     return change ? { name: change.name, difference: change.difference } : null
   }
   const [risen, sunk] = [most(1), most(-1)]
-  return risen || sunk ? { kind: 'changed', year, risen, sunk } : null
+  return risen || sunk ? { kind: 'changed', ...before, risen, sunk } : null
 }
 
 function theSteady({ series, year }: YearStoryInput): CardOf<'steady'> | null {
@@ -190,20 +201,24 @@ export function tellYear(input: YearStoryInput): StoryCard[] {
   const regular = theRegular(input)
   const quiet = theQuietDays(input)
   const comparison = comparable(input)
+  const earlier =
+    comparison && before
+      ? { year: before.year, through: through && yearDateAtCutoff(before.year, through) }
+      : null
   const count = expenses.length
   const cards: (StoryCard | null)[] = [
     { kind: 'cover', year, through, layers },
     {
       kind: 'flipped',
       count,
-      before: comparison && before ? { year: before.year, count: before.expenses.length } : null,
+      before: earlier && before && { ...earlier, count: before.expenses.length },
       busiest,
     },
     layers.length > 1 ? { kind: 'stack', layers } : null,
     regular,
     theBiggest(input),
     quiet,
-    comparison && before ? whatChanged(comparison, before.year) : null,
+    comparison && earlier && whatChanged(comparison, earlier),
     theSteady(input),
     {
       kind: 'summary',

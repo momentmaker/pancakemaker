@@ -22,7 +22,7 @@ const allCards = (name: string): StoryCard[] => {
     {
       kind: 'flipped',
       count: 12345,
-      before: { year: '2025', count: 12345 },
+      before: { year: '2025', count: 12345, through: '2025-09-30' },
       busiest: { month: '2026-09', count: 1234 },
     },
     { kind: 'stack', layers },
@@ -32,6 +32,7 @@ const allCards = (name: string): StoryCard[] => {
     {
       kind: 'changed',
       year: '2025',
+      through: '2025-09-30',
       risen: { name, difference: 123456789 },
       sunk: { name, difference: -123456789 },
     },

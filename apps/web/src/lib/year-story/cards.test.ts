@@ -64,6 +64,7 @@ describe('how many were flipped', () => {
     expect(card(tell(eachMonth('2026'), { before }), 'flipped')?.before).toEqual({
       year: '2025',
       count: 8,
+      through: null,
     })
   })
 
@@ -170,6 +171,19 @@ describe('the quiet griddle', () => {
   })
 })
 
+describe('the year before, while this one runs', () => {
+  it.each([
+    ['2024-12-24', '2023-12-24'],
+    ['2024-02-29', '2023-02-28'],
+  ])('counts only up to the same day: %s', (through, sameDay) => {
+    const expenses = eachMonth('2024', 12, { amount: 2000 })
+    const before = { year: '2023', expenses: eachMonth('2023') }
+    const cards = tell(expenses, { year: '2024', through, before })
+    expect(card(cards, 'flipped')?.before?.through).toBe(sameDay)
+    expect(card(cards, 'changed')?.through).toBe(sameDay)
+  })
+})
+
 describe('risen and sunk', () => {
   const before = {
     year: '2025',
@@ -184,6 +198,7 @@ describe('risen and sunk', () => {
     expect(card(tell(expenses, { before }), 'changed')).toEqual({
       kind: 'changed',
       year: '2025',
+      through: null,
       risen: { name: 'Travel', difference: 6000 },
       sunk: { name: 'Hosting', difference: -12000 },
     })

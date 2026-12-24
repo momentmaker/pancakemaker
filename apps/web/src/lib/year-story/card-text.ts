@@ -34,6 +34,13 @@ function inThousands(count: number): string {
   return count.toLocaleString('en-US')
 }
 
+function beforeLine(before: Extract<StoryCard, { kind: 'flipped' }>['before']): string[] {
+  if (!before) return []
+  const { year, count, through } = before
+  const when = through ? `By ${longDay(through)}, ${year},` : `In ${year}`
+  return [`${when} it was ${inThousands(count)}.`]
+}
+
 /** What a card says. The picture and a screen reader both get it from here. */
 export function cardText(card: StoryCard, view: CardView): CardText {
   const { amounts, names, voice, currency } = view
@@ -58,9 +65,7 @@ export function cardText(card: StoryCard, view: CardView): CardText {
         title: `${who} flipped ${inThousands(card.count)} pancakes`,
         lines: [
           `${reportMonthName(card.busiest.month)} was the busiest, with ${inThousands(card.busiest.count)}.`,
-          ...(card.before
-            ? [`In ${card.before.year} it was ${inThousands(card.before.count)}.`]
-            : []),
+          ...beforeLine(card.before),
         ],
       }
     case 'stack':
@@ -100,7 +105,7 @@ export function cardText(card: StoryCard, view: CardView): CardText {
         lines: [
           ...changeLine(card.risen, 'rose'),
           ...changeLine(card.sunk, 'sank'),
-          `Since ${card.year}`,
+          `Compared with ${card.year}${card.through ? `, up to ${longDay(card.through)}` : ''}`,
         ],
       }
     case 'steady': {
