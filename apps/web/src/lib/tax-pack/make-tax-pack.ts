@@ -45,7 +45,7 @@ export interface TaxPackRun {
   range: ExportRange
   /** False when changes from other devices may be missing. */
   sync: () => Promise<boolean>
-  fileAccess: () => FileAccess
+  fileAccess: () => Promise<FileAccess>
   signal: AbortSignal
   show: (step: TaxPackStep) => void
   ask: (question: TaxPackQuestion) => Promise<'retry' | 'continue'>
@@ -159,7 +159,8 @@ async function makeInSteps(run: TaxPackRun): Promise<void> {
     return
   }
 
-  const access = run.fileAccess()
+  const access = await run.fileAccess()
+  signal.throwIfAborted()
   const receipts = expenses.flatMap((expense) => expense.receipts)
   const onServer = receipts.filter(({ id }) => !onDevice.has(id))
   const toGet = access === 'ok' ? receipts : receipts.filter(({ id }) => onDevice.has(id))

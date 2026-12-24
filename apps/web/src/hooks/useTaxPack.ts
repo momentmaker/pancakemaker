@@ -3,6 +3,7 @@ import type { ExportRange } from '@pancakemaker/ledger/queries'
 import { useDatabase } from '../db/DatabaseContext'
 import { makeTaxPack, type FileAccess, type TaxPackStep } from '../lib/tax-pack/make-tax-pack'
 import { getStoredToken } from '../sync/api-client'
+import { getReceiptsConfig } from '../sync/receipt-api'
 import { useSync } from '../sync/SyncContext'
 import { useAppState } from './useAppState'
 import { useReceipts } from './useReceipts'
@@ -46,9 +47,12 @@ export function useTaxPack(): TaxPackMaker {
       range,
       sync: async () =>
         getStoredToken() ? (await forceSync()) === 'synced' : status !== 'signed-out',
-      fileAccess: (): FileAccess => {
+      fileAccess: async (): Promise<FileAccess> => {
         if (!getStoredToken()) return 'signed-out'
-        return receipts ? 'ok' : 'not-set-up'
+        if (receipts) return 'ok'
+        // The settings may still be loading. Only a 404 means that there are no receipts.
+        const config = await getReceiptsConfig()
+        return !config.success && config.status === 404 ? 'not-set-up' : 'ok'
       },
       signal: controller.signal,
       show: setStep,

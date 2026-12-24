@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useReceipts } from '../hooks/useReceipts'
 import type { TaxPackMaker } from '../hooks/useTaxPack'
@@ -136,9 +136,27 @@ function buttons({ step, answer, cancel }: TaxPackMaker): ReactNode {
 }
 
 export function TaxPackStatus({ taxPack }: { taxPack: TaxPackMaker }): ReactNode {
-  const { step } = taxPack
+  const { step, answer, cancel } = taxPack
+  const card = useRef<HTMLDivElement>(null)
+  // The pressed button goes away, which would leave focus on the body.
+  const keepPlace = (): void => card.current?.focus({ preventScroll: true })
+  const actions = {
+    ...taxPack,
+    answer: (choice: Parameters<typeof answer>[0]) => {
+      answer(choice)
+      keepPlace()
+    },
+    cancel: () => {
+      cancel()
+      keepPlace()
+    },
+  }
   return (
-    <div className={step ? 'mt-3 space-y-3 text-xs text-text-secondary' : undefined}>
+    <div
+      ref={card}
+      tabIndex={-1}
+      className={`focus:outline-none ${step ? 'mt-3 space-y-3 text-xs text-text-secondary' : ''}`}
+    >
       <div role="status" className="space-y-1">
         {step && message(step)}
       </div>
@@ -155,7 +173,7 @@ export function TaxPackStatus({ taxPack }: { taxPack: TaxPackMaker }): ReactNode
           />
         </div>
       )}
-      <div className="flex flex-wrap gap-2">{buttons(taxPack)}</div>
+      <div className="flex flex-wrap gap-2">{buttons(actions)}</div>
     </div>
   )
 }

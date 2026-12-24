@@ -143,6 +143,22 @@ describe('Tax Pack', () => {
     expect(screen.queryByText(/Getting receipts/)).not.toBeInTheDocument()
   })
 
+  it.each(['Cancel', 'Try again'])('keeps the person’s place after %s', (name) => {
+    // #given
+    const { run } = start()
+    act(() => void run.ask({ name: 'no-rates' }))
+    screen.getByRole('button', { name }).focus()
+
+    // #when
+    press(name)
+    if (name !== 'Cancel') act(() => run.show({ name: 'working', message: 'Working…' }))
+
+    // #then
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    expect(document.activeElement).toContainElement(screen.getByRole('status'))
+    expect(document.body).not.toHaveFocus()
+  })
+
   it('says what is in the finished pack and saves it under its name', () => {
     // #given
     const { run } = start()
@@ -327,17 +343,20 @@ describe('Tax Pack', () => {
   })
 
   it.each([
-    ['signed-out', null, {}],
-    ['not-set-up', 'test-token', null],
-    ['ok', 'test-token', { signedIn: true, waiting: [] }],
-  ])('has file access “%s”', (access, token, receipts) => {
+    { access: 'signed-out', when: 'signed out', token: null, receipts: {}, answer: 404 },
+    { access: 'ok', when: 'receipts are set up', receipts: { signedIn: true, waiting: [] } },
+    { access: 'not-set-up', when: 'the server has no receipts', receipts: null, answer: 404 },
+    { access: 'ok', when: 'the server couldn’t be asked', receipts: null, answer: 500 },
+  ])('has file access “$access” when $when', async ({ access, token, receipts, answer }) => {
     // #given
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'))
-    if (token) storeToken(token)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () => new Response('{}', { status: answer ?? 500 }),
+    )
+    if (token !== null) storeToken('test-token')
 
     // #then
-    expect(start(receipts).run.fileAccess()).toBe(access)
+    expect(await start(receipts).run.fileAccess()).toBe(access)
   })
 
   it('is focused when the command palette opens it', async () => {

@@ -61,7 +61,7 @@ const make = (change: Partial<Parameters<typeof makeTaxPack>[0]> = {}): Promise<
     homeCurrency: 'USD',
     range: YEAR,
     sync: async () => true,
-    fileAccess: () => 'ok',
+    fileAccess: async () => 'ok',
     signal: new AbortController().signal,
     show: (step) => steps.push(step),
     ask: async (question) => {
@@ -139,7 +139,7 @@ describe('makeTaxPack', () => {
     await addWaiting('w1', await addExpense('Corner Cafe'))
 
     // #when
-    await make({ fileAccess: () => 'signed-out' })
+    await make({ fileAccess: async () => 'signed-out' })
 
     // #then
     const files = await readZip(finished().file)
@@ -264,7 +264,7 @@ describe('makeTaxPack', () => {
       await addStored('r1', await addExpense('Corner Cafe'))
 
       // #when
-      await make({ fileAccess: () => access })
+      await make({ fileAccess: async () => access })
 
       // #then
       const { noFileAccess, contents } = finished()
