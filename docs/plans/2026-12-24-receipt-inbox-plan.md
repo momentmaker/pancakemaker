@@ -746,7 +746,7 @@ Also check with the first email what Cloudflare's result header looks like. The 
 
 To stop it at any time, switch off the two rules.
 
-**So far (2026-12-24):** steps 1 to 3 are done, and the DNS records that existed before are the same. A receipt without a file, forwarded from Gmail, was in the tray as a readable PDF after 17 seconds. So Cloudflare's real result header names the domain, as the sender check needs. Photos and files from a phone are still to be tried.
+**So far (2026-12-24):** steps 1 to 3 are done, and the DNS records that existed before are the same. A receipt without a file, forwarded from Gmail, was in the tray as a readable PDF after 17 seconds. So Cloudflare's real result header names the domain, as the sender check needs. The other real emails, such as photos and files from a phone, were skipped before the release by the owner's decision. They are covered by tests and by the trial in Task 1, but not by a real email.
 
 ---
 
