@@ -80,7 +80,11 @@ describe('collectFiles', () => {
     // #given
     const { waiting, download } = heldDownloads()
     const cancel = new AbortController()
-    const collecting = collectFiles(ids(6), { download, onProgress: vi.fn(), signal: cancel.signal })
+    const collecting = collectFiles(ids(6), {
+      download,
+      onProgress: vi.fn(),
+      signal: cancel.signal,
+    })
     await settle()
 
     // #when
