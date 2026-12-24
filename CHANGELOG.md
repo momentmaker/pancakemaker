@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.16.1] - 2026-12-24
+
+### Changed
+
+- The server runs on a newer version of Cloudflare's Workers runtime. Nothing changes in the app.
+- Setting up your own copy needs Node 22.12 or later. Setup tells you if yours is older.
+
 ## [1.16.0] - 2026-12-24
 
 ### Added
