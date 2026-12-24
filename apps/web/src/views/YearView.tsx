@@ -9,8 +9,15 @@ import { PeriodPicker } from '../components/PeriodPicker'
 import { ReportFrame, ReportSummary } from '../components/ReportFrame'
 import { UnconvertedNote } from '../components/UnconvertedNote'
 import { YearChanges } from '../components/YearChanges'
+import { NextYear, PriceChanges } from '../components/YearRecurring'
 import { percentText, YearComparisonNotes } from '../components/YearComparisonNotes'
 import { useDatabase } from '../db/DatabaseContext'
+import {
+  getChargesOfYear,
+  getYearPriceChanges,
+  type YearCharges,
+  type YearPriceChange,
+} from '../db/renewals'
 import {
   getExpenseYears,
   getFirstMonths,
@@ -57,6 +64,8 @@ interface YearData {
   earlierYears: string[]
   comparison: { year: string; expenses: YearExpense[] } | null
   firstMonths: Partial<Record<ReportRoute, string>>
+  priceChanges: YearPriceChange[]
+  nextYear: YearCharges[] | null // only for the running year
 }
 
 /** The requested year if it can be chosen, or else the last one before. */
@@ -78,6 +87,7 @@ export function YearView() {
   const month = browsingMonth <= thisMonth ? browsingMonth : thisMonth
   const year = month.slice(0, 4)
   const previousYear = String(Number(year) - 1)
+  const followingYear = String(Number(year) + 1)
   const partialYear = year === thisYear
   const cutoff = partialYear ? today : `${year}-12-31`
   const requestedComparison = params.get('vs')
@@ -121,6 +131,10 @@ export function YearView() {
           ? { year: compareYear, expenses: await expensesOf(compareYear) }
           : null,
         firstMonths: await getFirstMonths(db, firstRoute, secondRoute),
+        priceChanges: await getYearPriceChanges(db, [firstRoute, secondRoute], year),
+        nextYear: partialYear
+          ? await getChargesOfYear(db, [firstRoute, secondRoute], followingYear)
+          : null,
       }
     }
     load()
@@ -236,7 +250,7 @@ export function YearView() {
           unit="year"
           label={year}
           previous={() => selectYear(previousYear)}
-          next={() => selectYear(String(Number(year) + 1))}
+          next={() => selectYear(followingYear)}
           previousDisabled={year === '1900'}
           nextDisabled={partialYear}
           goToCurrent={partialYear ? undefined : () => selectYear(thisYear, thisMonth.slice(5))}
@@ -369,6 +383,23 @@ export function YearView() {
                   changes={stats.comparison.categories}
                   years={{ earlier: compareYear, later: year }}
                   currency={baseCurrency}
+                />
+              )}
+              <PriceChanges
+                key={`prices/${viewKey}`}
+                changes={data?.priceChanges ?? []}
+                currency={baseCurrency}
+                convert={convert}
+                canConvert={canConvert}
+              />
+              {data?.nextYear && (
+                <NextYear
+                  key={`next/${viewKey}`}
+                  year={followingYear}
+                  charges={data.nextYear}
+                  currency={baseCurrency}
+                  convert={convert}
+                  canConvert={canConvert}
                 />
               )}
               <ActivityCalendar

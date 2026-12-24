@@ -12,7 +12,13 @@ import {
   type ExpenseRow,
 } from '@pancakemaker/ledger/queries'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
-import { getRenewalRadar, selectComingUp, type UpcomingCharge } from './renewals.js'
+import {
+  getChargesOfYear,
+  getRenewalRadar,
+  getYearPriceChanges,
+  selectComingUp,
+  type UpcomingCharge,
+} from './renewals.js'
 import type { Database } from '@pancakemaker/ledger/interface'
 
 describe('getRenewalRadar', () => {
@@ -211,5 +217,150 @@ describe('selectComingUp', () => {
   it('shows at most five charges', () => {
     const many = Array.from({ length: 8 }, (_, i) => charge(`S${i}`, i, 'monthly'))
     expect(selectComingUp(many)).toHaveLength(5)
+  })
+})
+
+describe('the recurring charges of a year', () => {
+  let db: Database
+  let routeIds: [string, string]
+  let categoryId: string
+  let panels: Record<'monthly' | 'annual', string>
+
+  beforeEach(async () => {
+    db = createTestDatabase()
+    await runMigrations(db)
+    const user = await createUser(db, 'test@example.com', 'USD')
+    const route = await createRoute(db, user.id, 'personal')
+    routeIds = [route.id, route.id]
+    panels = {
+      monthly: (await createPanel(db, route.id, 'Monthly', 'USD', 1, 'monthly')).id,
+      annual: (await createPanel(db, route.id, 'Annual', 'USD', 2, 'annual')).id,
+    }
+    categoryId = (await createCategory(db, route.id, 'Bills', '#ff0000', 0)).id
+  })
+
+  async function addSeries(
+    type: 'monthly' | 'annual',
+    date: string,
+    until: string,
+    description = 'Example Hosting',
+  ): Promise<string> {
+    const place = { panelId: panels[type], categoryId, currency: 'USD' }
+    const { id } = await createExpense(db, { ...place, amount: 1000, date, description })
+    await generateRecurringExpenses(db, until)
+    return id
+  }
+
+  async function pay(amount: number, date: string): Promise<void> {
+    const [{ id }] = await db.query<{ id: string }>('SELECT id FROM expenses WHERE date = ?', [
+      date,
+    ])
+    await updateExpense(db, id, { amount })
+  }
+
+  describe('getYearPriceChanges', () => {
+    const pricesOf = async (year: string): Promise<unknown[]> =>
+      (await getYearPriceChanges(db, routeIds, year)).map(({ from, to, since, perYear }) => ({
+        from,
+        to,
+        since,
+        perYear,
+      }))
+
+    it('compares the last price of the year with the last one before it', async () => {
+      // #given
+      await addSeries('monthly', '2025-10-05', '2026-03-10')
+      await pay(1200, '2025-12-05')
+      for (const date of ['2026-01-05', '2026-02-05', '2026-03-05']) await pay(1500, date)
+
+      // #then
+      expect(await pricesOf('2026')).toEqual([
+        { from: 1200, to: 1500, since: '2026-01-05', perYear: 3600 },
+      ])
+    })
+
+    it('shows two changes in a year as one', async () => {
+      // #given
+      await addSeries('monthly', '2025-12-05', '2026-03-10')
+      await pay(1100, '2026-01-05')
+      await pay(1100, '2026-02-05')
+      await pay(900, '2026-03-05')
+
+      // #then
+      expect(await pricesOf('2026')).toEqual([
+        { from: 1000, to: 900, since: '2026-03-05', perYear: -1200 },
+      ])
+    })
+
+    it('uses the first price of a series that started in the year', async () => {
+      await addSeries('monthly', '2026-01-05', '2026-03-10')
+      await pay(1300, '2026-03-05')
+      expect(await pricesOf('2026')).toEqual([
+        { from: 1000, to: 1300, since: '2026-03-05', perYear: 3600 },
+      ])
+    })
+
+    it('counts an annual charge once a year', async () => {
+      await addSeries('annual', '2025-05-10', '2026-06-01')
+      await pay(1250, '2026-05-10')
+      expect(await pricesOf('2026')).toEqual([
+        { from: 1000, to: 1250, since: '2026-05-10', perYear: 250 },
+      ])
+    })
+
+    it('leaves out what has the same price, was removed, or was stopped', async () => {
+      // #given
+      await addSeries('monthly', '2025-12-05', '2026-02-10')
+      await pay(1500, '2026-02-05')
+      const [{ id }] = await db.query<{ id: string }>(
+        "SELECT id FROM expenses WHERE date = '2026-02-05'",
+      )
+      await softDeleteExpense(db, id)
+      const stopped = await addSeries('monthly', '2025-12-07', '2026-02-10')
+      await pay(1500, '2026-02-07')
+      await db.execute("UPDATE expenses SET recurrence_end_date = '2026-02-07' WHERE id = ?", [
+        stopped,
+      ])
+
+      // #then
+      expect(await pricesOf('2026')).toEqual([])
+    })
+  })
+
+  describe('getChargesOfYear', () => {
+    const chargesOf = async (year: string): Promise<unknown[]> =>
+      (await getChargesOfYear(db, routeIds, year)).map(({ charges, total }) => ({ charges, total }))
+
+    it('counts twelve charges of a monthly series at its latest price', async () => {
+      await addSeries('monthly', '2026-10-31', '2026-12-24')
+      await pay(1500, '2026-11-30')
+      expect(await chargesOf('2027')).toEqual([{ charges: 12, total: 18000 }])
+    })
+
+    it('counts twelve as well after a move to another day', async () => {
+      const id = await addSeries('monthly', '2026-10-03', '2026-12-24')
+      await updateExpense(db, id, { recurrenceDay: 23 })
+      expect(await chargesOf('2027')).toEqual([{ charges: 12, total: 12000 }])
+    })
+
+    it('counts an annual series once', async () => {
+      await addSeries('annual', '2024-02-29', '2026-12-24')
+      expect(await chargesOf('2027')).toEqual([{ charges: 1, total: 1000 }])
+    })
+
+    it.each([
+      ['2027-03-10', [{ charges: 3, total: 3000 }]],
+      ['2026-12-31', []],
+    ])('stops with a series that ends on %s', async (end, expected) => {
+      const id = await addSeries('monthly', '2026-10-05', '2026-12-24')
+      await db.execute('UPDATE expenses SET recurrence_end_date = ? WHERE id = ?', [end, id])
+      expect(await chargesOf('2027')).toEqual(expected)
+    })
+
+    it('leaves out other routes', async () => {
+      await addSeries('annual', '2026-05-10', '2026-12-24')
+      expect(await getChargesOfYear(db, routeIds, '2027')).toHaveLength(1)
+      expect(await getChargesOfYear(db, ['other', 'other'], '2027')).toEqual([])
+    })
   })
 })

@@ -2,7 +2,12 @@ import { screen, cleanup, fireEvent, within } from '@testing-library/react'
 import { Routes, Route } from 'react-router-dom'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
-import { createExpense, getCategoriesByRoute, getPanelsByRoute } from '@pancakemaker/ledger/queries'
+import {
+  createExpense,
+  createPanel,
+  getCategoriesByRoute,
+  getPanelsByRoute,
+} from '@pancakemaker/ledger/queries'
 import { YearView } from './YearView.js'
 
 afterEach(cleanup)
@@ -177,6 +182,47 @@ describe('YearView', () => {
     it('shows the other year next to each month', async () => {
       renderYear('2025')
       expect(await screen.findByRole('button', { name: 'May, $0.00, 2024: $10.00' })).toBeTruthy()
+    })
+  })
+
+  describe('recurring charges', () => {
+    const thisYear = new Date().getFullYear()
+
+    beforeEach(async () => {
+      const { db, state } = getTestDb()
+      const panel = await createPanel(db, state.personalRouteId, 'Bills', 'USD', 9, 'annual')
+      const [category] = await getCategoriesByRoute(db, state.personalRouteId)
+      const add = (date: string, amount: number, sourceExpenseId?: string) =>
+        createExpense(db, {
+          panelId: panel.id,
+          categoryId: category.id,
+          amount,
+          currency: 'USD',
+          date,
+          description: 'Example Domain',
+          sourceExpenseId,
+        })
+      const first = await add(`${thisYear - 1}-01-01`, 1000)
+      await add(`${thisYear}-01-01`, 1200, first.id)
+    })
+
+    it('shows what the next year starts at on the page of the running year', async () => {
+      renderYear(String(thisYear))
+      expect(
+        await screen.findByRole('heading', { name: `${thisYear + 1} starts at $12.00` }),
+      ).toBeTruthy()
+    })
+
+    it('doesn’t on the page of another year', async () => {
+      renderYear(String(thisYear - 1))
+      await screen.findByRole('heading', { name: 'Spending by month' })
+      expect(screen.queryByText(/starts at/)).toBeNull()
+    })
+
+    it('shows the price changes of the year', async () => {
+      renderYear(String(thisYear))
+      const heading = await screen.findByRole('heading', { name: 'Price changes' })
+      expect(within(heading.parentElement!).getByText('+$2.00 a year')).toBeTruthy()
     })
   })
 
