@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -56,7 +55,8 @@ function Cards({ year, cards }: { year: string; cards: StoryCard[] }): ReactNode
     if (index !== open.place) goTo(index)
   }, [index, open.place, goTo])
 
-  useEffect(() => {
+  // The page listens as soon as it shows.
+  useLayoutEffect(() => {
     if (isSharing) return
     const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 }
     function onKeyDown(event: KeyboardEvent): void {
