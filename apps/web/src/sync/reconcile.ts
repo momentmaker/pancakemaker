@@ -2,6 +2,7 @@ import type { Database } from '@pancakemaker/ledger/interface'
 import type { UserRow, CategoryRow, PanelRow, RouteRow } from '@pancakemaker/ledger/queries'
 import { logSyncEntry } from '@pancakemaker/ledger/queries'
 import { LOCAL_USER_EMAIL, seedDefaultData } from '@pancakemaker/ledger/seed'
+import { moveYearNotes } from '../lib/year-notes.js'
 import {
   clearSyncCursor,
   markHistorySynced,
@@ -64,6 +65,7 @@ export async function reconcileAfterAuth(db: Database, serverUser: ServerUser): 
     console.log('[reconcile] account has %d entries, merging this device', history.data.length)
     await mergeIntoAccount(db, localUser, serverUser, history.data)
   }
+  moveYearNotes(localUser.id, serverUser.id)
   for (const table of RECOVERED_TABLES) markHistorySynced(table, serverUser.id)
 }
 

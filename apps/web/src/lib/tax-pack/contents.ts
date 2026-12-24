@@ -1,9 +1,11 @@
+import { NO_RECEIPT_TAG } from '@pancakemaker/ledger/answer-tags'
 import type { ExportRange } from '@pancakemaker/ledger/queries'
 import type { TaxExpense } from '@pancakemaker/ledger/tax-expenses'
+import { hasTag } from '../year-check'
 import { findRate, type DailyRates, type DayRate } from './daily-rates'
 import { packFileName, receiptPath } from './file-names'
 
-export type PackNote = 'No receipt' | 'Receipt not included' | 'No rate'
+export type PackNote = 'No receipt' | 'No receipt exists' | 'Receipt not included' | 'No rate'
 
 export interface PackExpense {
   date: string
@@ -44,7 +46,14 @@ export interface TaxPackContents {
   categories: PackGroup[]
   /** Named YYYY-MM. */
   months: PackGroup[]
-  counts: { converted: number; withoutReceipt: number; missingFiles: number; withoutRate: number }
+  counts: {
+    converted: number
+    withoutReceipt: number
+    /** The person said that there is none. */
+    noReceiptExists: number
+    missingFiles: number
+    withoutRate: number
+  }
 }
 
 export interface TaxPackInput {
@@ -127,7 +136,9 @@ export function describeTaxPack(input: TaxPackInput): TaxPackContents {
     })
 
     const notes: PackNote[] = []
-    if (receipts.length === 0) notes.push('No receipt')
+    if (receipts.length === 0) {
+      notes.push(hasTag(expense, NO_RECEIPT_TAG) ? 'No receipt exists' : 'No receipt')
+    }
     if (included.length < receipts.length) notes.push('Receipt not included')
     if (homeAmount === null) notes.push('No rate')
 
@@ -164,6 +175,7 @@ export function describeTaxPack(input: TaxPackInput): TaxPackContents {
     counts: {
       converted: expenses.filter(({ rate }) => rate !== null).length,
       withoutReceipt: countNote('No receipt'),
+      noReceiptExists: countNote('No receipt exists'),
       missingFiles: listed - files.length,
       withoutRate: countNote('No rate'),
     },

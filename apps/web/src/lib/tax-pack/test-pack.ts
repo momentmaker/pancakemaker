@@ -6,8 +6,11 @@ export function testReceipt(id: string, change: Partial<TaxReceipt> = {}): TaxRe
 }
 
 export function testExpense(change: Partial<TaxExpense> = {}): TaxExpense {
+  const id = crypto.randomUUID()
   return {
-    key: crypto.randomUUID(),
+    id,
+    source_expense_id: null,
+    key: id,
     date: '2026-03-02',
     amount: 4550,
     currency: 'USD',

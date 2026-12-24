@@ -357,6 +357,11 @@ describe('the recurring charges of a year', () => {
       expect(await chargesOf('2027')).toEqual(expected)
     })
 
+    it('doesn’t count the first charge, which is there already', async () => {
+      await addSeries('annual', '2026-03-05', '2026-12-24')
+      expect(await chargesOf('2026')).toEqual([])
+    })
+
     it('leaves out other routes', async () => {
       await addSeries('annual', '2026-05-10', '2026-12-24')
       expect(await getChargesOfYear(db, routeIds, '2027')).toHaveLength(1)

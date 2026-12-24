@@ -114,6 +114,25 @@ describe('formatSummaryHtml', () => {
     ])
   })
 
+  it('lists apart what has no receipt because there is none', () => {
+    const page = read(
+      testPack([testExpense({ description: 'Bank fee', tags: '+no-receipt' }), testExpense()]),
+    )
+    expect(page.querySelectorAll('#attention li')).toHaveLength(1)
+    expect(page.querySelector('#no-receipt h2')!.textContent).toBe('No receipt exists')
+    expect(page.querySelector('#no-receipt li')!.textContent).toContain('Bank fee')
+  })
+
+  it('calls for no attention when the only one without a receipt never had one', () => {
+    const page = read(testPack([hotel, testExpense({ tags: '+no-receipt' })]))
+    expect(page.querySelector('header')!.textContent).toContain('Nothing needs attention.')
+    expect(page.querySelector('#attention')!.textContent).not.toContain('Every expense has its')
+  })
+
+  it('has no such list when there is none', () => {
+    expect(read(testPack([hotel])).querySelector('#no-receipt')).toBeNull()
+  })
+
   it('lists what needs attention', () => {
     // #given
     const pack = testPack(

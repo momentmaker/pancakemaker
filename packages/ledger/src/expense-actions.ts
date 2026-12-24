@@ -1,3 +1,4 @@
+import { isAnswerTag } from './answer-tags.js'
 import type { Database } from './interface.js'
 import {
   createExpense,
@@ -224,7 +225,8 @@ export async function duplicateExpense(
     })
     await logSyncEntry(tx, userId, 'expenses', copy.id, 'create', { ...copy })
     const tags = (await getTagsForExpenses(tx, [live.id])).get(live.id) ?? []
-    if (tags.length > 0) await tagExpense(tx, userId, copy.id, tags)
+    const copied = tags.filter((tag) => !isAnswerTag(tag))
+    if (copied.length > 0) await tagExpense(tx, userId, copy.id, copied)
   })
   return {
     message: 'Expense duplicated for today.',

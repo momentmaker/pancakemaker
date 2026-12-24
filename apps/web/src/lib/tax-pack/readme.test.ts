@@ -7,19 +7,21 @@ const pack = testPack(
     testExpense({ amount: 123_456, receipts: [testReceipt('r1'), testReceipt('r2')] }),
     testExpense({ amount: 2_000_000, currency: 'JPY' }),
     testExpense({ amount: 42_050, currency: 'TWD' }),
+    testExpense({ amount: 1600, tags: '+no-receipt' }),
   ],
   { missingFiles: new Set(['r2']) },
 )
 
 describe('formatReadme', () => {
   it.each([
-    'Expenses: 3',
-    'Total: 1361.58 USD',
+    'Expenses: 4',
+    'Total: 1377.58 USD',
     'Not in that total, because there was no exchange rate: 420.50 TWD',
     'Converted from another currency: 1',
     'Expenses without an exchange rate: 1',
     'Receipt files: 1',
     'Expenses without a receipt: 2',
+    'Expenses for which no receipt exists: 1',
     'Receipt files that couldn’t be included: 1',
   ])('states “%s”, so that it can be checked', (line) => {
     expect(formatReadme(pack)).toContain(`- ${line}\n`)

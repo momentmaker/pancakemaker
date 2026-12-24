@@ -1,9 +1,11 @@
 import { useRef, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
 import type { TaxPackMaker } from '../hooks/useTaxPack'
-import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
+import { useReceiptsToReview } from '../hooks/useUnlinkedReceipts'
 import { downloadFile } from '../lib/export'
+import { rememberPack } from '../lib/year-notes'
 import { MEGABYTE, megabytes } from '../lib/megabytes'
 import type { FinishedTaxPack, TaxPackStep } from '../lib/tax-pack/make-tax-pack'
 import { Button } from './Button'
@@ -34,11 +36,8 @@ const FILE_ACCESS_NOTES = {
 
 function ToReviewLink(): ReactNode {
   const receipts = useReceipts()
-  const rows = useUnlinkedReceipts()
-  if (!receipts) return null
-  const waiting = receipts.waiting.filter(({ expenseKey }) => expenseKey === null)
-  const count = rows.length + withoutStored(waiting, rows).length
-  if (count === 0) return null
+  const count = useReceiptsToReview()
+  if (!receipts || count === 0) return null
   return (
     <p>
       <Link to="/receipts" className="text-neon-cyan hover:underline">
@@ -90,7 +89,10 @@ function message(step: TaxPackStep): ReactNode {
   }
 }
 
-function buttons({ step, answer, cancel }: TaxPackMaker): ReactNode {
+function buttons(
+  { step, answer, cancel }: TaxPackMaker,
+  save: (pack: FinishedTaxPack) => void,
+): ReactNode {
   const cancelButton = (
     <Button variant="ghost" onClick={cancel}>
       Cancel
@@ -122,21 +124,26 @@ function buttons({ step, answer, cancel }: TaxPackMaker): ReactNode {
           {cancelButton}
         </>
       )
-    case 'ready': {
-      const { file, contents } = step.pack
-      return (
-        <Button onClick={() => downloadFile(file, contents.fileName, 'application/zip')}>
-          Save
-        </Button>
-      )
-    }
+    case 'ready':
+      return <Button onClick={() => save(step.pack)}>Save</Button>
     default:
       return null
   }
 }
 
-export function TaxPackStatus({ taxPack }: { taxPack: TaxPackMaker }): ReactNode {
+interface TaxPackStatusProps {
+  taxPack: TaxPackMaker
+  onSaved?: () => void
+}
+
+export function TaxPackStatus({ taxPack, onSaved }: TaxPackStatusProps): ReactNode {
   const { step, answer, cancel } = taxPack
+  const { userId } = useAppState()
+  const save = ({ file, contents, expenses }: FinishedTaxPack): void => {
+    downloadFile(file, contents.fileName, 'application/zip')
+    rememberPack(userId, contents.period, expenses)
+    onSaved?.()
+  }
   const card = useRef<HTMLDivElement>(null)
   // The pressed button goes away, which would leave focus on the body.
   const keepPlace = (): void => card.current?.focus({ preventScroll: true })
@@ -173,7 +180,7 @@ export function TaxPackStatus({ taxPack }: { taxPack: TaxPackMaker }): ReactNode
           />
         </div>
       )}
-      <div className="flex flex-wrap gap-2">{buttons(actions)}</div>
+      <div className="flex flex-wrap gap-2">{buttons(actions, save)}</div>
     </div>
   )
 }

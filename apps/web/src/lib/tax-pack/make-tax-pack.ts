@@ -1,15 +1,14 @@
 import type { Database } from '@pancakemaker/ledger/interface'
 import { localDateString } from '@pancakemaker/ledger/month'
 import type { ExportRange } from '@pancakemaker/ledger/queries'
-import { getReceipt } from '@pancakemaker/ledger/receipts'
-import { getTaxExpenses, type TaxExpense } from '@pancakemaker/ledger/tax-expenses'
+import type { TaxExpense } from '@pancakemaker/ledger/tax-expenses'
 import { downloadReceiptFile } from '../../sync/receipt-api'
-import { waitingReceipts, type WaitingReceipt } from '../../sync/waiting-receipts'
 import { MEGABYTE } from '../megabytes'
 import { collectFiles } from './collect-files'
 import { describeTaxPack, type TaxPackContents } from './contents'
 import { getDailyRates, type DailyRates } from './daily-rates'
 import { formatExpensesCsv } from './expenses-csv'
+import { readPackExpenses } from './pack-expenses'
 import { formatReadme } from './readme'
 import { formatSummaryHtml } from './summary-html'
 
@@ -25,6 +24,8 @@ export type TaxPackQuestion =
 export interface FinishedTaxPack {
   contents: TaxPackContents
   file: Blob
+  /** What it was made from. */
+  expenses: TaxExpense[]
   unsynced: boolean
   /** Why files on the server aren't in it. */
   noFileAccess: Exclude<FileAccess, 'ok'> | null
@@ -50,41 +51,6 @@ export interface TaxPackRun {
   show: (step: TaxPackStep) => void
   /** Rejects when cancelled, so that the run ends and lets go of its files. */
   ask: (question: TaxPackQuestion) => Promise<'retry' | 'continue'>
-}
-
-async function withoutRow(db: Database, files: WaitingReceipt[]): Promise<WaitingReceipt[]> {
-  const rows = await Promise.all(files.map(({ id }) => getReceipt(db, id)))
-  return files.filter((_file, index) => rows[index] === null)
-}
-
-// Reads the waiting files first. One that finishes uploading in between is then seen both
-// here and on its expense, and never in neither place.
-async function readExpenses({ db, userId, range }: TaxPackRun): Promise<{
-  expenses: TaxExpense[]
-  onDevice: Map<string, Blob>
-}> {
-  const waiting = await waitingReceipts.list(userId)
-  const notStored = await withoutRow(db, waiting)
-  const expenses = await getTaxExpenses(db, userId, range)
-  return {
-    expenses: expenses.map((expense) => {
-      const added = notStored
-        .filter(({ id, expenseKey }) => {
-          const isListed = expense.receipts.some((receipt) => receipt.id === id)
-          return expenseKey === expense.key && !isListed
-        })
-        .map(({ id, contentType, bytes }) => ({
-          id,
-          content_type: contentType,
-          byte_size: bytes.byteLength,
-          vendor: null,
-        }))
-      return { ...expense, receipts: [...expense.receipts, ...added] }
-    }),
-    onDevice: new Map(
-      waiting.map(({ id, bytes, contentType }) => [id, new Blob([bytes], { type: contentType })]),
-    ),
-  }
 }
 
 async function getRates(
@@ -153,7 +119,10 @@ async function makeInSteps(run: TaxPackRun): Promise<void> {
   signal.throwIfAborted()
 
   const today = localDateString()
-  const { expenses, onDevice } = await readExpenses(run)
+  const { expenses, waiting } = await readPackExpenses(run.db, run.userId, run.range)
+  const onDevice = new Map(
+    waiting.map(({ id, bytes, contentType }) => [id, new Blob([bytes], { type: contentType })]),
+  )
   signal.throwIfAborted()
   if (expenses.length === 0) {
     show({ name: 'empty' })
@@ -181,6 +150,7 @@ async function makeInSteps(run: TaxPackRun): Promise<void> {
     pack: {
       contents,
       file,
+      expenses,
       unsynced: !isSynced,
       noFileAccess: access !== 'ok' && onServer.length > 0 ? access : null,
     },

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { localDateString } from '@pancakemaker/ledger/month'
 import { useDatabase } from '../db/DatabaseContext'
 import { useAppState } from '../hooks/useAppState'
 import { useTaxPack } from '../hooks/useTaxPack'
+import { yearToClose } from '../lib/closing-year'
 import { exportData } from '../lib/export'
 import { Card } from './Card'
 import { Button } from './Button'
@@ -25,6 +27,7 @@ export function ExportCard() {
   const thisYear = new Date().getFullYear()
   const range = { ...(from && { from }), ...(to && { to }) }
   const taxPack = useTaxPack()
+  const year = yearToClose(localDateString())
   const location = useLocation()
 
   useEffect(() => {
@@ -136,6 +139,12 @@ export function ExportCard() {
         </Button>
       </div>
       <TaxPackStatus taxPack={taxPack} />
+      <Link
+        to={`/year/${year}/close`}
+        className="mt-3 inline-flex min-h-8 items-center text-xs text-neon-cyan hover:underline"
+      >
+        See what is left to do for {year} →
+      </Link>
     </Card>
   )
 }

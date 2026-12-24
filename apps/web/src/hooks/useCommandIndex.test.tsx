@@ -5,6 +5,8 @@ import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
 import { getCategoriesByRoute, getPanelsByRoute, createExpense } from '@pancakemaker/ledger/queries'
 import type { CommandItem } from '../lib/command-palette/types.js'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
+import { localDateString } from '@pancakemaker/ledger/month'
+import { yearToClose } from '../lib/closing-year.js'
 
 afterEach(cleanup)
 
@@ -70,6 +72,7 @@ describe('useCommandIndex', () => {
       'Upcoming',
       'Lenses',
       'Yearly review',
+      'Close the year',
     ])
     // Personal (10) + Business (8) seeded categories are both indexed.
     expect(items.filter((i) => i.group === 'Categories').length).toBe(18)
@@ -101,6 +104,13 @@ describe('useCommandIndex', () => {
     expect(actions.navigate).toHaveBeenCalledWith(`/personal/category/${expenseCategoryId}`, {
       state: { month: '2026-04' },
     })
+  })
+
+  it('opens the last year that can be closed', async () => {
+    renderWithProviders(<Probe />, '/personal')
+    await waitFor(() => expect(items.length).toBeGreaterThan(0))
+    find('Close the year').run()
+    expect(actions.navigate).toHaveBeenCalledWith(`/year/${yearToClose(localDateString())}/close`)
   })
 
   it('action items run the injected effects', async () => {

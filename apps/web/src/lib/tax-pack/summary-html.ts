@@ -110,18 +110,34 @@ ${expenses.map((expense) => expenseRow(pack, expense)).join('\n')}
 </table></div>`
 }
 
-function attentionList(pack: TaxPackContents, heading: string, note: PackNote): string {
-  const items = pack.expenses
+const itemsWith = (pack: TaxPackContents, note: PackNote): string[] =>
+  pack.expenses
     .filter(({ notes }) => notes.includes(note))
     .map(
       ({ date, title, amount, currency }) =>
         `<li>${date} <bdi>${escape(title)}</bdi> ${formatMoney(amount, currency)}</li>`,
     )
+
+function attentionList(pack: TaxPackContents, heading: string, note: PackNote): string {
+  const items = itemsWith(pack, note)
   if (items.length === 0) return ''
   return `<h3>${heading} (${items.length})</h3>
 <ul>
 ${items.join('\n')}
 </ul>`
+}
+
+function withoutAnyReceipt(pack: TaxPackContents): string {
+  const items = itemsWith(pack, 'No receipt exists')
+  if (items.length === 0) return ''
+  return `
+<section id="no-receipt">
+<h2>No receipt exists</h2>
+<p>For these, the person said that there is none.</p>
+<ul>
+${items.join('\n')}
+</ul>
+</section>`
 }
 
 export function formatSummaryHtml(pack: TaxPackContents): string {
@@ -172,8 +188,8 @@ ${pack.categories.map((category) => categorySection(pack, category)).join('\n')}
 </section>
 <section id="attention">
 <h2>Needs attention</h2>
-${lists.length > 0 ? lists.join('\n') : `<p>Nothing. Every expense has its receipt and an amount in ${escape(homeCurrency)}.</p>`}
-</section>
+${lists.length > 0 ? lists.join('\n') : `<p>Nothing. ${pack.counts.noReceiptExists > 0 ? 'Every other expense has its receipt, and all have' : 'Every expense has its receipt and'} an amount in ${escape(homeCurrency)}.</p>`}
+</section>${withoutAnyReceipt(pack)}
 </main>
 </body>
 </html>

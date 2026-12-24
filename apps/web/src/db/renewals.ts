@@ -267,7 +267,10 @@ export async function getChargesOfYear(
       series.date,
       copies.at(-1)?.date ?? null,
       `${year}-12-31`,
-    ).filter((date) => date.startsWith(year) && (endDate === null || date <= endDate)).length
+    ).filter(
+      (date) =>
+        date !== series.date && date.startsWith(year) && (endDate === null || date <= endDate),
+    ).length
     if (charges === 0) continue
     const { amount, currency } = liveCharges(read).at(-1)!
     all.push({ ...describeSeries(series), currency, charges, total: amount * charges })

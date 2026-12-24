@@ -162,7 +162,7 @@ describe('shared expense actions', () => {
 
   it('copies tags and literal imported notes, and reverses a duplicate or removal', async () => {
     const original = await expense('Supplier +literal')
-    await tagExpense(db, userId, original.id, ['office'])
+    await tagExpense(db, userId, original.id, ['office', 'No-Receipt', 'not-duplicate'])
     const copy = await duplicateExpense(db, userId, original, personalPanel)
     const [duplicate] = await db.query<{ id: string; description: string }>(
       'SELECT id, description FROM expenses WHERE id != ?',

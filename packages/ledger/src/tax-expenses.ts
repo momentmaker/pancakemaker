@@ -6,6 +6,8 @@ import type { ReceiptRow } from './receipts.js'
 export type TaxReceipt = Pick<ReceiptRow, 'id' | 'content_type' | 'byte_size' | 'vendor'>
 
 export interface TaxExpense {
+  id: string
+  source_expense_id: string | null
   key: string
   date: string
   amount: number
@@ -40,6 +42,8 @@ export async function getTaxExpenses(
   const to = range.to || null
   const expenses = await db.query<Omit<TaxExpense, 'receipts'>>(
     `SELECT
+       e.id,
+       e.source_expense_id,
        ${EXPENSE_KEY_SQL} AS key,
        e.date,
        e.amount,

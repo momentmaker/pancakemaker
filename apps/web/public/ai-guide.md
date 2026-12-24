@@ -13,6 +13,7 @@
 - **See what changed.** Open **Monthly review** on the dashboard and expand a category to see the expenses for each period. The current month is compared through the same day of the previous month.
 - **Share a trip.** Open its Lens and choose **Share recap**. The preview includes totals by original currency and lets you add daily totals and the largest expense amount. Copy the recap text or download a PNG card to share.
 - **Export records.** Go to **Settings → Export Data** for CSV or JSON. A date range is optional.
+- **Close a year.** In **Yearly review**, choose **Close** and the year, or open it from the dashboard between December 15 and April 15. The page lists what is left for all Business expenses and Personal ones tagged `+deductible`: receipts to review, missing receipts, possible duplicates, and expenses without a name. **There is none** settles an expense that never had a receipt, and **Keep both** settles two that only look alike. Make the Tax Pack on the same page. It later says when something in the pack has changed, on the device that made it.
 - **Make a Tax Pack.** Go to **Settings → Export Data**, choose the dates and press **Tax Pack**. When it's ready, press **Save**. The ZIP holds Business expenses and Personal ones tagged `+deductible`: a summary to read or print, `expenses.csv`, the receipt files, and a `README.md` for an AI. Amounts in other currencies are converted at the rate of their date. Income isn't in it. To get the receipt files, be signed in to cloud sync.
 - **Move or restore an existing Pancakemaker ledger.** Go to **Settings → Backup & Restore**. Download the backup from the original device and restore the `.pancake` file on the other device. Restore merges the backup into the existing ledger. Reserve restore for backups created by Pancakemaker.
 - **Self-host.** Follow the [project README](https://github.com/momentmaker/pancakemaker#run-your-own-pancakemaker) for the static web app and the optional sync backend.
@@ -96,6 +97,7 @@ The description of each tool has the details. These are the rules that matter mo
 - If you can't send files, give the person the `page` from the answer. They open it, signed in to the same account, and add all the files at once. Each goes to its expense by file name, and the page asks about names that aren't clear. It makes photos smaller by itself.
 - Files can arrive for 30 days. To see what is missing, call `list_activity` with the batch and read `waiting`. For new links, repeat the call.
 - An expense that already has a receipt is refused unless you set `extra`. Use that only for one more receipt, not to try again.
+- To help close a year, search with `has_receipt: false`. If the person says that an expense never had a receipt, add the tag `no-receipt` to it. If two expenses look alike and the person says that both are right, add `not-duplicate` to the later one. `tags` replaces all tags of an expense, so give the ones it has too.
 - Before you ask for files, call `list_receipts`. It shows receipts that are already in Pancakemaker but not on an expense. Look at them with `get_receipt`, and put them on an expense with `link_receipt`.
 
 ### Limits

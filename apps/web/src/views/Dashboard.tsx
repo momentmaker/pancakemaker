@@ -28,6 +28,7 @@ import { ExpensePreviewRow } from '../components/ExpensePreviewRow'
 import { QuickAdd } from '../components/QuickAdd'
 import { UnconvertedNote } from '../components/UnconvertedNote'
 import { Button } from '../components/Button'
+import { CloseYearCard } from '../components/CloseYearCard'
 import { ComingUpCard } from '../components/ComingUpCard'
 import { ReceiptsToReviewCard } from '../components/ReceiptsToReviewCard'
 import { SpendingPaceCard } from '../components/SpendingPaceCard'
@@ -380,6 +381,7 @@ export function Dashboard() {
       </div>
 
       <ReceiptsToReviewCard />
+      <CloseYearCard />
 
       {loading && !stats && (
         <div className="mt-8 flex justify-center py-8">
