@@ -19,7 +19,12 @@ import {
   updateCategory,
   updateExpense,
 } from '@pancakemaker/ledger/queries'
-import { changeReceipt, createReceipt, type ReceiptChange } from '@pancakemaker/ledger/receipts'
+import {
+  changeReceipt,
+  createReceipt,
+  getUnlinkedReceipts,
+  type ReceiptChange,
+} from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
@@ -1734,6 +1739,33 @@ describe('undoing a change to a receipt', () => {
     // #then
     expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 2 })
     expect(await onPhone(lunch)).toMatchObject({ deleted: 0, receipts: 'receipt-1' })
+    await everywhere()
+  })
+
+  it('moves it back to an expense that the same batch deleted before', async () => {
+    // #given
+    await syncDevice(d1, phone)
+    const { batch } = await aiDeletes(lunch)
+    await attachOn(phone, 'receipt-1', lunch)
+    await aiLinks('receipt-1', shoes, { options: { batch } })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 2 })
+    expect(await onPhone(lunch)).toMatchObject({ deleted: 0, receipts: 'receipt-1' })
+    await everywhere()
+  })
+
+  it('puts it back in the tray when it came from an expense that is still gone', async () => {
+    // #given
+    await syncDevice(d1, phone)
+    await aiDeletes(lunch)
+    await attachOn(phone, 'receipt-1', lunch)
+    const { batch } = await aiLinks('receipt-1', shoes, { options: { summary: 'Tidy up' } })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    await syncDevice(d1, phone)
+    expect((await getUnlinkedReceipts(phone.db)).map(({ id }) => id)).toEqual(['receipt-1'])
     await everywhere()
   })
 

@@ -140,7 +140,11 @@ async function run(seed: number, steps: string[]): Promise<void> {
     access: 'edit',
     now: new Date(),
   })
-  const isExpected = isTagOfGoneExpense(() => readWholeLog(d1, PERSON))
+  const people: PersonDevice[] = []
+  const isExpected = isTagOfGoneExpense(
+    () => readWholeLog(d1, PERSON),
+    () => people,
+  )
   let today = DAYS[0]
 
   // Like the app, which adds the charges that are due after each sync.
@@ -162,8 +166,9 @@ async function run(seed: number, steps: string[]): Promise<void> {
     readBefore: new Map(),
   }
   const alwaysOnline = await anotherDevice(d1, PERSON)
+  people.push(laptop, phone)
   const devices: PersonDevices = {
-    all: [laptop, phone],
+    all: people,
     seriesEnds: new Set(),
   }
 

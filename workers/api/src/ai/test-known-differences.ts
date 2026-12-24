@@ -22,7 +22,8 @@ import { positionOf, type FailedEntry, type TestDevice } from './test-device.js'
 //
 // These are refused or skipped, with the same rows everywhere:
 //
-// 5. A tag can come after its expense went for good with a category or panel.
+// 5. A tag can come after its expense went for good with a category or panel, or for a charge that
+//    this device doesn't have because of 1.
 // 6. Moved to the other route on one device, an expense can get a category of its old route when
 //    another device deletes the category it had. The app then asks for a category first.
 // 7. Undo of a change fails when the expense changed on another device, or when its old category
@@ -43,12 +44,13 @@ function areCrossed(a: SyncPullEntry, b: SyncPullEntry, devices: Writers): boole
   return positionOf(b) > readBeforeA && positionOf(a) > readBeforeB
 }
 
-/** Cases 1 and 2: without the rows of those charges. */
-export function withoutCrossedCharges(
-  tables: Tables,
-  log: SyncPullEntry[],
-  devices: Writers,
-): Tables {
+interface CrossedCharges {
+  crossed: Set<unknown> // the ones with such a change of their own
+  withTheirFirst: Set<unknown> // the first charges that the others go with
+  goneWithGroup: Set<unknown>
+}
+
+function crossedCharges(log: SyncPullEntry[], devices: Writers): CrossedCharges {
   const changes = log
     .filter(({ table_name }) => table_name === 'expenses')
     .map((entry) => ({ entry, values: JSON.parse(entry.payload) as DatabaseRow }))
@@ -81,6 +83,16 @@ export function withoutCrossedCharges(
     const changesEnd = entry.action === 'update' && 'recurrence_end_date' in values
     if (changesEnd || goneWithGroup.has(id)) withTheirFirst.add(id)
   }
+  return { crossed, withTheirFirst, goneWithGroup }
+}
+
+/** Cases 1 and 2: without the rows of those charges. */
+export function withoutCrossedCharges(
+  tables: Tables,
+  log: SyncPullEntry[],
+  devices: Writers,
+): Tables {
+  const { crossed, withTheirFirst, goneWithGroup } = crossedCharges(log, devices)
   const isLeftOut = ({ id, source_expense_id: first, deleted_at }: DatabaseRow): boolean =>
     crossed.has(id) ||
     withTheirFirst.has(first) ||
@@ -133,11 +145,13 @@ export function withoutKnownDifferences(tables: Tables, log: SyncPullEntry[]): T
 
 /** Case 5: whether this entry is a tag of such an expense. */
 export const isTagOfGoneExpense =
-  (readLog: () => Promise<SyncPullEntry[]>) =>
+  (readLog: () => Promise<SyncPullEntry[]>, getDevices: () => Writers) =>
   async ({ kind, id }: FailedEntry): Promise<boolean> => {
     if (kind !== 'expense_tags create') return false
     const [expenseId] = id.split(':')
-    const entries = (await readLog()).filter((entry) => entry.table_name === 'expenses')
+    const log = await readLog()
+    if (crossedCharges(log, getDevices()).crossed.has(expenseId)) return true
+    const entries = log.filter((entry) => entry.table_name === 'expenses')
     const payloads = entries.map(({ record_id, payload }) => ({
       ...(JSON.parse(payload) as { deletedWith?: string; source_expense_id?: string | null }),
       id: record_id,

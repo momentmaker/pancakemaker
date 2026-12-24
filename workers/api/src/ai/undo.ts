@@ -373,14 +373,16 @@ function isReceiptAsLeft(
   return !isChangedByLaterBatch(undoing, change) && isSameReceipt(expected, current)
 }
 
-// The tray takes a receipt whose expense is gone.
+// The tray takes a receipt whose expense is gone. One that came from the tray gets the key that it
+// had there, because a later step of this undo can bring that expense back.
 async function keyToPutBack(
   { tx, putInTray }: Undoing,
   id: string,
-  { expense_key }: ReceiptSnapshot,
+  { expense_key, expense_id }: ReceiptSnapshot,
 ): Promise<string | null> {
   putInTray.delete(id)
-  if (expense_key === null || (await findExpenseByKey(tx, expense_key))) return expense_key
+  if (expense_key === null || expense_id === null) return expense_key
+  if (await findExpenseByKey(tx, expense_key)) return expense_key
   putInTray.add(id)
   return null
 }

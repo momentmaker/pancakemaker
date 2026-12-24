@@ -26,7 +26,12 @@ type Values = Record<Field, { value: unknown; by: string }[]> // 'person' or a b
 
 interface BatchedReceipt {
   // The ones not undone yet. One that was removed with its expense has the key of that.
-  changes: { before: SeenReceipt | undefined; after: SeenReceipt; withExpense: string | null }[]
+  changes: {
+    before: SeenReceipt | undefined
+    after: SeenReceipt
+    withExpense: string | null
+    isFromGoneExpense: boolean
+  }[]
   isTouchedByOthers: boolean
 }
 
@@ -99,7 +104,13 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
       seen.liveKeys.has(key) &&
       !now.liveKeys.has(key)
     const batched = batchOf(batch).get(id) ?? { changes: [], isTouchedByOthers: false }
-    batched.changes.push({ before, after, withExpense: wentWithExpense ? key : null })
+    const keyBefore = before?.expense_key ?? null
+    batched.changes.push({
+      before,
+      after,
+      withExpense: wentWithExpense ? key : null,
+      isFromGoneExpense: keyBefore !== null && !seen.liveKeys.has(keyBefore),
+    })
     batchOf(batch).set(id, batched)
   }
 
@@ -172,9 +183,14 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
   const isWaitingForExpense = ({ changes }: BatchedReceipt, now: Seen): boolean =>
     changes.some(({ withExpense }) => withExpense !== null && !now.liveKeys.has(withExpense))
 
-  function isBack(before: SeenReceipt | undefined, receipt: SeenReceipt, now: Seen): boolean {
+  function isBack(
+    { before, isFromGoneExpense }: BatchedReceipt['changes'][number],
+    receipt: SeenReceipt,
+    now: Seen,
+  ): boolean {
     if (!before) return receipt.deleted === 1
-    const key = now.liveKeys.has(before.expense_key ?? '') ? before.expense_key : null
+    const keepsKey = isFromGoneExpense || now.liveKeys.has(before.expense_key ?? '')
+    const key = keepsKey ? before.expense_key : null
     return differences({ ...before, expense_key: key }, receipt).length === 0
   }
 
@@ -182,7 +198,7 @@ export async function trackLastReceiptWriter(db: Database): Promise<LastReceiptW
     return [...batchOf(batch)]
       .filter(([id, batched]) => !keptIds.has(id) && !batched.isTouchedByOthers)
       .filter(([, batched]) => !isWaitingForExpense(batched, now))
-      .filter(([id, { changes }]) => !isBack(changes[0].before, now.receipts.get(id)!, now))
+      .filter(([id, { changes }]) => !isBack(changes[0], now.receipts.get(id)!, now))
       .map(([id, { changes }]) => `receipt ${id} should be ${JSON.stringify(changes[0].before)}`)
   }
 
