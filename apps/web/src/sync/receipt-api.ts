@@ -17,8 +17,8 @@ export function uploadReceiptFile(
   })
 }
 
-export function downloadReceiptFile(id: string): Promise<ApiResult<Blob>> {
-  return apiDownload(`/receipts/${id}/file`)
+export function downloadReceiptFile(id: string, signal?: AbortSignal): Promise<ApiResult<Blob>> {
+  return apiDownload(`/receipts/${id}/file`, signal)
 }
 
 export function scanReceiptFile(

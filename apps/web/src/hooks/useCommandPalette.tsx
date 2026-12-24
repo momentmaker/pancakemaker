@@ -60,11 +60,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       exportJson: () => {
         exportData(db, userId, 'json').catch((err) => console.error('Export failed', err))
       },
-      exportTaxEnvelope: () => {
-        exportData(db, userId, 'tax', { from: `${new Date().getFullYear()}-01-01` }).catch((err) =>
-          console.error('Export failed', err),
-        )
-      },
+      openTaxPack: () => navigate('/settings#tax-pack'),
     }),
     [navigate, openQuickAdd, addReceipt, openCheatsheet, forceSync, requestFocus, db, userId],
   )

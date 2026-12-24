@@ -11,7 +11,7 @@ import {
 import type { Database } from '@pancakemaker/ledger/interface'
 import { createTestDatabase } from '@pancakemaker/ledger/test-db'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
-import { formatCSV, formatJSON, exportData, formatTaxEnvelope } from './export'
+import { downloadFile, formatCSV, formatJSON, exportData } from './export'
 import { applyCsvMapping, mappingForPancakemakerCsv, parseImportCsv } from './expense-import'
 
 const rows: ExportRow[] = [
@@ -81,77 +81,6 @@ describe('formatCSV', () => {
   it('returns only header for empty rows', () => {
     const csv = formatCSV([])
     expect(csv).toBe('Date,Amount,Currency,Category,Panel,Type,Description,Tags')
-  })
-})
-
-describe('formatTaxEnvelope', () => {
-  const business = (category: string, amount: number, date: string): ExportRow => ({
-    date,
-    amount,
-    currency: 'USD',
-    category,
-    panel: 'Daily',
-    route_type: 'business',
-    description: category.toLowerCase(),
-    tags: '',
-  })
-  const envelopeRows: ExportRow[] = [
-    business('Software', 2000, '2026-02-01'),
-    business('Software', 3000, '2026-03-01'),
-    business('Travel', 50000, '2026-03-05'),
-    { ...rows[0], description: 'phone bill', tags: '+deductible' },
-    { ...rows[0], description: 'gym' },
-  ]
-
-  it('names the period at the top', () => {
-    const csv = formatTaxEnvelope(envelopeRows, { from: '2026-01-01', to: '2026-03-31' })
-    expect(csv.split('\n')[0]).toBe('pancakemaker tax envelope,2026-01-01,2026-03-31')
-  })
-
-  it('totals each category, largest first', () => {
-    const lines = formatTaxEnvelope(envelopeRows, {}).split('\n')
-    const start = lines.indexOf('Category,Expenses,Total,Currency')
-    expect(lines.slice(start + 1, start + 4)).toEqual([
-      'Travel,1,500.00,USD',
-      'Software,2,50.00,USD',
-      'Health,1,15.00,USD',
-    ])
-  })
-
-  it('keeps business expenses and personal ones tagged +deductible, nothing else', () => {
-    const lines = formatTaxEnvelope(envelopeRows, {}).split('\n')
-    const items = lines.slice(
-      lines.indexOf('Date,Amount,Currency,Category,Panel,Source,Description,Tags') + 1,
-    )
-    expect(items.map((l) => l.split(',')[6])).toEqual([
-      'travel',
-      'software',
-      'software',
-      'phone bill',
-    ])
-  })
-
-  it('marks why a personal expense was included', () => {
-    const csv = formatTaxEnvelope(envelopeRows, {})
-    expect(csv).toContain('Personal +deductible,phone bill')
-  })
-
-  it('keeps formula-like categories and panels in text cells, in the summary too', () => {
-    const csv = formatTaxEnvelope(
-      [{ ...business('=1+2', 500, '2026-01-20'), panel: '-Daily', description: 'Train' }],
-      {},
-    )
-    expect(csv).toContain('\n"\t=1+2",1,5.00,USD\n')
-    expect(csv).toContain('\n2026-01-20,5.00,USD,"\t=1+2","\t-Daily",Business,Train,')
-  })
-
-  it('quotes formula-like descriptions as text in the itemized CSV', () => {
-    expect(
-      formatTaxEnvelope(
-        [{ ...business('Travel', 500, '2026-01-20'), description: '  @amount' }],
-        {},
-      ),
-    ).toContain('"\t  @amount"')
   })
 })
 
@@ -246,5 +175,18 @@ describe('exportData', () => {
     await exportData(db, userId, 'json')
     expect(lastDownload).toMatch(/^pancakemaker-.*\.json$/)
     expect(blobContents[0]).toBe(formatJSON(await getExportRows(db, userId)))
+  })
+
+  it('keeps a file’s address long enough for a slow browser to save it', () => {
+    // #given
+    vi.useFakeTimers()
+
+    // #when
+    downloadFile('text', 'a.csv', 'text/csv')
+    const revokedAtOnce = vi.mocked(URL.revokeObjectURL).mock.calls.length
+    vi.advanceTimersByTime(60_000)
+
+    // #then
+    expect([revokedAtOnce, vi.mocked(URL.revokeObjectURL).mock.calls]).toEqual([0, [['blob:test']]])
   })
 })

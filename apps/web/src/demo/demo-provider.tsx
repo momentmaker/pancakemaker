@@ -28,7 +28,7 @@ export function DemoSyncProvider({ children }: { children: ReactNode }) {
       value={{
         status: 'local',
         triggerSync: noopSync,
-        forceSync: noopSync,
+        forceSync: async () => false,
         markPending: () => {},
         notifyLocalChange,
         dataVersion,

@@ -789,6 +789,16 @@ export async function getDashboardExpenses(
 
 // --- Export ---
 
+// The tags of the expense `e`, such as '+client +deductible'.
+export const EXPENSE_TAGS_SQL = `COALESCE((
+  SELECT GROUP_CONCAT(tag, ' ') FROM (
+    SELECT DISTINCT '+' || LOWER(t.name) AS tag
+    FROM expense_tags et JOIN tags t ON t.id = et.tag_id
+    WHERE et.expense_id = e.id
+    ORDER BY tag
+  )
+), '')`
+
 export async function getExportRows(
   db: Database,
   userId: string,
@@ -805,14 +815,7 @@ export async function getExportRows(
        p.name AS panel,
        r.type AS route_type,
        COALESCE(e.description, '') AS description,
-       COALESCE((
-         SELECT GROUP_CONCAT(tag, ' ') FROM (
-           SELECT DISTINCT '+' || LOWER(t.name) AS tag
-           FROM expense_tags et JOIN tags t ON t.id = et.tag_id
-           WHERE et.expense_id = e.id
-           ORDER BY tag
-         )
-       ), '') AS tags
+       ${EXPENSE_TAGS_SQL} AS tags
      FROM expenses e
      JOIN panels p ON e.panel_id = p.id
      JOIN categories c ON e.category_id = c.id

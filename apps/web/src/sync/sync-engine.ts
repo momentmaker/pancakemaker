@@ -32,7 +32,8 @@ export type SyncStatus = 'synced' | 'pending' | 'offline' | 'local' | 'error' | 
 
 export interface SyncEngine {
   getStatus(): SyncStatus
-  sync(force?: boolean): Promise<void>
+  /** Resolves with whether it sent and received everything there was when it started. */
+  sync(force?: boolean): Promise<boolean>
   start(): void
   stop(): void
   onStatusChange(listener: (status: SyncStatus) => void): () => void
@@ -83,7 +84,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       : statusWithoutToken()
   let syncing = false
   let stopped = false
-  let nextSync: Promise<void> | null = null
+  let nextSync: Promise<boolean> | null = null
   let startNextSync: (() => void) | null = null
   let consecutiveFailures = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -251,7 +252,7 @@ export function createSyncEngine(db: Database): SyncEngine {
 
   // The sync under way may already have pulled, and so miss what a forced one is for. One more
   // is enough for everyone who asks before it starts.
-  function syncAfterThisOne(): Promise<void> {
+  function syncAfterThisOne(): Promise<boolean> {
     nextSync ??= new Promise<void>((resolve) => {
       startNextSync = resolve
     }).then(() => {
@@ -261,17 +262,17 @@ export function createSyncEngine(db: Database): SyncEngine {
     return nextSync
   }
 
-  async function sync(force?: boolean): Promise<void> {
-    if (stopped) return
-    if (syncing || nextSync) return force ? syncAfterThisOne() : undefined
+  async function sync(force?: boolean): Promise<boolean> {
+    if (stopped) return false
+    if (syncing || nextSync) return force ? syncAfterThisOne() : false
     if (!navigator.onLine) {
       setStatus('offline')
-      return
+      return false
     }
     const storedToken = getStoredToken()
     if (!storedToken) {
       setStatus(statusWithoutToken())
-      return
+      return false
     }
     if (force) {
       consecutiveFailures = 0
@@ -283,7 +284,7 @@ export function createSyncEngine(db: Database): SyncEngine {
         consecutiveFailures,
       )
       setStatus('error')
-      return
+      return false
     }
 
     syncing = true
@@ -291,14 +292,16 @@ export function createSyncEngine(db: Database): SyncEngine {
     console.log('[sync] starting sync cycle')
 
     let cycleToken = storedToken
+    let worked = false
     let completed = false
     try {
       cycleToken = await renewIfDue(cycleToken)
       const pushOk = await push()
       const pullOk = await pull()
+      worked = pushOk && pullOk
 
       const remaining = await getUnsyncedEntries(db)
-      if (!pushOk || !pullOk) {
+      if (!worked) {
         consecutiveFailures++
         if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
           setStatus('error')
@@ -324,7 +327,7 @@ export function createSyncEngine(db: Database): SyncEngine {
           setStatus('pending')
           scheduleRetry(SYNC_CATCHUP_MS)
         }
-        return
+        return false
       }
       consecutiveFailures++
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
@@ -340,6 +343,7 @@ export function createSyncEngine(db: Database): SyncEngine {
       for (const fn of attemptedListeners) fn()
     }
     if (completed) for (const fn of syncedListeners) fn()
+    return worked
   }
 
   function markSignedOut(): void {

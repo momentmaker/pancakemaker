@@ -104,7 +104,8 @@ export function BackupCard() {
         wins.
       </p>
       <p className="mt-1 text-xs text-text-muted">
-        Receipt details are included. The receipt files stay in your sync account.
+        Receipt details are included. The receipt files stay in your sync account. The Tax Pack
+        downloads those on Business and deductible expenses.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button variant="secondary" data-fhint onClick={handleDownload} disabled={busy}>

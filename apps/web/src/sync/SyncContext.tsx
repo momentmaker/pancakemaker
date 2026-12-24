@@ -16,7 +16,8 @@ import { createSyncEngine, type SyncStatus, type SyncEngine } from './sync-engin
 interface SyncState {
   status: SyncStatus
   triggerSync: () => Promise<void>
-  forceSync: () => Promise<void>
+  /** Resolves with whether the sync worked. */
+  forceSync: () => Promise<boolean>
   markPending: () => void
   notifyLocalChange: (tables: Iterable<string>) => void
   dataVersion: number
@@ -92,7 +93,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const forceSync = useCallback(async () => {
-    await engineRef.current?.sync(true)
+    return (await engineRef.current?.sync(true)) ?? false
   }, [])
 
   const markPending = useCallback(() => {

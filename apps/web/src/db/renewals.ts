@@ -1,4 +1,5 @@
 import type { Database } from '@pancakemaker/ledger/interface'
+import { addDays } from '@pancakemaker/ledger/month'
 import type { ExpenseRow } from '@pancakemaker/ledger/queries'
 import { calculateMissingDates } from '@pancakemaker/ledger/recurring-generator'
 
@@ -49,10 +50,6 @@ interface SeriesRow extends ExpenseRow {
   route_type: 'personal' | 'business'
   category_name: string
   category_color: string
-}
-
-function addDays(date: string, days: number): string {
-  return new Date(Date.parse(date + 'T00:00:00Z') + days * DAY_MS).toISOString().split('T')[0]
 }
 
 function daysBetween(from: string, to: string): number {

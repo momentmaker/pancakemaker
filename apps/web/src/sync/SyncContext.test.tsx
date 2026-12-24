@@ -3,6 +3,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
+import { createUser, logSyncEntry } from '@pancakemaker/ledger/queries'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { seedDefaultData } from '@pancakemaker/ledger/seed'
 import { createTestDatabase } from '@pancakemaker/ledger/test-db'
@@ -85,6 +86,42 @@ describe('SyncProvider', () => {
       expect(generated).toHaveLength(1)
       expect(result.current.tableVersions['expenses']).toBeGreaterThan(0)
     })
+    unmount()
+  })
+
+  it.each([
+    { expected: true, when: 'it worked' },
+    { expected: false, when: 'it failed', failPullNumber: 2 },
+    { expected: true, when: 'it worked, but something was added meanwhile', isAdding: true },
+  ])('tells who asks for a sync $expected when $when', async (scenario) => {
+    // #given
+    const signedIn = createTestDatabase()
+    await runMigrations(signedIn)
+    const { id: userId } = await createUser(signedIn, 'user@example.com', 'USD')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const server = installFakeSyncServer({ failPullNumber: scenario.failPullNumber })
+    storeToken('test-token')
+    const { result, unmount } = renderHook(() => useSync(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DatabaseProvider database={signedIn}>
+          <SyncProvider>{children}</SyncProvider>
+        </DatabaseProvider>
+      ),
+    })
+    await waitFor(() => expect(result.current.status).toBe('synced'))
+    server.onRequest = (path) => {
+      if (scenario.isAdding && path === '/sync/pull')
+        void logSyncEntry(signedIn, userId, 'categories', 'c1', 'delete', {})
+    }
+
+    // #when
+    let isSynced: boolean | undefined
+    await act(async () => {
+      isSynced = await result.current.forceSync()
+    })
+
+    // #then
+    expect(isSynced).toBe(scenario.expected)
     unmount()
   })
 })

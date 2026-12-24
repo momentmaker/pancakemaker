@@ -10,7 +10,8 @@
 - **Review spending.** Use **Upcoming** for scheduled recurring charges and **Lenses** for totals across expenses with the same tag. Open **Yearly review** on the dashboard to explore spending by month and day.
 - **See what changed.** Open **Monthly review** on the dashboard and expand a category to see the expenses for each period. The current month is compared through the same day of the previous month.
 - **Share a trip.** Open its Lens and choose **Share recap**. The preview includes totals by original currency and lets you add daily totals and the largest expense amount. Copy the recap text or download a PNG card to share.
-- **Export records.** Go to **Settings → Export Data** for CSV, JSON, or the Tax Envelope. A date range is optional. The Tax Envelope groups Business expenses and Personal expenses tagged `+deductible`, with totals per category and currency.
+- **Export records.** Go to **Settings → Export Data** for CSV or JSON. A date range is optional.
+- **Make a Tax Pack.** Go to **Settings → Export Data**, choose the dates and press **Tax Pack**. When it's ready, press **Save**. The ZIP holds Business expenses and Personal ones tagged `+deductible`: a summary to read or print, `expenses.csv`, the receipt files, and a `README.md` for an AI. Amounts in other currencies are converted at the rate of their date. Income isn't in it. To get the receipt files, be signed in to cloud sync.
 - **Move or restore an existing Pancakemaker ledger.** Go to **Settings → Backup & Restore**. Download the backup from the original device and restore the `.pancake` file on the other device. Restore merges the backup into the existing ledger. Reserve restore for backups created by Pancakemaker.
 - **Self-host.** Follow the [project README](https://github.com/momentmaker/pancakemaker#run-your-own-pancakemaker) for the static web app and the optional sync backend.
 

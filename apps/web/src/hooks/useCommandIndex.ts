@@ -24,7 +24,7 @@ export interface CommandActions {
   focusExpense: (id: string) => void
   exportCsv: () => void
   exportJson: () => void
-  exportTaxEnvelope: () => void
+  openTaxPack: () => void
 }
 
 // Builds the command palette's grouped index from live data — routes, both
@@ -219,11 +219,11 @@ export function useCommandIndex(actions: CommandActions): CommandItem[] {
       run: actions.exportJson,
     })
     items.push({
-      id: 'action:export-tax',
+      id: 'action:tax-pack',
       group: 'Actions',
-      label: 'Export tax envelope (this year)',
-      matchText: 'Export tax envelope accountant business deductible',
-      run: actions.exportTaxEnvelope,
+      label: 'Tax Pack',
+      matchText: 'Tax Pack export accountant business deductible receipts zip',
+      run: actions.openTaxPack,
     })
     items.push({
       id: 'action:cheatsheet',

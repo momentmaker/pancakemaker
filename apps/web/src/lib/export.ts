@@ -20,7 +20,7 @@ function escapeCSVField(value: string): string {
   return value
 }
 
-function escapeCSVText(value: string): string {
+export function escapeCSVText(value: string): string {
   // A leading tab inside a quoted cell keeps formula-like text as text in Excel.
   return escapeCSVField(/^\s*[=+\-@＝＋－＠]/u.test(value) ? `\t${value}` : value)
 }
@@ -58,58 +58,7 @@ export function formatJSON(rows: ExportRow[]): string {
   return JSON.stringify(data, null, 2)
 }
 
-const DEDUCTIBLE_TAG = '+deductible'
-
-function isTaxRelevant(row: ExportRow): boolean {
-  return row.route_type === 'business' || row.tags.split(' ').includes(DEDUCTIBLE_TAG)
-}
-
-// An accountant-ready CSV: business expenses plus personal ones tagged
-// +deductible, summarised per category, then itemised.
-export function formatTaxEnvelope(rows: ExportRow[], range: ExportRange): string {
-  const items = rows.filter(isTaxRelevant).sort((a, b) => b.date.localeCompare(a.date))
-
-  const totals = new Map<
-    string,
-    { category: string; currency: string; count: number; amount: number }
-  >()
-  for (const row of items) {
-    const key = `${row.category}|${row.currency}`
-    const total = totals.get(key) ?? {
-      category: row.category,
-      currency: row.currency,
-      count: 0,
-      amount: 0,
-    }
-    total.count++
-    total.amount += row.amount
-    totals.set(key, total)
-  }
-  const summary = [...totals.values()].sort((a, b) => b.amount - a.amount)
-
-  return [
-    ['pancakemaker tax envelope', range.from ?? 'all time', range.to ?? 'today'].join(','),
-    '',
-    'Category,Expenses,Total,Currency',
-    ...summary.map((t) =>
-      [escapeCSVText(t.category), t.count, (t.amount / 100).toFixed(2), t.currency].join(','),
-    ),
-    '',
-    'Date,Amount,Currency,Category,Panel,Source,Description,Tags',
-    ...items.map((row) =>
-      [
-        row.date,
-        (row.amount / 100).toFixed(2),
-        row.currency,
-        escapeCSVText(row.category),
-        escapeCSVText(row.panel),
-        row.route_type === 'business' ? 'Business' : 'Personal +deductible',
-        escapeCSVText(row.description),
-        escapeCSVField(row.tags),
-      ].join(','),
-    ),
-  ].join('\n')
-}
+const REVOKE_AFTER_MS = 60_000
 
 export function downloadFile(content: string | Blob, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType })
@@ -118,7 +67,8 @@ export function downloadFile(content: string | Blob, filename: string, mimeType:
   a.href = url
   a.download = filename
   a.click()
-  URL.revokeObjectURL(url)
+  // A browser can still be reading a large file well after the click.
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS)
 }
 
 // Query, format, and download in one shot — the single export path shared by
@@ -126,17 +76,14 @@ export function downloadFile(content: string | Blob, filename: string, mimeType:
 export async function exportData(
   db: Database,
   userId: string,
-  format: 'csv' | 'json' | 'tax',
+  format: 'csv' | 'json',
   range: ExportRange = {},
 ): Promise<void> {
   const rows = await getExportRows(db, userId, range)
   const date = localDateString()
   if (format === 'csv') {
     downloadFile(formatCSV(rows), `pancakemaker-${date}.csv`, 'text/csv')
-  } else if (format === 'json') {
-    downloadFile(formatJSON(rows), `pancakemaker-${date}.json`, 'application/json')
   } else {
-    const period = `${range.from ?? 'start'}-to-${range.to ?? date}`
-    downloadFile(formatTaxEnvelope(rows, range), `pancakemaker-tax-${period}.csv`, 'text/csv')
+    downloadFile(formatJSON(rows), `pancakemaker-${date}.json`, 'application/json')
   }
 }

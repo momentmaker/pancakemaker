@@ -21,7 +21,7 @@ Each part gets its own spec, plan and release. This spec covers part 1 only.
 1. **Receipts** (this document).
 2. **AI connection.** Let a person's own AI read and edit their expenses over MCP, with undo. See `2026-12-22-ai-connection-design.md`.
 3. **Move from Wave.** Done by the connected AI instead of a screen in the app: match Wave's expenses against the ones already in Pancakemaker, add only what's missing, attach the receipt files, then compare totals.
-4. **Tax Pack.** Export for any date range, refunds, business-use percentage and a monthly close.
+4. **Tax Pack.** One download with the expenses, totals and receipt files for any date range. See `2026-12-23-tax-pack-design.md`. Refunds, business-use percentage and a monthly close may follow.
 5. **Receipt inbox.** Email forwarding and phone sharing, landing in the tray built here.
 
 ## Accuracy test first
@@ -181,7 +181,7 @@ R2 includes 10 GB a month free. Extra storage costs $0.0185 per GB-month from 20
 
 ## Backups
 
-`.pancake` files include receipt rows but not the files, and the backup card says so. Restoring to a different account keeps the details and shows "File not on this account". Downloading the files comes with the Tax Pack.
+`.pancake` files include receipt rows but not the files, and the backup card says so. Restoring to a different account keeps the details and shows "File not on this account". The Tax Pack downloads the files on business and deductible expenses.
 
 ## Self-hosting
 
