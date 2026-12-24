@@ -17,7 +17,7 @@ import {
 import type { ExpenseRow } from '@pancakemaker/ledger/queries'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { getScanChoice, setScanChoice } from '../lib/receipt-consent.js'
-import { clearToken, storeToken } from '../sync/api-client.js'
+import { clearToken, clearUserEmail, storeToken, storeUserEmail } from '../sync/api-client.js'
 import { uploadWaitingReceipts } from '../sync/receipt-upload.js'
 import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
@@ -596,6 +596,114 @@ describe('telling receipts apart', () => {
     // #then
     expect(await screen.findByText(/^Added Jan \d, \d{1,2}:\d{2}\s[AP]M$/)).toBeTruthy()
     expect(await screen.findByText(/^Added Feb \d, \d{1,2}:\d{2}\s[AP]M$/)).toBeTruthy()
+  })
+})
+
+describe('emailing receipts', () => {
+  const ADDRESS = 'receipts@example.com'
+
+  const text = (): string => document.body.textContent ?? ''
+
+  const showBoth = async (): Promise<void> => {
+    show('/receipts', <ReceiptSettingsCard />)
+    await screen.findByText(/MB used/)
+  }
+
+  beforeEach(() => {
+    config = { ...CONFIG, inboxAddress: ADDRESS }
+    storeUserEmail('a@example.com')
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
+  it('is offered above the tray', async () => {
+    await showBoth()
+
+    expect(text()).toContain(`Or email them to ${ADDRESS} from a@example.com.`)
+    expect(screen.getByRole('link', { name: ADDRESS })).toHaveAttribute('href', `mailto:${ADDRESS}`)
+  })
+
+  it('is explained in Settings', async () => {
+    await showBoth()
+
+    expect(text()).toContain(
+      'Email receipts from a@example.com to this address. They wait in Receipts to review.',
+    )
+    expect(text()).toContain(
+      'If your address is on your own domain, the domain needs a DMARC record. Without one, your emails are dropped without an answer.',
+    )
+  })
+
+  it('says which address to send from when this device doesn’t know it', async () => {
+    clearUserEmail()
+    await showBoth()
+
+    expect(text()).toContain(`Or email them to ${ADDRESS} from the address you sign in with.`)
+    expect(text()).toContain('Email receipts from the address you sign in with to this address.')
+  })
+
+  it('copies the address', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    await showBoth()
+    press('Copy')
+
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
+    expect(writeText.mock.calls).toEqual([[ADDRESS]])
+  })
+
+  it.each([
+    ['is off', { ...CONFIG, inboxAddress: null }],
+    ['isn’t in the settings this device saved', CONFIG],
+  ])('isn’t mentioned when it %s', async (_, without) => {
+    config = without
+    await showBoth()
+
+    expect(text()).not.toMatch(/email/i)
+  })
+})
+
+describe('an emailed receipt', () => {
+  const EMAILED = { ...newReceipt(ID_A), details: { description: 'Your order' } }
+
+  const showTray = async (input: NewReceipt): Promise<void> => {
+    const { db, state } = getTestDb()
+    await createReceipt(db, state.userId, input)
+    show('/receipts')
+    await screen.findByRole('button', { name: 'Review' })
+  }
+
+  it('shows its subject until the vendor is known', async () => {
+    await showTray(EMAILED)
+
+    expect(screen.getByText('Your order')).toBeTruthy()
+  })
+
+  it('shows the vendor once it’s known', async () => {
+    await showTray({ ...EMAILED, details: { ...EMAILED.details, vendor: 'Corner Cafe' } })
+
+    expect([screen.queryByText('Your order'), screen.getByText('Corner Cafe')]).toEqual([
+      null,
+      expect.anything(),
+    ])
+  })
+
+  it('is a new receipt without a subject', async () => {
+    await showTray(newReceipt(ID_A))
+
+    expect(screen.getByText('New receipt')).toBeTruthy()
+  })
+
+  it('starts the expense with its subject', async () => {
+    config = { ...CONFIG, scanning: false }
+    await showTray(EMAILED)
+    press('Review')
+
+    expect((await screen.findByLabelText<HTMLInputElement>(/^Description/)).value).toBe(
+      'Your order',
+    )
   })
 })
 

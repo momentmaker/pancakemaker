@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AddReceiptButton } from '../components/AddReceiptButton'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
+import { InboxLine } from '../components/InboxHint'
 import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
 import { useReceiptCapture } from '../hooks/useReceiptCapture'
 import { useReceipts } from '../hooks/useReceipts'
@@ -11,7 +12,8 @@ import { formatAdded, formatCurrency } from '@pancakemaker/ledger/format'
 
 function describe(row: ReceiptRow): string {
   const total = row.total !== null && row.currency ? formatCurrency(row.total, row.currency) : null
-  return [row.vendor, total, row.receipt_date].filter(Boolean).join(' · ') || 'New receipt'
+  const name = row.vendor ?? row.description
+  return [name, total, row.receipt_date].filter(Boolean).join(' · ') || 'New receipt'
 }
 
 const SCAN_NOTES = { none: 'Not scanned', failed: 'Couldn’t read this one', done: null }
@@ -34,7 +36,7 @@ export function Receipts(): ReactNode {
   if (!receipts || !capture) {
     return <p className="text-sm text-text-muted">Receipts aren’t available here.</p>
   }
-  const { removeReceipt, retryUploads } = receipts
+  const { config, removeReceipt, retryUploads } = receipts
   const items = [
     ...withoutStored(waiting, rows).map((file) => ({
       id: file.id,
@@ -68,6 +70,7 @@ export function Receipts(): ReactNode {
         <h1 className="font-mono text-xl font-bold text-neon-cyan">Receipts to review</h1>
         <AddReceiptButton />
       </div>
+      {config?.inboxAddress && <InboxLine address={config.inboxAddress} />}
       {waiting.length > 0 && (
         <Button
           variant="secondary"
@@ -91,7 +94,10 @@ export function Receipts(): ReactNode {
           <li key={item.id}>
             <Card className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <p id={`receipt-${item.id}`} className="text-sm text-text-primary">
+                <p
+                  id={`receipt-${item.id}`}
+                  className="text-sm text-text-primary [overflow-wrap:anywhere]"
+                >
                   {item.title}
                 </p>
                 <p className="text-xs text-text-muted">Added {formatAdded(item.addedAt)}</p>

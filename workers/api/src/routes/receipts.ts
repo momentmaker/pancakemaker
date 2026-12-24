@@ -47,6 +47,7 @@ receiptRoutes.get('/config', async (c) => {
       scansThisMonth: await scansThisMonth(c.env.DB, c.get('userId'), new Date()),
       storageBytes: available ? await storageUsed(c.env.DB, c.get('userId')) : 0,
     },
+    inboxAddress: c.env.INBOX_ADDRESS || null,
   }
   return c.json(config)
 })

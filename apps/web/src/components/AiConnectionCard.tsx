@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Link } from 'react-router-dom'
 import { Card } from './Card'
 import { Button } from './Button'
+import { CopyableAddress } from './CopyableAddress'
 import { Modal } from './Modal'
 import { SignInCodePanel } from './SignInCodePanel'
 import { useLoadOnReturn } from '../hooks/useLoadOnReturn'
@@ -15,52 +16,10 @@ import {
   type AiConnections,
 } from '../sync/ai-api'
 
-const COPIED_MS = 2000
 const TOUCH_TARGET = 'min-h-11 shrink-0'
 
 const formatDay = (iso: string): string =>
   new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-
-function Address({ address }: { address: string }): ReactNode {
-  // An object, so that copying again is a new result and starts the time again.
-  const [result, setResult] = useState<{ status: 'idle' | 'copied' | 'failed' }>({ status: 'idle' })
-
-  useEffect(() => {
-    if (result.status !== 'copied') return
-    const timer = setTimeout(() => setResult({ status: 'idle' }), COPIED_MS)
-    return () => clearTimeout(timer)
-  }, [result])
-
-  async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(address)
-      setResult({ status: 'copied' })
-    } catch {
-      setResult({ status: 'failed' })
-    }
-  }
-
-  return (
-    <div className="mt-2">
-      <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 select-all break-all rounded-md bg-bg-primary px-3 py-2 font-mono text-xs text-text-primary">
-          {address}
-        </code>
-        <Button variant="secondary" className={TOUCH_TARGET} onClick={() => void copy()}>
-          {result.status === 'copied' ? 'Copied' : 'Copy'}
-        </Button>
-      </div>
-      <span role="status" className="sr-only">
-        {result.status === 'copied' ? 'Copied' : ''}
-      </span>
-      {result.status === 'failed' && (
-        <p role="alert" className="mt-1 text-xs text-red-400">
-          Couldn’t copy. Select the address instead.
-        </p>
-      )}
-    </div>
-  )
-}
 
 interface DisconnectDialogProps {
   connection: AiConnection
@@ -211,7 +170,7 @@ function SignedInAiConnectionCard({ email }: { email: string }): ReactNode {
         Connect your own AI app, such as Claude, to ask about your expenses, or to change them if
         you allow it. Add this address in the app:
       </p>
-      <Address address={loaded.address} />
+      <CopyableAddress address={loaded.address} />
       <p className="mt-2 text-xs text-text-muted">
         A connected AI, and the company that runs it, can see the expenses and receipts it reads.
       </p>

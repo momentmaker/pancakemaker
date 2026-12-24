@@ -4,6 +4,7 @@ import { useReceipts } from '../hooks/useReceipts'
 import { megabytes } from '../lib/megabytes'
 import { setScanChoice, useScanChoice } from '../lib/receipt-consent'
 import { Card } from './Card'
+import { InboxSettings } from './InboxHint'
 import { Toggle } from './Toggle'
 
 export function ReceiptSettingsCard(): ReactNode {
@@ -31,6 +32,7 @@ export function ReceiptSettingsCard(): ReactNode {
           </p>
         </div>
       )}
+      {config.inboxAddress && <InboxSettings address={config.inboxAddress} />}
     </Card>
   )
 }
