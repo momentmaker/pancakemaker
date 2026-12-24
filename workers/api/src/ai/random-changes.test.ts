@@ -1,10 +1,10 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import type { Database } from '@pancakemaker/ledger/interface'
-import {
-  generateRecurringExpenses,
-  removeChargesOfStoppedSeries,
-} from '@pancakemaker/ledger/recurring-generator'
+import { expenseOccurrenceKey, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
+import type { Database, DatabaseRow } from '@pancakemaker/ledger/interface'
+import { getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
+import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
+import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { createTestD1 } from '../test-d1.js'
 import { createTestR2 } from '../test-r2.js'
 import { AiLedger } from './ai-ledger.js'
@@ -19,7 +19,11 @@ import {
   syncDevice,
   testPerson,
 } from './test-device.js'
-import { isTagOfGoneExpense, withoutKnownDifferences } from './test-known-differences.js'
+import {
+  isTagOfGoneExpense,
+  withoutCrossedCharges,
+  withoutKnownDifferences,
+} from './test-known-differences.js'
 import { trackLastWriter } from './test-last-writer.js'
 import { copyAsDatabase, createStorage } from './test-ledger.js'
 import { aSecondPasses, onFakeClock, seededRandom } from './test-random.js'
@@ -46,7 +50,7 @@ const JPEG = {
   contentType: 'image/jpeg',
 } as const
 
-const totals = { steps: 0, undos: 0, files: 0, receiptChanges: 0, comparisons: 0 }
+const totals = { steps: 0, undos: 0, files: 0, receiptChanges: 0, inReview: 0, comparisons: 0 }
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -75,6 +79,50 @@ async function addSeries({ db }: { db: Database }): Promise<void> {
   })
 }
 
+/** The end that the last stop or its undo in the log gave each series. */
+function lastEnds(log: SyncPullEntry[], seriesEnds: Set<string>): Map<unknown, unknown> {
+  return new Map(
+    log
+      .filter(({ id }) => seriesEnds.has(id))
+      .map(({ record_id, payload }) => [
+        record_id,
+        (JSON.parse(payload) as { recurrence_end_date: string | null }).recurrence_end_date,
+      ]),
+  )
+}
+
+/** Each expense that isn't a generated charge, with its own end or the one it should have. */
+const endsOf = (expenses: DatabaseRow[], ends?: Map<unknown, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    expenses
+      .filter((row) => row.source_expense_id === null)
+      .map((row) => [row.id, ends ? (ends.get(row.id) ?? null) : row.recurrence_end_date]),
+  )
+
+function hasOtherDeletedAt({ payload }: SyncPullEntry): boolean {
+  const { deleted_at } = JSON.parse(payload) as { deleted_at?: string | null }
+  return typeof deleted_at === 'string' && Number.isNaN(Date.parse(deleted_at))
+}
+
+/** The live receipts by ID, each as in review or on a live expense. One on neither is lost. */
+async function placesOf(db: Database): Promise<Map<string, string>> {
+  const live = await db.query<ExpenseOccurrence>('SELECT * FROM expenses WHERE deleted_at IS NULL')
+  const keys = new Set(live.map(expenseOccurrenceKey))
+  const inReview = new Set((await getUnlinkedReceipts(db)).map(({ id }) => id))
+  const receipts = await db.query<{ id: string; expense_key: string }>(
+    'SELECT id, expense_key FROM receipts WHERE deleted_at IS NULL ORDER BY id',
+  )
+  return new Map(
+    receipts.map(({ id, expense_key }) => {
+      const places = [inReview.has(id) && 'in review', keys.has(expense_key) && 'on its expense']
+      return [id, places.filter(Boolean).join(' and ') || 'lost']
+    }),
+  )
+}
+
+const isLost = ([, place]: [string, string]): boolean =>
+  place !== 'in review' && place !== 'on its expense'
+
 async function run(seed: number, steps: string[]): Promise<void> {
   const random = seededRandom(seed)
   const d1 = onFakeClock(createTestD1().db)
@@ -92,7 +140,11 @@ async function run(seed: number, steps: string[]): Promise<void> {
     access: 'edit',
     now: new Date(),
   })
-  const isExpected = isTagOfGoneExpense(() => readWholeLog(d1, PERSON))
+  const people: PersonDevice[] = []
+  const isExpected = isTagOfGoneExpense(
+    () => readWholeLog(d1, PERSON),
+    () => people,
+  )
   let today = DAYS[0]
 
   // Like the app, which adds the charges that are due after each sync.
@@ -105,23 +157,23 @@ async function run(seed: number, steps: string[]): Promise<void> {
 
   const first = await firstDevice(d1, PERSON)
   await addSeries(first)
-  const laptop: PersonDevice = { ...first, name: 'laptop', undoLast: null }
+  const laptop: PersonDevice = { ...first, name: 'laptop', undoLast: null, readBefore: new Map() }
   await sync(laptop)
-  const phone = { ...(await anotherDevice(d1, PERSON)), name: 'phone', undoLast: null }
+  const phone: PersonDevice = {
+    ...(await anotherDevice(d1, PERSON)),
+    name: 'phone',
+    undoLast: null,
+    readBefore: new Map(),
+  }
   const alwaysOnline = await anotherDevice(d1, PERSON)
+  people.push(laptop, phone)
   const devices: PersonDevices = {
-    all: [laptop, phone],
-    alwaysOnline,
-    syncAll: async () => {
-      for (const device of [laptop, phone, laptop, phone]) await sync(device)
-    },
+    all: people,
+    seriesEnds: new Set(),
   }
 
   const lastWriter = await trackLastWriter(alwaysOnline.db)
-  async function syncAlwaysOnline(): Promise<void> {
-    await syncDevice(d1, alwaysOnline, isExpected)
-    await removeChargesOfStoppedSeries(alwaysOnline.db)
-  }
+  const syncAlwaysOnline = (): Promise<void> => syncDevice(d1, alwaysOnline, isExpected)
 
   let lastReceipt: Parameters<typeof aiActs>[0]['lastReceipt'] = null
   const batches: { id: string; canContinue: boolean }[] = []
@@ -219,6 +271,13 @@ async function run(seed: number, steps: string[]): Promise<void> {
     const rows = await rowsOf(alwaysOnline.db)
     expect(await rowsOf(copyAsDatabase(laptop, storage)), 'Rows of the copy').toEqual(rows)
 
+    const places = [...(await placesOf(alwaysOnline.db))]
+    expect(places.filter(isLost), 'Receipts that show nowhere').toEqual([])
+    const tray = places.filter(([, place]) => place === 'in review').map(([id]) => id)
+    const { receipts } = await ledger.trayReceipts(PERSON, { limit: 100 })
+    expect(receipts.map(({ id }) => id).sort(), 'Receipts in review for the AI').toEqual(tray)
+    totals.inReview += tray.length
+
     const { results: files } = await d1
       .prepare('SELECT id, deleted_at IS NOT NULL AS deleted FROM receipt_files ORDER BY id')
       .bind()
@@ -245,12 +304,15 @@ async function run(seed: number, steps: string[]): Promise<void> {
   }
   totals.steps += steps.length
 
-  await devices.syncAll()
-  await devices.syncAll()
+  for (let round = 0; round < 4; round++) {
+    for (const device of devices.all) await sync(device)
+  }
   await syncAlwaysOnline()
   const log = await readWholeLog(d1, PERSON)
-  const rowsOf = async (db: Database): Promise<Awaited<ReturnType<typeof ledgerRows>>> =>
-    withoutKnownDifferences(await ledgerRows(db, log), log)
+  const rowsOf = async (db: Database): ReturnType<typeof ledgerRows> => {
+    const rows = withoutCrossedCharges(await ledgerRows(db, log), log, devices.all)
+    return withoutKnownDifferences(rows, log)
+  }
   const rowsOfCopy = async (): ReturnType<typeof rowsOf> => {
     await applyingEveryEntry(() => ledger.overview(PERSON), isExpected)
     return rowsOf(copyAsDatabase(laptop, storage))
@@ -268,6 +330,32 @@ async function run(seed: number, steps: string[]): Promise<void> {
     },
   }
   const expected = await rowsOf(laptop.db)
+  for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
+    const { expenses } = await ledgerRows(db, log)
+    expect(endsOf(expenses), 'Ends of the series').toEqual(
+      endsOf(expenses, lastEnds(log, devices.seriesEnds)),
+    )
+  }
+  expect(log.filter(hasOtherDeletedAt), 'Entries whose deleted_at is not a time').toEqual([])
+  const places: Record<string, [string, string][]> = {}
+  const unsure = new Set<unknown>()
+  for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
+    const compared = new Set((await rowsOf(db)).expenses.map(({ id }) => id))
+    const all = await db.query<ExpenseOccurrence>('SELECT * FROM expenses')
+    for (const row of all) if (!compared.has(row.id)) unsure.add(expenseOccurrenceKey(row))
+  }
+  const keyOf = new Map(expected.receipts.map(({ id, expense_key }) => [id, expense_key]))
+  for (const { name, db } of [
+    laptop,
+    phone,
+    { name: 'device that was always online', db: alwaysOnline.db },
+    { name: 'new device', db: newDevice.db },
+  ]) {
+    const all = [...(await placesOf(db))]
+    expect(all.filter(isLost), `Receipts that show nowhere on the ${name}`).toEqual([])
+    places[name] = all.filter(([id]) => !unsure.has(keyOf.get(id)))
+    expect(places[name], `Places of the receipts on the ${name}`).toEqual(places.laptop)
+  }
   for (const [name, rows] of Object.entries(others)) {
     expect(await rows(), `Rows of the ${name}, compared with the laptop`).toEqual(expected)
     totals.comparisons += 1

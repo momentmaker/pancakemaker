@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBackup, restoreBackup, type PancakeBackup } from '../db/backup.js'
-import { removeExpense } from '@pancakemaker/ledger/expense-actions'
+import {
+  editExpense,
+  getEditableExpense,
+  removeExpense,
+} from '@pancakemaker/ledger/expense-actions'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import {
   changeOccurrence,
@@ -84,4 +88,58 @@ describe('restoring a charge deleted with its category', () => {
     // #then
     expect(await liveCharges(laptop)).toEqual(['2026-10-05 5000', '2026-12-05 5000'])
   })
+})
+
+describe('restoring what another device had changed before it was deleted', () => {
+  async function changeFirstCharge(device: Device, amount: number): Promise<void> {
+    const [{ id }] = await device.db.query<{ id: string }>(
+      'SELECT id FROM expenses WHERE source_expense_id IS NULL',
+    )
+    const first = (await getEditableExpense(device.db, USER.id, id))!
+    await editExpense(device.db, USER.id, first, {
+      panelId: first.panel_id,
+      categoryId: first.category_id,
+      amount,
+      date: first.date,
+      description: first.description ?? '',
+    })
+  }
+
+  async function syncInTurn(...devices: Device[]): Promise<void> {
+    for (const device of devices) {
+      await sync(device)
+      await nextMoment()
+    }
+  }
+
+  it.each([
+    { what: 'series', knows: 'both at once', syncsBetween: false },
+    { what: 'series', knows: 'the delete first', syncsBetween: true },
+    { what: 'charge', knows: 'both at once', syncsBetween: false },
+    { what: 'charge', knows: 'the delete first', syncsBetween: true },
+  ])(
+    'keeps the $what on every device when the other one gets $knows',
+    async ({ what, syncsBetween }) => {
+      // #given
+      const { laptop, bills, food } = await deviceWithSeries()
+      const phone = await signedInDevice()
+      if (what === 'series') await changeFirstCharge(phone, 5500)
+      else await changeOccurrence(phone, '2026-12-05', { categoryId: food, amount: 6100 })
+      await syncInTurn(phone, laptop)
+      const before = await liveCharges(laptop)
+      const backup = await createBackup(laptop.db)
+
+      // #when
+      await deleteGroup(laptop.db, USER.id, 'categories', what === 'series' ? bills : food)
+      await syncInTurn(laptop)
+      if (syncsBetween) await syncInTurn(phone)
+      await restoreBackup(laptop.db, USER.id, backup)
+      await syncInTurn(laptop, phone, laptop, phone)
+
+      // #then
+      for (const device of [laptop, phone, await signedInDevice()]) {
+        expect(await liveCharges(device)).toEqual(before)
+      }
+    },
+  )
 })

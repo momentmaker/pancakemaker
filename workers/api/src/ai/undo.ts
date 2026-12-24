@@ -4,12 +4,12 @@ import {
   expenseOccurrenceKey,
   type ExpenseOccurrence,
 } from '@pancakemaker/ledger/expense-key'
+import { logExpenseChange } from '@pancakemaker/ledger/expense-log'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
-import { logSyncEntry, restoreExpense } from '@pancakemaker/ledger/queries'
+import { restoreExpense } from '@pancakemaker/ledger/queries'
 import {
   changeReceipt,
-  getExpenseReceipts,
   getReceipt,
   unlinkReceiptsFromExpenses,
   type ReceiptChange,
@@ -200,7 +200,7 @@ async function restore(
   const { tx, userId } = undoing
   const { id } = change
   const restored = await restoreExpense(tx, id)
-  await logSyncEntry(tx, userId, 'expenses', id, 'update', { ...restored })
+  await logExpenseChange(tx, userId, restored!)
   await restoreReceipts(undoing, change, before.receipts)
 }
 
@@ -343,35 +343,24 @@ async function undoCategory(
   }
   return {
     undo: async () => {
-      const onLiveCopies = await receiptsToTray(tx, userId, deleted)
+      await receiptsToTray(tx, userId, deleted)
       await deleteGroup(tx, userId, 'categories', id)
-      for (const receipt of onLiveCopies) {
-        if (!(await readReceipt(tx, receipt))) {
-          await changeReceipt(tx, userId, receipt, { deleted_at: null })
-        }
-      }
     },
   }
 }
 
-// A device can put a receipt on an expense that another one deleted meanwhile. In the tray it isn't
-// lost with that expense. Older versions gave a charge another ID on each device, so one with the
-// same key can be live. Its receipts stay, and are returned because deleteGroup can remove them.
+// A device can put a receipt on an expense that another one deleted meanwhile. Devices with version
+// 1.14.0 only show it in the tray without that key. Older versions gave a charge another ID on each
+// device, so one with the same key can be live, and its receipts stay.
 async function receiptsToTray(
   tx: Database,
   userId: string,
   deleted: ExpenseOccurrence[],
-): Promise<string[]> {
-  const onLiveCopies: string[] = []
+): Promise<void> {
   for (const expense of deleted) {
-    const key = expenseOccurrenceKey(expense)
-    if (await findExpenseByKey(tx, key)) {
-      onLiveCopies.push(...(await getExpenseReceipts(tx, key)).map((receipt) => receipt.id))
-    } else {
-      await unlinkReceiptsFromExpenses(tx, userId, [expense])
-    }
+    if (await findExpenseByKey(tx, expenseOccurrenceKey(expense))) continue
+    await unlinkReceiptsFromExpenses(tx, userId, [expense])
   }
-  return onLiveCopies
 }
 
 function isReceiptAsLeft(
@@ -384,14 +373,16 @@ function isReceiptAsLeft(
   return !isChangedByLaterBatch(undoing, change) && isSameReceipt(expected, current)
 }
 
-// The tray takes a receipt whose expense is gone.
+// The tray takes a receipt whose expense is gone. One that came from the tray gets the key that it
+// had there, because a later step of this undo can bring that expense back.
 async function keyToPutBack(
   { tx, putInTray }: Undoing,
   id: string,
-  { expense_key }: ReceiptSnapshot,
+  { expense_key, expense_id }: ReceiptSnapshot,
 ): Promise<string | null> {
   putInTray.delete(id)
-  if (expense_key === null || (await findExpenseByKey(tx, expense_key))) return expense_key
+  if (expense_key === null || expense_id === null) return expense_key
+  if (await findExpenseByKey(tx, expense_key)) return expense_key
   putInTray.add(id)
   return null
 }

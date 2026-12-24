@@ -21,6 +21,7 @@ import {
   removeReceiptsWithExpenses,
   restoreReceiptsWithExpenses,
 } from '@pancakemaker/ledger/receipts'
+import { logExpenseChange, logSeriesEnd } from '@pancakemaker/ledger/expense-log'
 import { saveNewExpense, type NewExpenseInput } from '@pancakemaker/ledger/save-expense'
 import { splitTags } from '@pancakemaker/ledger/capture'
 import { useAppState } from './useAppState.js'
@@ -154,14 +155,7 @@ export function useExpenses(params: UseExpensesParams | string) {
       await applyTags(id, tags)
       if (updated) {
         setExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ...updated } : e)))
-        await logSyncEntry(
-          db,
-          userId,
-          'expenses',
-          id,
-          'update',
-          updated as unknown as Record<string, unknown>,
-        )
+        await logExpenseChange(db, userId, updated)
         changed()
       }
       return updated
@@ -218,11 +212,7 @@ export function useExpenses(params: UseExpensesParams | string) {
         stopped = await stopRecurringFrom(tx, copy)
         const { original, deletedIds } = stopped
         await removeReceiptsWithExpenses(tx, userId, deletedIds)
-        await logSyncEntry(tx, userId, 'expenses', original.id, 'update', {
-          id: original.id,
-          recurrence_end_date: original.recurrence_end_date,
-          updated_at: original.updated_at,
-        })
+        await logSeriesEnd(tx, userId, original)
         for (const id of deletedIds) {
           await logSyncEntry(tx, userId, 'expenses', id, 'delete', { id })
         }
@@ -240,11 +230,7 @@ export function useExpenses(params: UseExpensesParams | string) {
       await db.transaction(async (tx) => {
         const { original, restoredIds } = await undoStopRecurringInDb(tx, stopped)
         await restoreReceiptsWithExpenses(tx, userId, restoredIds, stopped.original.updated_at)
-        await logSyncEntry(tx, userId, 'expenses', original.id, 'update', {
-          id: original.id,
-          recurrence_end_date: original.recurrence_end_date,
-          updated_at: original.updated_at,
-        })
+        await logSeriesEnd(tx, userId, original)
         for (const id of restoredIds) {
           await logSyncEntry(tx, userId, 'expenses', id, 'update', {
             id,

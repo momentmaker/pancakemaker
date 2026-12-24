@@ -9,7 +9,7 @@ const NONE: ReceiptRow[] = []
 
 export function useUnlinkedReceipts(): ReceiptRow[] {
   const db = useDatabase()
-  const version = useSync().tableVersions['receipts'] ?? 0
+  const { receipts: receiptsVersion, expenses: expensesVersion } = useSync().tableVersions
   const [rows, setRows] = useState(NONE)
   useEffect(() => {
     let active = true
@@ -21,7 +21,7 @@ export function useUnlinkedReceipts(): ReceiptRow[] {
     return () => {
       active = false
     }
-  }, [db, version])
+  }, [db, receiptsVersion, expensesVersion])
   return rows
 }
 

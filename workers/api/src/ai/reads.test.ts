@@ -753,6 +753,20 @@ describe('receipts', () => {
     })
   })
 
+  it('lists the one whose expense another device deleted', async () => {
+    // #given
+    const expense = await add()
+    await addReceipt('receipt-used', (await add()).id)
+    await addReceipt('receipt-of-deleted', expense.id)
+    await softDeleteExpense(db, expense.id)
+
+    // #when
+    const ids = await trayIds({ limit: 1 })
+
+    // #then
+    expect(ids).toEqual(['receipt-of-deleted'])
+  })
+
   it.each(['not json', '"total"', '{"total":true}', '[1,"total"]', 'null'])(
     'lists nothing as unclear when the row holds %s',
     async (stored) => {

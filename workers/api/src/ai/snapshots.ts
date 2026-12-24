@@ -25,7 +25,7 @@ export interface CategorySnapshot {
 }
 
 export interface ReceiptSnapshot {
-  expense_key: string | null // null in the tray
+  expense_key: string | null // in the tray when null or its expense is gone
   expense_id: string | null
   expense: string | null // its description at the time
   vendor: string | null

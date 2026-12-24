@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext'
-import { getExpenseReceipts, getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
+import {
+  getExpenseReceipts,
+  getReceipt,
+  isInReview,
+  type ReceiptRow,
+} from '@pancakemaker/ledger/receipts'
 import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
 import { useUndo } from '../hooks/useUndo'
@@ -114,7 +119,7 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
       const row = await getReceipt(db, id)
       if (!row || row.deleted_at) {
         setProblem('This receipt was removed, so it wasn’t attached.')
-      } else if (row.expense_key) {
+      } else if (!(await isInReview(db, id))) {
         setProblem('This receipt is already attached to an expense.')
       } else {
         await linkReceipt(db, app.userId, id, expenseKey)
@@ -124,7 +129,7 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
         undo?.offerUndo({
           message: 'Receipt attached',
           undo: async () => {
-            await linkReceipt(db, app.userId, id, null)
+            await linkReceipt(db, app.userId, id, row.expense_key)
             changed()
           },
         })
