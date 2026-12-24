@@ -1,6 +1,7 @@
 import { formatCurrency, formatSpendingChange } from '@pancakemaker/ledger/format'
 import { formatMonth } from '@pancakemaker/ledger/month'
 import { reportMonthName } from '../reports'
+import { wrapText } from '../wrap-text'
 import type { StoryCard, StoryChange } from './cards'
 
 export interface CardView {
@@ -22,6 +23,17 @@ function longDay(date: string): string {
   return `${reportMonthName(date.slice(0, 7))} ${Number(date.slice(8))}`
 }
 
+const LONGEST_NAME = 40
+
+// An amount can follow a name, and has to fit on the card with it.
+function short(name: string): string {
+  return wrapText(name, ({ length }) => length <= LONGEST_NAME, 1)[0] ?? ''
+}
+
+function inThousands(count: number): string {
+  return count.toLocaleString('en-US')
+}
+
 /** What a card says. The picture and a screen reader both get it from here. */
 export function cardText(card: StoryCard, view: CardView): CardText {
   const { amounts, names, voice, currency } = view
@@ -30,7 +42,7 @@ export function cardText(card: StoryCard, view: CardView): CardText {
   const changeLine = (change: StoryChange | null, verb: string): string[] => {
     if (!change) return []
     const by = amounts ? `: ${formatSpendingChange(change.difference, currency)}` : ''
-    return [`${change.name} ${verb} the most${by}`]
+    return [`${short(change.name)} ${verb} the most${by}`]
   }
 
   switch (card.kind) {
@@ -43,33 +55,35 @@ export function cardText(card: StoryCard, view: CardView): CardText {
       }
     case 'flipped':
       return {
-        title: `${who} flipped ${card.count} pancakes`,
+        title: `${who} flipped ${inThousands(card.count)} pancakes`,
         lines: [
-          `${reportMonthName(card.busiest.month)} was the busiest month, with ${card.busiest.count}.`,
-          ...(card.before ? [`In ${card.before.year} it was ${card.before.count}.`] : []),
+          `${reportMonthName(card.busiest.month)} was the busiest, with ${inThousands(card.busiest.count)}.`,
+          ...(card.before
+            ? [`In ${card.before.year} it was ${inThousands(card.before.count)}.`]
+            : []),
         ],
       }
     case 'stack':
       return {
         title: `${whose} stack`,
         lines: card.layers.map(({ name, amount }) =>
-          amounts ? `${name} ${formatCurrency(amount, currency)}` : name,
+          amounts ? `${short(name)} ${formatCurrency(amount, currency)}` : short(name),
         ),
       }
     case 'regular':
       return {
         title: `${whose} regular`,
         lines: names
-          ? [card.name, `It came back ${card.count} times.`]
-          : [`One name came back ${card.count} times.`],
+          ? [short(card.name), `It came back ${inThousands(card.count)} times.`]
+          : [`One name came back ${inThousands(card.count)} times.`],
       }
     case 'biggest':
       return {
         title: `${whose} biggest pancake`,
         lines: [
-          ...only(names, card.name),
+          ...only(names, short(card.name)),
           ...only(amounts, formatCurrency(card.amount, card.currency)),
-          `It landed in ${reportMonthName(card.month)}, in ${card.category}.`,
+          `It landed in ${reportMonthName(card.month)}, in ${short(card.category)}.`,
         ],
       }
     case 'quiet':
@@ -97,7 +111,9 @@ export function cardText(card: StoryCard, view: CardView): CardText {
           card.count === 1
             ? '1 charge keeps coming back.'
             : `${card.count} charges keep coming back.`,
-          names ? `The oldest is ${card.oldest.name}, ${since}.` : `The oldest one ${since}.`,
+          names
+            ? `The oldest is ${short(card.oldest.name)}, ${since}.`
+            : `The oldest one ${since}.`,
         ],
       }
     }
@@ -105,11 +121,11 @@ export function cardText(card: StoryCard, view: CardView): CardText {
       return {
         title: `${card.year} in pancakes`,
         lines: [
-          `${card.count} pancakes`,
+          `${inThousands(card.count)} pancakes`,
           ...only(amounts, `${formatCurrency(card.total, currency)} in all`),
           `Busiest month: ${reportMonthName(card.busiest)}`,
-          ...only(card.thickest !== null, `Thickest layer: ${card.thickest}`),
-          ...only(card.regular !== null, `The regular: ${card.regular} times`),
+          ...only(card.layers.length > 1, `Thickest layer: ${short(card.layers[0]?.name ?? '')}`),
+          ...only(card.regular !== null, `The regular: ${inThousands(card.regular ?? 0)} times`),
           ...only(card.quietDays !== null, `Quietest stretch: ${card.quietDays} days`),
         ],
       }

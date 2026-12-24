@@ -1,4 +1,5 @@
 import type { LensExpenseRow } from '@pancakemaker/ledger/lenses'
+import { wrapText } from './wrap-text'
 
 function addAmount(totals: Map<string, number>, currency: string, amount: number) {
   totals.set(currency, (totals.get(currency) ?? 0) + amount)
@@ -65,18 +66,10 @@ export async function makeRecapCard(text: string): Promise<Blob> {
     const font = title ? '700 44px system-ui' : heading ? '600 30px system-ui' : '26px system-ui'
     const color = title ? '#00ffcc' : heading ? '#f2f2ff' : '#c1bed4'
     context.font = font
-    let buffer = ''
-    // Wrap even a long unbroken title or a list of many currencies.
-    for (const character of line) {
-      if (buffer && context.measureText(buffer + character).width > maxLineWidth) {
-        lines.push({ text: buffer.trimEnd(), font, color, y })
-        y += title ? 58 : 40
-        buffer = ''
-      }
-      buffer += character
+    for (const row of wrapText(line, (part) => context.measureText(part).width <= maxLineWidth)) {
+      lines.push({ text: row, font, color, y })
+      y += title ? 58 : 40
     }
-    if (buffer.trim()) lines.push({ text: buffer.trim(), font, color, y })
-    y += title ? 58 : 40
     if (y + margin > 7800)
       throw new Error('This recap is too long for one card. Copy the recap or download it as text.')
   }

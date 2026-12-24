@@ -219,12 +219,14 @@ it('sums up the best of the other cards', () => {
     storyExpense('2026-03-05', { ...HOSTING, description: 'Corner Cafe', amount: 9000 }),
   )
   const cards = tell([...eachMonth('2026'), ...regular])
+  const layers = card(cards, 'stack')?.layers
+  expect(layers).toHaveLength(2)
   expect(cards.at(-1)).toEqual({
     kind: 'summary',
     year: '2026',
     count: 15,
     busiest: '2026-03',
-    thickest: 'Hosting',
+    layers,
     regular: 3,
     quietDays: 30,
     total: 39000,

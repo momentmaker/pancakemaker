@@ -16,7 +16,7 @@ const summary: StoryCard = {
   count: 312,
   total: 120000,
   busiest: '2026-08',
-  thickest: 'Travel',
+  layers: LAYERS,
   regular: 41,
   quietDays: 9,
 }
@@ -48,8 +48,8 @@ describe('cardText', () => {
         before: { year: '2025', count: 280 },
         busiest: { month: '2026-08', count: 55 },
       },
-      ['You flipped 312 pancakes', 'August was the busiest month, with 55.', 'In 2025 it was 280.'],
-      ['I flipped 312 pancakes', 'August was the busiest month, with 55.', 'In 2025 it was 280.'],
+      ['You flipped 312 pancakes', 'August was the busiest, with 55.', 'In 2025 it was 280.'],
+      ['I flipped 312 pancakes', 'August was the busiest, with 55.', 'In 2025 it was 280.'],
     ],
     [
       'the stack',
@@ -190,8 +190,31 @@ const SECRETS: Record<StoryCard['kind'], StoryCard> = {
     sunk: { name: 'Meals', difference: -987654 },
   },
   steady: { kind: 'steady', count: 2, oldest: { name: 'SECRET-NAME', since: '2021-03-04' } },
-  summary: { ...summary, total: 987654 },
+  summary: {
+    ...summary,
+    total: 987654,
+    layers: LAYERS.map((layer) => ({ ...layer, amount: 987654 })),
+  },
 }
+
+describe('the words of a card', () => {
+  it('shorten a name, so that the amount after it still fits', () => {
+    const layers = [{ name: 'Long '.repeat(100), color: '#fff', amount: 90000 }]
+    const [line] = cardText({ kind: 'stack', layers }, OPEN).lines
+    expect(line).toMatch(/^Long Long .*… \$900\.00$/)
+    expect(line.length).toBeLessThanOrEqual(50)
+  })
+
+  it('split a large count into thousands', () => {
+    const busiest = { month: '2026-08', count: 1055 }
+    const before = { year: '2025', count: 2345 }
+    expect(show({ kind: 'flipped', count: 12345, before, busiest }, HIDDEN)).toEqual([
+      'I flipped 12,345 pancakes',
+      'August was the busiest, with 1,055.',
+      'In 2025 it was 2,345.',
+    ])
+  })
+})
 
 describe('a hidden card', () => {
   const all = (view: Partial<CardView>): string =>

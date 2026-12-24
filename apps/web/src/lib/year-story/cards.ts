@@ -56,7 +56,7 @@ export type StoryCard =
       count: number
       total: number
       busiest: string
-      thickest: string | null
+      layers: StoryLayer[]
       regular: number | null
       quietDays: number | null
     }
@@ -211,7 +211,7 @@ export function tellYear(input: YearStoryInput): StoryCard[] {
       count,
       total: expenses.reduce((sum, { amount, currency }) => sum + convert(amount, currency), 0),
       busiest: busiest.month,
-      thickest: layers.length > 1 ? layers[0].name : null,
+      layers,
       regular: regular?.count ?? null,
       quietDays: quiet?.days ?? null,
     },
