@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ActivityCalendar, type CalendarDay } from '../components/ActivityCalendar'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Card } from '../components/Card'
@@ -75,6 +75,7 @@ const chooseYear = (years: string[], requested: string | null): string | undefin
 export function YearView() {
   const { year: requestedYear } = useParams<{ year: string }>()
   const [params, setParams] = useSearchParams()
+  const { search } = useLocation()
   const scope = reportScope(params.get('scope'))
   const today = localDateString()
   const thisMonth = today.slice(0, 7)
@@ -313,14 +314,24 @@ export function YearView() {
           ) : (
             <>
               {prefix === '' && (
-                <Link
-                  data-fhint
-                  to={`/year/${year}/close`}
-                  className="flex items-center justify-between rounded-lg border border-border-dim bg-bg-card p-4 text-sm hover:text-neon-cyan"
-                >
-                  <span>Close {year}: what is left before your taxes</span>
-                  <span aria-hidden="true">→</span>
-                </Link>
+                <>
+                  <Link
+                    data-fhint
+                    to={{ pathname: `/year/${year}/pancakes`, search }}
+                    className="flex items-center justify-between rounded-lg border border-border-dim bg-bg-card p-4 text-sm hover:text-neon-cyan"
+                  >
+                    <span>{year} in pancakes: a short look back</span>
+                    <span aria-hidden="true">→</span>
+                  </Link>
+                  <Link
+                    data-fhint
+                    to={`/year/${year}/close`}
+                    className="flex items-center justify-between rounded-lg border border-border-dim bg-bg-card p-4 text-sm hover:text-neon-cyan"
+                  >
+                    <span>Close {year}: what is left before your taxes</span>
+                    <span aria-hidden="true">→</span>
+                  </Link>
+                </>
               )}
               <Card>
                 <h2 className="font-mono text-sm font-semibold text-text-primary">

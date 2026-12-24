@@ -229,6 +229,16 @@ async function readSeriesOf(db: Database, routeIds: string[]): Promise<SeriesWit
   return (await readSeries(db)).filter(({ series }) => panels.has(series.panel_id))
 }
 
+/** The series that no one stopped, with the date of their first charge. */
+export async function getRunningSeries(
+  db: Database,
+  routeIds: [string, string],
+): Promise<{ name: string; since: string }[]> {
+  return (await readSeriesOf(db, routeIds))
+    .filter(({ series }) => series.recurrence_end_date === null)
+    .map(({ series }) => ({ name: describeSeries(series).name, since: series.date }))
+}
+
 /** Stopped series are left out. */
 export async function getYearPriceChanges(
   db: Database,

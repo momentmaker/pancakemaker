@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.21.0] - 2026-12-24
+
+### Added
+
+- **Year in pancakes.** A short look back at your year in up to nine cards: how many pancakes you flipped, your regular, your biggest one, the longest quiet stretch, what rose and what sank, and more. Open it from the Yearly review or the command palette. From December 15 to January 31 the dashboard leads there too.
+- **Share a card.** You see the picture before it leaves your device. It shows no amounts and no names of expenses unless you switch them on. The names of your categories are always in it, and the preview says so. Pictures are made on your device, and nothing is uploaded.
+
+### Changed
+
+- The picture of a trip recap breaks its lines between words.
+
 ## [1.20.0] - 2026-12-24
 
 ### Added

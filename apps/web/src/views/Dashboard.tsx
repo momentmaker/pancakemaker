@@ -28,6 +28,7 @@ import { ExpensePreviewRow } from '../components/ExpensePreviewRow'
 import { QuickAdd } from '../components/QuickAdd'
 import { UnconvertedNote } from '../components/UnconvertedNote'
 import { Button } from '../components/Button'
+import { PancakesCard } from '../components/PancakesCard'
 import { CloseYearCard } from '../components/CloseYearCard'
 import { ComingUpCard } from '../components/ComingUpCard'
 import { ReceiptsToReviewCard } from '../components/ReceiptsToReviewCard'
@@ -381,6 +382,7 @@ export function Dashboard() {
       </div>
 
       <ReceiptsToReviewCard />
+      <PancakesCard />
       <CloseYearCard />
 
       {loading && !stats && (

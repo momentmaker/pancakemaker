@@ -113,8 +113,15 @@ export function useCommandIndex(actions: CommandActions): CommandItem[] {
       id: 'route:/year',
       group: 'Routes',
       label: 'Yearly review',
-      matchText: 'Yearly review Year in Pancakes annual heatmap',
+      matchText: 'Yearly review annual heatmap comparison',
       run: () => actions.navigate('/year'),
+    })
+    items.push({
+      id: 'route:/year/pancakes',
+      group: 'Routes',
+      label: 'Year in pancakes',
+      matchText: 'Year in pancakes look back cards share wrapped',
+      run: () => actions.navigate(`/year/${yearToClose(localDateString())}/pancakes`),
     })
     items.push({
       id: 'route:/year/close',

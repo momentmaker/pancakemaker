@@ -40,6 +40,12 @@ describe('App routing', () => {
     ).toBeInTheDocument()
   })
 
+  it('renders a year in pancakes without the navigation around it', () => {
+    renderWithProviders(<App />, '/year/2025/pancakes')
+    expect(screen.getByRole('heading', { name: '2025 in pancakes' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument()
+  })
+
   it('renders login at /auth/login', () => {
     renderWithProviders(<App />, '/auth/login')
     expect(screen.getByText('Send Magic Link')).toBeInTheDocument()

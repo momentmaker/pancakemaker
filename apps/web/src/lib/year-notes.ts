@@ -10,9 +10,11 @@ export interface MadePack {
 
 const PACK = 'pancakemaker_tax_pack'
 const HIDDEN = 'pancakemaker_close_year_hidden'
+const PANCAKES_HIDDEN = 'pancakemaker_pancakes_hidden'
 
 const storageKey = (userId: string, year: string): string => `${PACK}:${userId}:${year}`
 const hiddenKey = (userId: string, year: string): string => `${HIDDEN}:${userId}:${year}`
+const pancakesKey = (userId: string, year: string): string => `${PANCAKES_HIDDEN}:${userId}:${year}`
 
 // FNV-1a. A whole year has to fit into the small storage of a browser.
 function hash(text: string): string {
@@ -77,10 +79,16 @@ export const hideClosing = (userId: string, year: string): void =>
 export const isClosingHidden = (userId: string, year: string): boolean =>
   localStorage.getItem(hiddenKey(userId, year)) !== null
 
+export const hidePancakes = (userId: string, year: string): void =>
+  localStorage.setItem(pancakesKey(userId, year), '1')
+
+export const isPancakesHidden = (userId: string, year: string): boolean =>
+  localStorage.getItem(pancakesKey(userId, year)) !== null
+
 /** The first sign-in gives the person of a device another ID. */
 export function moveYearNotes(from: string, to: string): void {
   const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!)
-  for (const prefix of [PACK, HIDDEN]) {
+  for (const prefix of [PACK, HIDDEN, PANCAKES_HIDDEN]) {
     const own = `${prefix}:${from}:`
     for (const key of keys.filter((name) => name.startsWith(own))) {
       localStorage.setItem(`${prefix}:${to}:${key.slice(own.length)}`, localStorage.getItem(key)!)
