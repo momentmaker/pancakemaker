@@ -123,6 +123,7 @@ export function MissingReceiptsStep({ expenses }: { expenses: TaxExpense[] }): R
             <ExpenseButton expense={expense} />
             <Button
               variant="ghost"
+              className="min-h-11 shrink-0 px-2 text-xs sm:px-4 sm:text-sm"
               aria-label={`There is no receipt for ${titleOf(expense)}`}
               onClick={() => settle(expense, index)}
             >
@@ -176,6 +177,7 @@ export function DuplicatesStep({ duplicates }: { duplicates: PossibleDuplicate[]
                 />
                 <Button
                   variant="ghost"
+                  className="min-h-11 shrink-0 px-2 text-xs sm:px-4 sm:text-sm"
                   aria-label={`Delete ${titleOf(expense)}, ${formatDate(expense.date)}`}
                   onClick={() => removeOne(expense, index)}
                 >
