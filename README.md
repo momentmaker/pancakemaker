@@ -30,6 +30,7 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 
 - **Import with your own AI.** Preview transactions, check possible duplicates, and choose which expenses to import. Save CSV mappings for later and undo an import as a batch.
 - **Export records.** Download CSV or JSON for a date range.
+- **Close the year.** See what is left before your taxes, such as missing receipts and possible duplicates, and settle it on one page.
 - **Tax Pack.** Get one ZIP for your accountant or an AI, for any date range: your Business expenses, Personal ones tagged `+deductible`, every receipt file, and totals in your home currency with the exchange rates used. It names what's missing.
 - **Back up and restore.** Download a full `.pancake` backup, including recurring history and purchase reviews. Backups include receipt details, not the receipt files. Restore it on another device or merge it into an existing ledger.
 
