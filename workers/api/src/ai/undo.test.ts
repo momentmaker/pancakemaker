@@ -1271,6 +1271,19 @@ describe('undoing a change to a series', () => {
     expect(await datesOnPhone('2026-12-31')).toEqual([...untilNovember, '2026-12-05'])
   })
 
+  it('doesn’t count a charge on the new day that gives way to the one on the old day', async () => {
+    // #given
+    await syncDevice(d1, phone)
+    const { batch } = await aiChangesSeries(first, { day: 2 })
+    await generateRecurringExpenses(phone.db, '2026-11-20')
+    await appAddsUntil('2026-11-20')
+    await syncDevice(d1, phone)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await datesOnPhone('2026-11-20')).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
+  })
+
   it('moves it back to day 31, which the database can’t store', async () => {
     // #given
     await personDeletes(first)

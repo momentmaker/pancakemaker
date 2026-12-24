@@ -176,6 +176,26 @@ describe('two charges in a month of a series that moved to another day', () => {
   })
 })
 
+it('leaves a charge removed that the person removes meanwhile', async () => {
+  // #given
+  const [extra] = await series(23, ['2027-01-03', '2027-01-23'])
+  const removedAt = '2027-01-24T00:00:00.000Z'
+  const whileRemoving: Database = {
+    ...db,
+    query: async (sql, params) => {
+      const rows = await db.query(sql, params)
+      await db.execute('UPDATE expenses SET deleted_at = ? WHERE id = ?', [removedAt, extra.id])
+      return rows as never
+    },
+  }
+
+  // #when
+  await applySeriesRules(whileRemoving)
+
+  // #then
+  expect((await editable(extra)).deleted_at).toBe(removedAt)
+})
+
 it('shows the one on the old day once the move is taken back', async () => {
   await series(null, ['2027-01-03', '2027-01-23'])
   expect(await shownDates()).toEqual(['2027-01-03'])

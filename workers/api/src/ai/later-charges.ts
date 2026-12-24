@@ -1,5 +1,5 @@
 import type { Database } from '@pancakemaker/ledger/interface'
-import { DAY_OF_SERIES } from '@pancakemaker/ledger/series-rules'
+import { DAY_OF_SERIES, EXTRA_CHARGES } from '@pancakemaker/ledger/series-rules'
 import type { ExpenseSnapshot } from './snapshots.js'
 
 /** An edit or, without an "after", a deletion that was undone. */
@@ -50,7 +50,7 @@ async function chargesOnUndoneDays(
        AND e.recurrence_day = json_extract(move.value, '$.movedTo')
      JOIN expenses original ON original.id = e.source_expense_id
      WHERE e.deleted_at IS NULL AND e.created_at >= ?
-       AND ${DAY_OF_SERIES} IS NOT e.recurrence_day`,
+       AND ${DAY_OF_SERIES} IS NOT e.recurrence_day AND e.id NOT IN (${EXTRA_CHARGES})`,
     [JSON.stringify(moves), startedAt],
   )
   return rows.map((row) => row.id)

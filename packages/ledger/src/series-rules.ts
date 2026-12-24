@@ -69,17 +69,21 @@ const IS_IN_RECURRING_PANEL = `source_expense_id IN (
  * show. Returns how many it removed and brought back.
  */
 export async function applySeriesRules(db: Database): Promise<number> {
-  const changed = await db.query<{ id: string }>(
-    `SELECT id FROM expenses WHERE ${IS_CHARGE}
+  const changed = await db.query<{ id: string; deleted_at: string | null }>(
+    `SELECT id, deleted_at FROM expenses WHERE ${IS_CHARGE}
        AND (deleted_at = ? OR (deleted_at IS NULL AND ${IS_IN_RECURRING_PANEL}))
        AND (deleted_at IS NULL) = ${IS_OUT}`,
     [OUT_OF_SERIES],
   )
   if (changed.length === 0) return 0
+  // The person can remove one of them in the meantime.
   await db.execute(
     `UPDATE expenses SET deleted_at = CASE WHEN deleted_at IS NULL THEN ? END
-     WHERE id IN (SELECT value FROM json_each(?))`,
-    [OUT_OF_SERIES, JSON.stringify(changed.map(({ id }) => id))],
+     WHERE (id, COALESCE(deleted_at, '')) IN (
+       SELECT json_extract(value, '$.id'), COALESCE(json_extract(value, '$.deleted_at'), '')
+       FROM json_each(?)
+     )`,
+    [OUT_OF_SERIES, JSON.stringify(changed)],
   )
   return changed.length
 }
