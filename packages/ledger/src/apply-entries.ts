@@ -4,7 +4,7 @@ import { applyExpenseReview, type ExpenseReviewRecord } from './expense-reviews.
 import { removeExpenseWithGroup } from './group-deletes.js'
 import { clearOtherDefaultPanels } from './panel-changes.js'
 import type { ExpenseRow } from './queries.js'
-import { applySeriesEnds, PAST_END } from './series-end.js'
+import { applySeriesRules, OUT_OF_SERIES } from './series-rules.js'
 import type { SyncPullEntry } from './sync-entry.js'
 import { applyGeneratedExpense } from './generated-expense.js'
 import {
@@ -29,6 +29,9 @@ export const TABLE_PRIORITY: Record<string, number> = {
   expense_reviews: 8,
   receipts: 9,
 }
+
+// What the rules of a series look at.
+const SERIES_TABLES = new Set(['expenses', 'expense_tags', 'expense_reviews', 'receipts'])
 
 export function yieldToMain(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -94,7 +97,7 @@ export async function applyRemoteEntry(
       await db.execute(
         `UPDATE expenses SET deleted_at = ?, updated_at = ?
          WHERE id = ? AND (deleted_at IS NULL OR deleted_at = ?)`,
-        [new Date().toISOString(), new Date().toISOString(), entry.record_id, PAST_END],
+        [new Date().toISOString(), new Date().toISOString(), entry.record_id, OUT_OF_SERIES],
       )
     } else if (table === 'expense_tags') {
       // Tag links have a composite key and no id column.
@@ -132,15 +135,16 @@ function inApplyOrder(entries: SyncPullEntry[], knownGroups: Set<string>): SyncP
     .map(({ entry }) => entry)
 }
 
-// The end of a series counts while its first charge is in a recurring panel. A device that gets
-// everything at once has to remove the charges past it before the series moves, like the others.
+// The rules of a series count while its first charge is in a recurring panel. A device that gets
+// everything at once has to apply them before the series moves, like the others.
 async function canLeaveRecurringPanel(db: Database, entry: SyncPullEntry): Promise<boolean> {
   if (entry.table_name === 'panels') return entry.action === 'delete'
   if (entry.table_name !== 'expenses' || entry.action !== 'update') return false
   const { panel_id } = JSON.parse(entry.payload) as Partial<ExpenseRow>
   if (panel_id === undefined) return false
   const moved = await db.query(
-    'SELECT 1 FROM expenses WHERE id = ? AND recurrence_end_date IS NOT NULL AND panel_id != ?',
+    `SELECT 1 FROM expenses first WHERE first.id = ? AND first.panel_id != ?
+       AND EXISTS (SELECT 1 FROM expenses WHERE source_expense_id = first.id)`,
     [entry.record_id, panel_id],
   )
   return moved.length > 0
@@ -156,13 +160,16 @@ export async function applyEntries(
   const knownGroups = await getGroupIds(db)
   await rememberUnknownGroups(db, entries, knownGroups)
   const sorted = inApplyOrder(entries, knownGroups)
+  const followSeriesRules = async (): Promise<void> => {
+    if ((await applySeriesRules(db)) > 0) appliedTables.add('expenses')
+  }
 
   let applied = 0
   for (let i = 0; i < sorted.length; i += APPLY_BATCH_SIZE) {
     const batch = sorted.slice(i, i + APPLY_BATCH_SIZE)
     for (const entry of batch) {
       try {
-        if (await canLeaveRecurringPanel(db, entry)) await applySeriesEnds(db)
+        if (await canLeaveRecurringPanel(db, entry)) await followSeriesRules()
         if (isGroupDelete(entry)) {
           await applyGroupDeleteEntry(db, entry)
           appliedTables.add('expenses')
@@ -185,6 +192,6 @@ export async function applyEntries(
     }
     if (i + APPLY_BATCH_SIZE < sorted.length) await yieldToMain()
   }
-  if (sorted.some((entry) => entry.table_name === 'expenses')) await applySeriesEnds(db)
+  if (sorted.some((entry) => SERIES_TABLES.has(entry.table_name))) await followSeriesRules()
   return applied
 }

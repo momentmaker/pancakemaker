@@ -822,6 +822,28 @@ describe('AiActivity changes', () => {
     expect(fieldValue(row, 'Receipts')).toBe('from 1 receipt → to 1 receipt (not the same)')
   })
 
+  it('shows the day a series moved to', async () => {
+    // #when
+    const row = await showChange(
+      changed({ repeats_on_day: 23 }, { repeats_on_day: 3, last_charge: null }),
+    )
+
+    // #then
+    expect(fieldValue(row, 'Repeats on')).toBe('from day 3 → to day 23')
+    expect(within(row).queryByText('Last charge')).toBeNull()
+  })
+
+  it('shows the last charge of a series that was stopped', async () => {
+    // #when
+    const row = await showChange(
+      changed({ last_charge: '2026-12-10' }, { repeats_on_day: 10, last_charge: null }),
+    )
+
+    // #then
+    expect(fieldValue(row, 'Last charge')).toBe('from none → to Dec 10, 2026')
+    expect(within(row).queryByText('Repeats on')).toBeNull()
+  })
+
   it('shows text of an expense as text of its own', async () => {
     // #when
     const row = await showChange(

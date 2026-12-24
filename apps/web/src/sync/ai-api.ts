@@ -61,6 +61,9 @@ export interface AiExpenseValues {
   route: RouteType
   tags: string[]
   receipts: string[]
+  // Only in a change to a recurring series.
+  repeats_on_day?: number
+  last_charge?: string | null
 }
 
 export interface AiCategoryValues {

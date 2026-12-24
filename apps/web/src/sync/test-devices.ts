@@ -1,4 +1,4 @@
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
 import { createTestDatabase } from '@pancakemaker/ledger/test-db'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
 import { seedDefaultData } from '@pancakemaker/ledger/seed'
@@ -105,11 +105,17 @@ export async function deviceWithSeries(): Promise<{
     description: 'power',
     isRecurring: true,
     recurrenceType: 'monthly',
-    recurrenceDay: 5,
   })
   await generateRecurringExpenses(laptop.db, TODAY)
   await sync(laptop)
   return { laptop, bills, food }
+}
+
+export async function firstCharge(device: Device): Promise<EditableExpense> {
+  const [row] = await device.db.query<ExpenseRow>(
+    'SELECT * FROM expenses WHERE source_expense_id IS NULL',
+  )
+  return (await getEditableExpense(device.db, USER.id, row.id))!
 }
 
 export async function occurrence(device: Device, date: string): Promise<EditableExpense> {
@@ -140,4 +146,37 @@ export async function liveCharges(device: Device): Promise<string[]> {
     'SELECT * FROM expenses WHERE deleted_at IS NULL ORDER BY date',
   )
   return rows.map((row) => `${row.date} ${row.amount}`)
+}
+
+// Like the app, which adds the charges that are due after each sync.
+export async function syncAndGenerate(device: Device, today: string): Promise<void> {
+  await sync(device)
+  await generateRecurringExpenses(device.db, today)
+  await sync(device)
+  await nextMoment()
+}
+
+// Syncs until everything has arrived, then checks that both devices and a new one agree, also on
+// what they show where, and that they don't keep answering each other.
+export async function settle(
+  server: FakeSyncServer,
+  devices: Device[],
+  today: string,
+): Promise<string[]> {
+  for (let round = 0; round < 3; round++) {
+    for (const device of devices) await syncAndGenerate(device, today)
+  }
+  const sent = server.entries.length
+  for (const device of devices) await syncAndGenerate(device, today)
+  const tablet = await signedInDevice()
+  await syncAndGenerate(tablet, today)
+  expect(server.entries).toHaveLength(sent)
+  const places = (device: Device): Promise<unknown[]> =>
+    device.db.query(
+      `SELECT id, date, amount, category_id, panel_id FROM expenses
+       WHERE deleted_at IS NULL ORDER BY id`,
+    )
+  const [first, ...others] = [...devices, tablet]
+  for (const device of others) expect(await places(device)).toEqual(await places(first))
+  return liveCharges(first)
 }

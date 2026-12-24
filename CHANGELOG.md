@@ -4,6 +4,40 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.18.0] - 2026-12-24
+
+### Added
+
+- **Compare two years.** The Yearly review now shows both years side by side in each month, and you can choose which earlier year to compare with.
+- **What changed.** Categories are listed by how much they moved. Open one to see why, name by name: what is only in one of the years, what you bought more or less often, and what cost more or less per time.
+- **Price changes.** Recurring charges with a new price, and what each one adds or saves per year.
+- **What next year already costs.** The page of the current year adds up what your monthly and annual charges will cost in the next one.
+
+### Changed
+
+- When Personal or Business has too few months of expenses in one of the two years, it is left out of the comparison, with a note that says why.
+
+## [1.17.0] - 2026-12-24
+
+### Added
+
+- **Change the day a monthly charge repeats on.** Open any charge of the series and choose a day under **Repeats on day**. It applies from the first month that has no charge yet, and charges already added keep their dates.
+- A connected AI with edit access can move a monthly series to another day, or stop a series after a charge it names. Both show in **AI activity** with **Undo**. Undoing a move changes only months that have no charge yet, like the move itself.
+
+## [1.16.2] - 2026-12-24
+
+### Fixed
+
+- `npm run setup`, `npm run doctor` and `npm run sign-in-link` work again for self-hosted copies. In 1.16.1 they stopped with "Couldn't find wrangler".
+- The web app is published again with each release. 1.16.1 only reached the server, but it changed nothing in the app.
+
+## [1.16.1] - 2026-12-24
+
+### Changed
+
+- The server runs on a newer version of Cloudflare's Workers runtime. Nothing changes in the app.
+- Setting up your own copy needs Node 22.12 or later. Setup tells you if yours is older.
+
 ## [1.16.0] - 2026-12-24
 
 ### Added

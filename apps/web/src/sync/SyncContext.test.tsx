@@ -3,7 +3,13 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { DatabaseProvider } from '../db/DatabaseContext.js'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
-import { createUser, logSyncEntry } from '@pancakemaker/ledger/queries'
+import {
+  createExpense,
+  createPanel,
+  createUser,
+  getCategoriesByRoute,
+  logSyncEntry,
+} from '@pancakemaker/ledger/queries'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { seedDefaultData } from '@pancakemaker/ledger/seed'
 import { createTestDatabase } from '@pancakemaker/ledger/test-db'
@@ -86,6 +92,40 @@ describe('SyncProvider', () => {
       expect(generated).toHaveLength(1)
       expect(result.current.tableVersions['expenses']).toBeGreaterThan(0)
     })
+    unmount()
+  })
+
+  it('refreshes expenses when a charge gives way to the other one of its month', async () => {
+    // #given
+    const signedIn = createTestDatabase()
+    await runMigrations(signedIn)
+    const { personalRouteId } = await seedDefaultData(signedIn, 'user@example.com')
+    const panel = await createPanel(signedIn, personalRouteId, 'Bills', 'USD', 9, 'monthly')
+    const [category] = await getCategoriesByRoute(signedIn, personalRouteId)
+    const thisMonth = new Date().toISOString().slice(0, 7)
+    const add = async (date: string, day: number, sourceExpenseId?: string): Promise<string> => {
+      const place = { panelId: panel.id, categoryId: category.id, sourceExpenseId }
+      const values = { amount: 5000, currency: 'USD', date, recurrenceDay: day }
+      return (await createExpense(signedIn, { ...place, ...values })).id
+    }
+    const first = await add('2020-01-20', 20)
+    await add(`${thisMonth}-05`, 5, first)
+    await add(`${thisMonth}-20`, 20, first)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    installFakeSyncServer()
+    storeToken('test-token')
+
+    // #when
+    const { result, unmount } = renderHook(() => useSync(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DatabaseProvider database={signedIn}>
+          <SyncProvider>{children}</SyncProvider>
+        </DatabaseProvider>
+      ),
+    })
+
+    // #then
+    await waitFor(() => expect(result.current.tableVersions['expenses']).toBeGreaterThan(0))
     unmount()
   })
 

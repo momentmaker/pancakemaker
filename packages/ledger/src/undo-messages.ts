@@ -26,3 +26,7 @@ export function deletedMessage(expense: DescribedExpense): string {
 export function stoppedMessage(expense: DescribedExpense): string {
   return `Stopped ${nameOf(expense)} repeating`
 }
+
+export function repeatDayMessage(expense: DescribedExpense, day: number): string {
+  return `Changed ${nameOf(expense)} to repeat on day ${day}`
+}

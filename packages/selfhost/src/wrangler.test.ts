@@ -1,3 +1,7 @@
+import { existsSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { repoPaths } from './paths.js'
 import type { CommandRunner, RunOptions, RunResult } from './process.js'
@@ -9,8 +13,8 @@ import {
   parseDeployRecord,
   parseWhoami,
   reportsPendingMigrations,
+  resolveWranglerBin,
 } from './wrangler.js'
-import { writeFileSync } from 'node:fs'
 
 const PATHS = repoPaths('/repo')
 const BIN = '/repo/node_modules/wrangler/bin/wrangler.js'
@@ -330,5 +334,23 @@ describe('createWrangler', () => {
 
     // #then
     await expect(wrangler.workerExists('pancakemaker-api')).rejects.toThrow('Couldn’t check')
+  })
+})
+
+describe('resolveWranglerBin', () => {
+  const root = fileURLToPath(new URL('../../..', import.meta.url))
+
+  // Setup runs it for the Worker, and the deploy workflow from the web app's folder too.
+  it.each(['workers/api', 'apps/web'])('finds the installed wrangler from %s', (folder) => {
+    // #given / #when
+    const bin = resolveWranglerBin(join(root, folder))
+
+    // #then
+    expect(existsSync(bin)).toBe(true)
+  })
+
+  it('says what to do when wrangler isn’t installed', () => {
+    // #given / #when / #then
+    expect(() => resolveWranglerBin(tmpdir())).toThrow('Run npm install first')
   })
 })

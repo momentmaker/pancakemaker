@@ -8,6 +8,7 @@ import {
 } from '@pancakemaker/ledger/expense-reviews'
 import { expenseOccurrenceKey, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
 import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { OUT_OF_SERIES } from '@pancakemaker/ledger/series-rules'
 
 export const BACKUP_FORMAT = 'pancakemaker-backup'
 export const BACKUP_VERSION = 1
@@ -132,7 +133,8 @@ async function idExists(db: Database, table: string, id: unknown): Promise<boole
 }
 
 // Deleting a category or panel keeps some of its recurring charges as deleted, in the place
-// where their series continues, instead of removing them.
+// where their series continues, instead of removing them. Those that the series hides move there
+// too, but weren't deleted.
 async function wasDeletedWithGroup(
   db: Database,
   backedUp: Row,
@@ -141,7 +143,8 @@ async function wasDeletedWithGroup(
 ): Promise<boolean> {
   const isInPlace =
     existing.category_id === restored.category_id && existing.panel_id === restored.panel_id
-  if (existing.deleted_at === null || isInPlace) return false
+  if (existing.deleted_at === null || existing.deleted_at === OUT_OF_SERIES) return false
+  if (isInPlace) return false
   const deleted = await db.query('SELECT 1 FROM deleted_groups WHERE id IN (?, ?)', [
     backedUp.category_id,
     backedUp.panel_id,

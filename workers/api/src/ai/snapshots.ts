@@ -1,8 +1,15 @@
 import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
+import type { ExpenseRow } from '@pancakemaker/ledger/queries'
 import { getExpenseReceipts, getReceipt, type ScanStatus } from '@pancakemaker/ledger/receipts'
+import { recurrenceDayOf } from '@pancakemaker/ledger/recurring-generator'
 import { findExpenseByKey, LIVE_EXPENSES, toDecimal, unclearFields } from './reads.js'
+
+export interface SeriesSnapshot {
+  day: number
+  last_charge: string | null // a date, once it was stopped
+}
 
 export interface ExpenseSnapshot {
   date: string
@@ -16,6 +23,7 @@ export interface ExpenseSnapshot {
   route: 'personal' | 'business'
   tags: string[]
   receipts: string[]
+  series?: SeriesSnapshot // only in a change to the series that this expense starts
 }
 
 export interface CategorySnapshot {
@@ -40,6 +48,13 @@ export type Change =
   | { table: 'expenses'; id: string; before: ExpenseSnapshot | null; after: ExpenseSnapshot | null }
   | { table: 'categories'; id: string; before: null; after: CategorySnapshot }
   | { table: 'receipts'; id: string; before: ReceiptSnapshot | null; after: ReceiptSnapshot | null }
+
+export const isSeriesChange = ({ table, after }: Change): boolean =>
+  table === 'expenses' && after?.series !== undefined
+
+/** What a change is compared by: a series and the values of its first charge change separately. */
+export const changeKey = (id: string, isOfSeries: boolean): string =>
+  isOfSeries ? `${id} series` : id
 
 export const RECORD_TYPES = {
   expenses: 'expense',
@@ -69,6 +84,17 @@ export async function readExpense(db: Database, id: string): Promise<ExpenseSnap
     tags: tags.get(id) ?? [],
     receipts: receipts.map((receipt) => receipt.id),
   }
+}
+
+/** The expense that starts a series, with how the series repeats. */
+export async function readSeries(db: Database, id: string): Promise<ExpenseSnapshot | null> {
+  const first = await readExpense(db, id)
+  if (!first) return null
+  const [row] = await db.query<Pick<ExpenseRow, 'recurrence_day' | 'date' | 'recurrence_end_date'>>(
+    'SELECT recurrence_day, date, recurrence_end_date FROM expenses WHERE id = ?',
+    [id],
+  )
+  return { ...first, series: { day: recurrenceDayOf(row), last_charge: row.recurrence_end_date } }
 }
 
 export async function readCategory(db: Database, id: string): Promise<CategorySnapshot | null> {
@@ -112,7 +138,8 @@ const COMPARED_VALUES = [
 const isSameList = (a: string[], b: string[]): boolean =>
   a.length === b.length && a.every((value, index) => value === b[index])
 
-// The category and panel names are left out, because either can be renamed.
+// The category and panel names are left out, because either can be renamed. So is the series, which
+// changes separately.
 export function isSameExpense(a: ExpenseSnapshot, b: ExpenseSnapshot): boolean {
   return (
     COMPARED_VALUES.every((field) => a[field] === b[field]) &&
@@ -145,7 +172,11 @@ export interface ChangeView {
 type Fields = Record<string, unknown>
 
 function shownFields(snapshot: ExpenseSnapshot | CategorySnapshot | ReceiptSnapshot): Fields {
-  if ('amount' in snapshot) return { ...snapshot, amount: toDecimal(snapshot.amount) }
+  if ('amount' in snapshot) {
+    const { series, ...values } = snapshot
+    const repeats = series && { repeats_on_day: series.day, last_charge: series.last_charge }
+    return { ...values, amount: toDecimal(snapshot.amount), ...repeats }
+  }
   if ('color' in snapshot) return { ...snapshot }
   const { expense_id, expense, vendor, date, total, currency } = snapshot
   const shownTotal = total === null ? null : toDecimal(total)

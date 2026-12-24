@@ -23,14 +23,17 @@ import type { FakeSyncServer } from './test-sync-server.js'
 import {
   changeOccurrence,
   deviceWithSeries,
+  firstCharge,
   liveCharges,
   localDevice,
   nextMoment,
   occurrence,
+  settle,
   setUpFakeServer,
   signedInDevice,
   signIn,
   sync,
+  syncAndGenerate,
   TODAY,
   USER,
   type Device,
@@ -39,13 +42,6 @@ import {
 async function charges(device: Device): Promise<string[]> {
   await generateRecurringExpenses(device.db, TODAY)
   return liveCharges(device)
-}
-
-async function firstCharge(device: Device): Promise<EditableExpense> {
-  const [row] = await device.db.query<ExpenseRow>(
-    'SELECT * FROM expenses WHERE source_expense_id IS NULL',
-  )
-  return (await getEditableExpense(device.db, USER.id, row.id))!
 }
 
 async function changeFirstCharge(
@@ -60,35 +56,6 @@ async function changeFirstCharge(
     date: first.date,
     description: first.description ?? '',
   })
-}
-
-// Like the app, which adds the charges that are due after each sync.
-async function syncAndGenerate(device: Device, today: string): Promise<void> {
-  await sync(device)
-  await generateRecurringExpenses(device.db, today)
-  await sync(device)
-  await nextMoment()
-}
-
-// Syncs until everything has arrived, then checks that both devices and a new one agree, also on
-// what they show where, and that they don't keep answering each other.
-async function settle(devices: Device[], today: string): Promise<string[]> {
-  for (let round = 0; round < 3; round++) {
-    for (const device of devices) await syncAndGenerate(device, today)
-  }
-  const sent = server.entries.length
-  for (const device of devices) await syncAndGenerate(device, today)
-  const tablet = await signedInDevice()
-  await syncAndGenerate(tablet, today)
-  expect(server.entries).toHaveLength(sent)
-  const places = (device: Device): Promise<unknown[]> =>
-    device.db.query(
-      `SELECT id, date, amount, category_id, panel_id FROM expenses
-       WHERE deleted_at IS NULL ORDER BY id`,
-    )
-  const [first, ...others] = [...devices, tablet]
-  for (const device of others) expect(await places(device)).toEqual(await places(first))
-  return liveCharges(first)
 }
 
 let server: FakeSyncServer
@@ -420,7 +387,7 @@ describe('a series stopped on one device while another one changes it', () => {
       const devices = when === 'first' ? [phone, laptop] : [laptop, phone]
 
       // #then
-      expect(await settle(devices, '2027-01-22')).toEqual(['2026-10-05 6000'])
+      expect(await settle(server, devices, '2027-01-22')).toEqual(['2026-10-05 6000'])
     },
   )
 
@@ -436,7 +403,10 @@ describe('a series stopped on one device while another one changes it', () => {
     const devices = when === 'first' ? [phone, laptop] : [laptop, phone]
 
     // #then
-    expect(await settle(devices, '2027-01-22')).toEqual(['2026-10-05 5000', '2026-11-05 6000'])
+    expect(await settle(server, devices, '2027-01-22')).toEqual([
+      '2026-10-05 5000',
+      '2026-11-05 6000',
+    ])
   })
 
   it('stays stopped when the first charge was deleted and restored elsewhere', async () => {
@@ -451,7 +421,7 @@ describe('a series stopped on one device while another one changes it', () => {
     await undo()
 
     // #then
-    expect(await settle([phone, laptop], TODAY)).toEqual(['2026-10-05 5000'])
+    expect(await settle(server, [phone, laptop], TODAY)).toEqual(['2026-10-05 5000'])
   })
 
   it('stays deleted when its first charge was deleted elsewhere', async () => {
@@ -464,7 +434,7 @@ describe('a series stopped on one device while another one changes it', () => {
     await stop(laptop, '2026-12-05')
 
     // #then
-    expect(await settle([phone, laptop], TODAY)).toEqual(['2026-11-05 5000'])
+    expect(await settle(server, [phone, laptop], TODAY)).toEqual(['2026-11-05 5000'])
   })
 
   it.each([
@@ -484,7 +454,7 @@ describe('a series stopped on one device while another one changes it', () => {
     await undo()
 
     // #then
-    expect(await settle([laptop, phone], '2027-01-22')).toEqual([
+    expect(await settle(server, [laptop, phone], '2027-01-22')).toEqual([
       '2026-10-05 5000',
       '2026-11-05 5000',
       '2026-12-05 5000',
@@ -509,7 +479,7 @@ describe('a series stopped on one device while another one changes it', () => {
     await undo()
 
     // #then
-    expect(await settle([laptop, phone], '2027-01-22')).toEqual([
+    expect(await settle(server, [laptop, phone], '2027-01-22')).toEqual([
       '2026-10-05 5000',
       '2026-11-05 5000',
       '2026-12-05 5000',
@@ -537,7 +507,7 @@ describe('a series stopped on one device while another one changes it', () => {
 
       // #when
       await stop(laptop, '2026-12-05')
-      await settle([laptop, phone], '2027-01-22')
+      await settle(server, [laptop, phone], '2027-01-22')
 
       // #then
       for (const device of [laptop, phone, await signedInDevice()]) {
@@ -562,7 +532,7 @@ describe('a series stopped on one device while another one changes it', () => {
     const undo = await stop(laptop, '2026-12-05')
     for (const device of [laptop, phone]) await syncAndGenerate(device, TODAY)
     await undo()
-    await settle([laptop, phone], TODAY)
+    await settle(server, [laptop, phone], TODAY)
 
     // #then
     expect(await getExpenseReceipts(phone.db, key)).toHaveLength(1)
@@ -607,7 +577,7 @@ describe('a charge past the end of a stopped series', () => {
     const { expenses } = await createBackup(phone.db)
     const restored = await restoredDevice(phone)
     await signIn(restored)
-    await settle([laptop, phone, restored], '2027-01-22')
+    await settle(server, [laptop, phone, restored], '2027-01-22')
 
     // #then
     const sent = server.entries
@@ -658,7 +628,7 @@ describe('a charge past the end of a stopped series', () => {
     await undo()
 
     // #then
-    expect(await settle([laptop, restored, phone], '2027-01-22')).toEqual(RESTORED)
+    expect(await settle(server, [laptop, restored, phone], '2027-01-22')).toEqual(RESTORED)
   })
 
   // Version 1.14.0 only removed charges past the end while the first one was in a recurring panel.
@@ -707,7 +677,7 @@ describe('a charge past the end of a stopped series', () => {
       await moveOutOfRecurringPanel(mover === 'laptop' ? laptop : phone)
 
       // #then
-      expect(await settle([laptop, phone], '2027-01-22')).toEqual(STOPPED)
+      expect(await settle(server, [laptop, phone], '2027-01-22')).toEqual(STOPPED)
     },
   )
 
@@ -715,7 +685,7 @@ describe('a charge past the end of a stopped series', () => {
     // #given
     const { laptop, phone } = await stoppedSeries()
     await moveOutOfRecurringPanel(laptop)
-    await settle([laptop, phone], '2027-01-22')
+    await settle(server, [laptop, phone], '2027-01-22')
 
     // #when
     const restored = await restoredDevice(phone)
@@ -724,6 +694,6 @@ describe('a charge past the end of a stopped series', () => {
 
     // #then
     expect(beforeSignIn).toEqual(STOPPED)
-    expect(await settle([restored, laptop, phone], '2027-01-22')).toEqual(STOPPED)
+    expect(await settle(server, [restored, laptop, phone], '2027-01-22')).toEqual(STOPPED)
   })
 })

@@ -1,4 +1,5 @@
 import type { Database } from '@pancakemaker/ledger/interface'
+import type { ReportRoute, YearExpense } from '../lib/year-comparison.js'
 
 export interface DailyTotalRow {
   date: string
@@ -89,4 +90,56 @@ export async function getYearExpensePeaks(
      FROM ranked WHERE position = 1`,
     [firstRoute, secondRoute, `${year}-01-01`, throughDate],
   )
+}
+
+export async function getYearExpenses(
+  db: Database,
+  firstRoute: string,
+  secondRoute: string,
+  year: string,
+  throughDate: string,
+): Promise<YearExpense[]> {
+  return db.query<YearExpense>(
+    `SELECT e.id, e.date, e.amount, e.currency, e.description, c.id AS category_id,
+            c.name AS category_name, c.color AS category_color, r.type AS route_type
+     FROM expenses e
+     JOIN panels p ON e.panel_id = p.id
+     JOIN categories c ON e.category_id = c.id
+     JOIN routes r ON p.route_id = r.id
+     WHERE p.route_id IN (?, ?) AND e.deleted_at IS NULL AND e.date BETWEEN ? AND ?
+     ORDER BY e.date, e.id`,
+    [firstRoute, secondRoute, `${year}-01-01`, throughDate],
+  )
+}
+
+/** The years with expenses, newest first. */
+export async function getExpenseYears(
+  db: Database,
+  firstRoute: string,
+  secondRoute: string,
+): Promise<string[]> {
+  const rows = await db.query<{ year: string }>(
+    `SELECT DISTINCT SUBSTR(e.date, 1, 4) AS year
+     FROM expenses e JOIN panels p ON e.panel_id = p.id
+     WHERE p.route_id IN (?, ?) AND e.deleted_at IS NULL
+     ORDER BY year DESC`,
+    [firstRoute, secondRoute],
+  )
+  return rows.map(({ year }) => year)
+}
+
+/** The month of the first expense of each route that has any. */
+export async function getFirstMonths(
+  db: Database,
+  firstRoute: string,
+  secondRoute: string,
+): Promise<Partial<Record<ReportRoute, string>>> {
+  const rows = await db.query<{ route: ReportRoute; month: string }>(
+    `SELECT r.type AS route, SUBSTR(MIN(e.date), 1, 7) AS month
+     FROM expenses e JOIN panels p ON e.panel_id = p.id JOIN routes r ON r.id = p.route_id
+     WHERE p.route_id IN (?, ?) AND e.deleted_at IS NULL
+     GROUP BY r.type`,
+    [firstRoute, secondRoute],
+  )
+  return Object.fromEntries(rows.map(({ route, month }) => [route, month]))
 }
