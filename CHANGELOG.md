@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.16.0] - 2026-12-24
+
+### Added
+
+- **Tax Pack.** One ZIP for your accountant or an AI, with your Business expenses and Personal ones tagged `+deductible`. Choose the dates under **Settings → Export Data**. The command palette opens it too. Inside are:
+  - a summary to read or print, with totals by category and month and a list of what needs attention
+  - a CSV of the expenses, with the exchange rate used for each one
+  - your receipt files, in one folder per category
+  - a README that tells an AI how to read it all and what to ask you
+- The Tax Pack converts other currencies at the European Central Bank's rate for the day of the expense, or the last one up to 10 days before it. Expenses in a currency without rates get their own total.
+- If some receipts or the exchange rates can't be downloaded, you can try again or go on without them. The Tax Pack then says what is missing.
+
+### Changed
+
+- The Tax Pack replaces the Tax Envelope. The totals are now in the summary instead of the CSV, and the CSV no longer has the panel. **Download CSV** still has it.
+
 ## [1.15.0] - 2026-12-24
 
 ### Added
