@@ -54,8 +54,12 @@ export function receiptPath(
   return candidate
 }
 
-export function packFileName({ from, to }: { from: string; to: string }): string {
+/** '2026' when it covers all of that year, and null otherwise. */
+export function wholeYear({ from, to }: { from: string; to: string }): string | null {
   const year = from.slice(0, 4)
-  const isWholeYear = from === `${year}-01-01` && to === `${year}-12-31`
-  return `pancakemaker-tax-${isWholeYear ? year : `${from}-to-${to}`}.zip`
+  return from === `${year}-01-01` && to === `${year}-12-31` ? year : null
+}
+
+export function packFileName(period: { from: string; to: string }): string {
+  return `pancakemaker-tax-${wholeYear(period) ?? `${period.from}-to-${period.to}`}.zip`
 }
