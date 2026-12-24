@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { CliError } from './errors.js'
 import type { RepoPaths } from './paths.js'
 import type { CommandRunner, RunResult } from './process.js'
@@ -149,9 +149,10 @@ export function reportsPendingMigrations(stdout: string): boolean {
   return !stdout.includes('No migrations to apply')
 }
 
-export function resolveWranglerBin(workerDir: string): string {
+export function resolveWranglerBin(folder: string): string {
   try {
-    return createRequire(join(workerDir, 'package.json')).resolve('wrangler/bin/wrangler.js')
+    const { resolve } = createRequire(join(folder, 'package.json'))
+    return join(dirname(resolve('wrangler/package.json')), 'bin', 'wrangler.js')
   } catch {
     throw new CliError('Couldn’t find wrangler. Run npm install first.')
   }
