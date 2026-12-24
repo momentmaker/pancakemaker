@@ -746,6 +746,8 @@ Also check with the first email what Cloudflare's result header looks like. The 
 
 To stop it at any time, switch off the two rules.
 
+**So far (2026-12-24):** steps 1 to 3 are done, and the DNS records that existed before are the same. A receipt without a file, forwarded from Gmail, was in the tray as a readable PDF after 17 seconds. So Cloudflare's real result header names the domain, as the sender check needs. The other real emails, such as photos and files from a phone, were skipped before the release by the owner's decision. They are covered by tests and by the trial in Task 1, but not by a real email.
+
 ---
 
 ### Task 13: Showing it
@@ -754,7 +756,7 @@ To stop it at any time, switch off the two rules.
 
 **Files:** Modify `wrangler.toml` (`INBOX_ADDRESS = "receipts@pancakemaker.com"`), `README.md` (the receipts line, and that self-hosted copies don't have it), `apps/web/public/ai-guide.md` (how to email a receipt, who can send, what happens without a DMARC record, the limits), `CHANGELOG.md` with the release.
 
-- [ ] **Step 1:** Make the changes and check every sentence in the guide against the app.
+- [x] **Step 1:** Make the changes and check every sentence in the guide against the app.
 - [ ] **Step 2:** Commit: `feat: open the receipt inbox`. Push, PR and release after the owner's OK.
 - [ ] **Step 3:** On the live site, check the tray line and the Settings card on a phone and a desktop, and send one email from the link in the tray.
 - [ ] **Step 4:** After a week, look at the number of pictures, browser hours and errors in Cloudflare.

@@ -261,6 +261,8 @@ describe('overlapping upload passes', () => {
     await waitingReceipts.put({ ...file, id: SECOND, createdAt: '2026-01-06T00:00:00.000Z' })
     sent = []
     finish = new Map()
+    vi.spyOn(waitingReceipts, 'list')
+    vi.spyOn(waitingReceipts, 'get')
     vi.mocked(globalThis.fetch).mockImplementation((url) => {
       const id = String(url).split('/').pop()!
       sent.push(id)
@@ -268,6 +270,20 @@ describe('overlapping upload passes', () => {
       return new Promise((resolve) => finish.set(id, resolve))
     })
   })
+
+  /** Waits until all passes have read what waits, however slow that is. */
+  const everyPassJoined = async (): Promise<void> => {
+    const reads = (): Promise<unknown>[] =>
+      [vi.mocked(waitingReceipts.list), vi.mocked(waitingReceipts.get)].flatMap(({ mock }) =>
+        mock.results.map(({ value }) => value as Promise<unknown>),
+      )
+    let known = 0
+    while (known < reads().length) {
+      known = reads().length
+      await Promise.all(reads())
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }
 
   const answer = async (id: string, response: Response = ok()): Promise<void> => {
     await vi.waitFor(() => expect(finish.has(id)).toBe(true))
@@ -279,7 +295,7 @@ describe('overlapping upload passes', () => {
     // #given
     const first = upload()
     const second = upload()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await everyPassJoined()
 
     // #when
     await answer(ID)
@@ -336,7 +352,7 @@ describe('overlapping upload passes', () => {
     await waitingReceipts.put({ ...file, problem: 'Receipt storage is full' })
     const automatic = upload()
     const retried = upload({ retry: true })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await everyPassJoined()
 
     // #when
     await answer(ID)
@@ -353,7 +369,7 @@ describe('overlapping upload passes', () => {
     const automatic = upload()
     await vi.waitFor(() => expect(sent).toEqual([ID]))
     const retried = upload({ retry: true })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await everyPassJoined()
 
     // #when
     await answer(ID, new Response('{}', { status: 500 }))
@@ -376,7 +392,7 @@ describe('overlapping upload passes', () => {
     const automatic = upload()
     await vi.waitFor(() => expect(sent).toEqual([ID]))
     const retries = [upload({ retry: true }), upload({ retry: true })]
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await everyPassJoined()
 
     // #when
     release()

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.22.0] - 2026-12-24
+
+### Added
+
+- **Receipts by email.** Forward a receipt to `receipts@pancakemaker.com` from the address you sign in with, or share a photo or file through your phone's Mail app. It waits in **Receipts to review**, and nothing becomes an expense until you confirm it.
+  - Attached PDFs and pictures are saved, also the HEIC photos of iPhones. When the email itself is the receipt, it's saved as a PDF.
+  - Only emails that provably come from your address count. If something in one couldn't be saved, you get an answer that says what.
+
 ## [1.21.0] - 2026-12-24
 
 ### Added
