@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -11,12 +11,26 @@ import {
 } from '@pancakemaker/ledger/queries'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
 import { createReceipt } from '@pancakemaker/ledger/receipts'
+import { getTaxExpenses } from '@pancakemaker/ledger/tax-expenses'
 import { ReceiptsContext, type ReceiptsContextValue } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
+import type { TaxPackRun } from '../lib/tax-pack/make-tax-pack.js'
+import { testPack } from '../lib/tax-pack/test-pack.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 
 const openEditor = vi.fn()
 vi.mock('../hooks/useExpenseEditor', () => ({ useExpenseEditor: () => openEditor }))
+
+let runs: TaxPackRun[]
+vi.mock('../lib/tax-pack/make-tax-pack', () => ({
+  makeTaxPack: async (run: TaxPackRun) => {
+    runs.push(run)
+  },
+}))
+vi.mock('../lib/export', async (original) => ({
+  ...(await original<object>()),
+  downloadFile: vi.fn(),
+}))
 
 const { CloseYear } = await import('./CloseYear.js')
 
@@ -79,6 +93,7 @@ const itemsOf = (element: HTMLElement): HTMLElement[] => within(element).queryAl
 
 beforeEach(async () => {
   openEditor.mockClear()
+  runs = []
   await setupTestDb()
 })
 
@@ -339,5 +354,57 @@ describe('missing exchange rates', () => {
     await spend('Example Hotel', { currency: 'XYZ' })
     show()
     expect(itemsOf(await step('Missing exchange rates'))).toHaveLength(1)
+  })
+})
+
+describe('the Tax Pack of the year', () => {
+  async function savePack(): Promise<void> {
+    fireEvent.click(await screen.findByRole('button', { name: 'Make Tax Pack' }))
+    const { db, state } = getTestDb()
+    const expenses = await getTaxExpenses(db, state.userId)
+    act(() =>
+      runs.at(-1)!.show({
+        name: 'ready',
+        pack: {
+          contents: testPack(expenses, { range: runs.at(-1)!.range }),
+          expenses,
+          file: { size: 100 } as Blob,
+          unsynced: false,
+          noFileAccess: null,
+        },
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  }
+
+  it('is made for the whole year, also with steps left', async () => {
+    await spend('Example Hotel')
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Make Tax Pack' }))
+    expect(runs[0].range).toEqual({ from: '2025-01-01', to: '2025-12-31' })
+  })
+
+  it('says when it was made', async () => {
+    await spend('Example Hotel')
+    show()
+    await savePack()
+    expect(await screen.findByText(/^You made a pack on .* Nothing changed since\.$/)).toBeTruthy()
+  })
+
+  it('says how many expenses changed since', async () => {
+    // #given
+    await spend('Example Hotel')
+    show()
+    await savePack()
+
+    // #when
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'There is no receipt for Example Hotel' }),
+    )
+
+    // #then
+    expect(
+      await screen.findByText(/^1 expense changed since the pack you made on .*\.$/),
+    ).toBeTruthy()
   })
 })

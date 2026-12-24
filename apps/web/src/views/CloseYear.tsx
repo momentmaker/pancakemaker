@@ -1,19 +1,60 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import { isMonth, localDateString } from '@pancakemaker/ledger/month'
+import type { TaxExpense } from '@pancakemaker/ledger/tax-expenses'
+import { Button } from '../components/Button'
+import { Card } from '../components/Card'
 import {
   DuplicatesStep,
   ExpenseListStep,
   MissingReceiptsStep,
   TrayStep,
 } from '../components/CloseYearSteps'
+import { TaxPackStatus } from '../components/TaxPackStatus'
 import { useDatabase } from '../db/DatabaseContext'
 import { getChargesOfYear } from '../db/renewals'
 import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
+import { useTaxPack } from '../hooks/useTaxPack'
 import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
 import { useYearCheck } from '../hooks/useYearCheck'
+import { formatDate } from '../lib/ai-values'
+import { countChanges, getMadePack } from '../lib/made-packs'
 import { useSync } from '../sync/SyncContext'
+
+function PackStep({ year, expenses }: { year: string; expenses: TaxExpense[] }): ReactNode {
+  const { userId } = useAppState()
+  const taxPack = useTaxPack()
+  const [made, setMade] = useState(() => getMadePack(userId, year))
+
+  function state(): string {
+    if (!made) return 'You can make it at any time, also with steps left.'
+    const day = formatDate(made.madeOn)
+    const changes = countChanges(made, expenses)
+    if (changes === 0) return `You made a pack on ${day}. Nothing changed since.`
+    return `${countOf(changes, 'expense')} changed since the pack you made on ${day}.`
+  }
+
+  return (
+    <Card>
+      <h2 className="font-mono text-sm font-semibold text-text-primary">Tax Pack</h2>
+      <p className="mt-2 text-sm text-text-secondary">
+        A ZIP for your accountant or an AI, with the totals, every expense and the receipts.
+      </p>
+      <p className="mt-1 text-sm text-text-primary">{state()}</p>
+      {made && (
+        <p className="mt-1 text-xs text-text-secondary">Only this device remembers that pack.</p>
+      )}
+      <Button
+        className="mt-3"
+        onClick={() => taxPack.start({ from: `${year}-01-01`, to: `${year}-12-31` })}
+      >
+        Make Tax Pack
+      </Button>
+      <TaxPackStatus taxPack={taxPack} onSaved={() => setMade(getMadePack(userId, year))} />
+    </Card>
+  )
+}
 
 const countOf = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`
 
@@ -120,6 +161,7 @@ function CloseYearPage({ year, isRunning }: { year: string; isRunning: boolean }
             whenDone=""
           />
         )}
+        <PackStep year={year} expenses={expenses} />
       </>
     )
   }

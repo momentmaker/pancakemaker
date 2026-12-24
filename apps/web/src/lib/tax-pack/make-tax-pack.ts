@@ -25,6 +25,8 @@ export type TaxPackQuestion =
 export interface FinishedTaxPack {
   contents: TaxPackContents
   file: Blob
+  /** What it was made from. */
+  expenses: TaxExpense[]
   unsynced: boolean
   /** Why files on the server aren't in it. */
   noFileAccess: Exclude<FileAccess, 'ok'> | null
@@ -181,6 +183,7 @@ async function makeInSteps(run: TaxPackRun): Promise<void> {
     pack: {
       contents,
       file,
+      expenses,
       unsynced: !isSynced,
       noFileAccess: access !== 'ok' && onServer.length > 0 ? access : null,
     },
