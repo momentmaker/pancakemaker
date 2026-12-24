@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.15.0] - 2026-12-24
+
+### Added
+
+- **Connect your own AI.** An AI app such as Claude can answer questions about your expenses. If you allow it, it can also add, change and delete them. Copy the address under **Settings → AI connection**, then approve the app with a sign-in code. It needs cloud sync, and the company that runs the AI can see what it reads. [How to connect an AI app](https://pancakemaker.com/ai-guide.md#connect-an-ai-app).
+- **Receipts through your AI.** It can say which receipt file belongs to which expense and send the files, or give you a page where you add them all at once. It can also move or remove receipts.
+- **AI activity** lists every job a connected AI did and what changed. **Undo** takes back a whole job for up to 90 days and keeps what was changed since. You can disconnect an app at any time.
+- **Leave Wave with your AI.** A [guide](https://pancakemaker.com/leaving-wave.md) for moving expenses and receipts from Wave without adding what is already in Pancakemaker.
+- Self-hosted copies can turn on the AI connection with `npm run setup -- --with-ai`, and off with `--without-ai`. It may need Cloudflare's Workers Paid plan.
+
+### Changed
+
+- A sync you ask for while another is running now follows it, so it includes your latest changes.
+
+### Fixed
+
+- A stopped recurring series stays stopped when another device edits it before syncing. Undoing the stop brings its charges back on every device.
+- A receipt added to an expense that another device deleted shows in **Receipts to review**, and returns to the expense if it comes back. Receipts already hidden this way show after the update.
+- Devices agree more often on recurring charges in a category or panel that one of them deleted. In rare cases such a charge can still show on one device only. Syncing all devices before you delete a category or panel avoids it.
+
+Update all your devices. A device on an older version can start a stopped series again by editing it, and keeps hiding receipts of deleted expenses.
+
+### For people who run their own server
+
+**Turning the AI connection off.** On a copy set up with `npm run setup`, run `npm run setup -- --without-ai`. If you deploy with your own `workers/api/wrangler.toml`, remove its `OAUTH_KV` binding and deploy. The Settings card disappears and connected apps stop working. **AI activity** and its **Undo** are hidden while it is off, so undo first what you don't want to keep. Expenses and receipts stay. The connections return when the binding to the same namespace is restored, except those that went unused for 90 days.
+
+**Going back to an older version.** Once a server has the `AiLedger` class, it can't be rolled back to an earlier version, because Cloudflare [doesn't allow a rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings) past the deploy that created it. A copy set up with `npm run setup` gets the class only once the AI connection has been turned on. With the repo's own `wrangler.toml`, the first deploy of this version creates it, with or without the AI connection. A revert has to keep the `AiLedger` export in `workers/api/src/worker.ts`, and its binding and `[[migrations]]` entry in `workers/api/wrangler.toml` must stay as they are.
+
 ## [1.14.0] - 2026-12-22
 
 ### Added
