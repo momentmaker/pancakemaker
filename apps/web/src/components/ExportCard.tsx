@@ -1,11 +1,16 @@
-import { useCallback, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useDatabase } from '../db/DatabaseContext'
 import { useAppState } from '../hooks/useAppState'
+import { useTaxPack } from '../hooks/useTaxPack'
 import { exportData } from '../lib/export'
 import { Card } from './Card'
 import { Button } from './Button'
+import { TaxPackStatus } from './TaxPackStatus'
 
-type ExportFormat = 'csv' | 'json' | 'tax'
+type ExportFormat = 'csv' | 'json'
+
+const TAX_PACK_ID = 'tax-pack'
 
 function yearRange(year: number): { from: string; to: string } {
   return { from: `${year}-01-01`, to: `${year}-12-31` }
@@ -18,26 +23,33 @@ export function ExportCard() {
   const [to, setTo] = useState('')
   const [exporting, setExporting] = useState(false)
   const thisYear = new Date().getFullYear()
+  const range = { ...(from && { from }), ...(to && { to }) }
+  const taxPack = useTaxPack()
+  const location = useLocation()
 
-  const setRange = (range: { from: string; to: string }) => {
-    setFrom(range.from)
-    setTo(range.to)
+  useEffect(() => {
+    if (location.hash !== `#${TAX_PACK_ID}`) return
+    const button = document.getElementById(TAX_PACK_ID)
+    button?.scrollIntoView({ block: 'center' })
+    button?.focus({ preventScroll: true })
+  }, [location.hash, location.key])
+
+  const setRange = (next: { from: string; to: string }) => {
+    taxPack.cancel()
+    setFrom(next.from)
+    setTo(next.to)
   }
 
-  const handleExport = useCallback(
-    async (format: ExportFormat) => {
-      setExporting(true)
-      try {
-        const range = { ...(from && { from }), ...(to && { to }) }
-        await exportData(db, userId, format, range)
-      } catch (err) {
-        console.error(`Export (${format}) failed`, err)
-      } finally {
-        setExporting(false)
-      }
-    },
-    [db, userId, from, to],
-  )
+  const handleExport = async (format: ExportFormat): Promise<void> => {
+    setExporting(true)
+    try {
+      await exportData(db, userId, format, range)
+    } catch (err) {
+      console.error(`Export (${format}) failed`, err)
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const dateInput =
     'rounded-md border border-border-dim bg-bg-primary px-2 py-1 font-mono text-xs text-text-primary focus:border-neon-cyan focus:outline-none'
@@ -46,9 +58,9 @@ export function ExportCard() {
     <Card className="mt-4">
       <h2 className="font-mono text-sm font-semibold text-text-secondary">Export Data</h2>
       <p className="mt-1 text-xs text-text-muted">
-        Download your expenses — all of them, or a date range. The tax envelope holds Business
-        expenses plus any Personal ones tagged +deductible, totalled per category for your
-        accountant.
+        Download all your expenses, or a date range. The Tax Pack is a ZIP for your accountant or an
+        AI. It holds your Business expenses, Personal ones tagged +deductible, their receipts and
+        the totals.
       </p>
 
       <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -58,7 +70,7 @@ export function ExportCard() {
             type="date"
             aria-label="From"
             value={from}
-            onChange={(e) => setFrom(e.target.value)}
+            onChange={(e) => setRange({ from: e.target.value, to })}
             className={dateInput}
           />
         </label>
@@ -68,7 +80,7 @@ export function ExportCard() {
             type="date"
             aria-label="To"
             value={to}
-            onChange={(e) => setTo(e.target.value)}
+            onChange={(e) => setRange({ from, to: e.target.value })}
             className={dateInput}
           />
         </label>
@@ -115,14 +127,15 @@ export function ExportCard() {
           Download JSON
         </Button>
         <Button
+          id={TAX_PACK_ID}
           variant="secondary"
           data-fhint
-          onClick={() => handleExport('tax')}
-          disabled={exporting}
+          onClick={() => taxPack.start(range)}
         >
-          Tax envelope
+          Tax Pack
         </Button>
       </div>
+      <TaxPackStatus taxPack={taxPack} />
     </Card>
   )
 }

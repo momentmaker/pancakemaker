@@ -1,11 +1,10 @@
 import type { ReactNode } from 'react'
 import { useAppState } from '../hooks/useAppState'
 import { useReceipts } from '../hooks/useReceipts'
+import { megabytes } from '../lib/megabytes'
 import { setScanChoice, useScanChoice } from '../lib/receipt-consent'
 import { Card } from './Card'
 import { Toggle } from './Toggle'
-
-const megabytes = (bytes: number): string => Math.round(bytes / 1024 / 1024).toLocaleString('en-US')
 
 export function ReceiptSettingsCard(): ReactNode {
   const { userId } = useAppState()

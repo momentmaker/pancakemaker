@@ -5,6 +5,7 @@ import { getReceipt } from '@pancakemaker/ledger/receipts'
 import { getTaxExpenses, type TaxExpense } from '@pancakemaker/ledger/tax-expenses'
 import { downloadReceiptFile } from '../../sync/receipt-api'
 import { waitingReceipts, type WaitingReceipt } from '../../sync/waiting-receipts'
+import { MEGABYTE } from '../megabytes'
 import { collectFiles } from './collect-files'
 import { describeTaxPack, type TaxPackContents } from './contents'
 import { getDailyRates, type DailyRates } from './daily-rates'
@@ -12,7 +13,7 @@ import { formatExpensesCsv } from './expenses-csv'
 import { formatReadme } from './readme'
 import { formatSummaryHtml } from './summary-html'
 
-const LARGE_BYTES = 200_000_000
+const LARGE_BYTES = 200 * MEGABYTE
 
 export type FileAccess = 'ok' | 'signed-out' | 'not-set-up'
 
