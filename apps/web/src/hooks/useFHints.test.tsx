@@ -125,6 +125,28 @@ describe('FHintProvider / useFHints', () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull()
   })
 
+  it.each(['a', 'x', 'Escape'])('keeps %s from the other shortcuts of the page', (key) => {
+    // #given
+    const { container } = render(
+      <FHintProvider>
+        <button data-fhint>btn</button>
+        <Capture />
+      </FHintProvider>,
+    )
+    stubRect(container.querySelector('button')!, 10, 10)
+    const others = vi.fn()
+    document.addEventListener('keydown', others)
+    open()
+
+    // #when
+    fireEvent.keyDown(document.body, { key })
+    document.removeEventListener('keydown', others)
+
+    // #then
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(others).not.toHaveBeenCalled()
+  })
+
   it('exits silently on a mistype, activating nothing (AE4)', () => {
     const { container } = render(
       <FHintProvider>

@@ -80,6 +80,8 @@ export function FHintProvider({ children }: { children: ReactNode }) {
         return
       }
       e.preventDefault()
+      // The hints are gone before the event reaches the other shortcuts, which would act on it too.
+      e.stopImmediatePropagation()
       if (e.key === 'Escape') {
         close()
         return
