@@ -4,7 +4,8 @@ import { localDateString } from './month.js'
 import { applySeriesEnds, PAST_END } from './series-end.js'
 import { derivedId } from './derived-id.js'
 
-const MAX_STORED_RECURRENCE_DAY = 28
+// The highest day that is in every month, and that the database takes.
+export const MAX_RECURRENCE_DAY = 28
 
 // A series on the 29th-31st lands on the last day of any month that is too short.
 function dateInMonth(year: number, monthIndex: number, day: number): Date {
@@ -148,7 +149,7 @@ export async function generateRecurringExpenses(
               template.description,
               date,
               recurrenceType,
-              recurrenceDay <= MAX_STORED_RECURRENCE_DAY ? recurrenceDay : null,
+              recurrenceDay <= MAX_RECURRENCE_DAY ? recurrenceDay : null,
               original.id,
               timestamp,
               timestamp,
