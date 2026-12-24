@@ -1,4 +1,5 @@
 import { matchNames } from './expense-names.js'
+import { yearOverYear } from './year.js'
 
 export type ReportRoute = 'personal' | 'business'
 
@@ -167,4 +168,50 @@ export function compareYears(
     })
     .filter(({ difference }) => difference !== 0)
     .sort(bySizeThenName)
+}
+
+export interface YearComparison {
+  compared: ReportRoute[]
+  leftOut: LeftOutRoute[]
+  percent: number | null
+  earlierMonths: number[] | null
+  categories: CategoryChange[]
+  unconverted: string[] // categories with an amount in a currency without a rate
+}
+
+/** Compares the routes that both years have enough of. */
+export function compareWithYear({
+  expenses,
+  years,
+  convert,
+  canConvert,
+}: {
+  expenses: TwoYears<YearExpense[]>
+  years: TwoYears<string>
+  convert: (amount: number, currency: string) => number
+  canConvert: (currency: string) => boolean
+}): YearComparison {
+  const { compared, leftOut } = comparedRoutes(expenses, years)
+  const isCompared = ({ route_type }: YearExpense): boolean => compared.includes(route_type)
+  const [earlier, later] = [expenses.earlier.filter(isCompared), expenses.later.filter(isCompared)]
+  const unconverted = new Map(
+    [...earlier, ...later]
+      .filter(({ currency }) => !canConvert(currency))
+      .map((expense) => [expense.category_id, expense.category_name]),
+  )
+  const canCompare = ({ category_id }: YearExpense): boolean => !unconverted.has(category_id)
+  const sum = (rows: YearExpense[]): number =>
+    rows.reduce((total, { amount, currency }) => total + convert(amount, currency), 0)
+  const months = Array<number>(12).fill(0)
+  for (const { date, amount, currency } of earlier) {
+    months[Number(date.slice(5, 7)) - 1] += convert(amount, currency)
+  }
+  return {
+    compared,
+    leftOut,
+    percent: unconverted.size > 0 ? null : yearOverYear(sum(later), sum(earlier)),
+    earlierMonths: leftOut.length > 0 || compared.length === 0 ? null : months,
+    categories: compareYears(earlier.filter(canCompare), later.filter(canCompare), convert),
+    unconverted: [...unconverted.values()].sort((a, b) => a.localeCompare(b)),
+  }
 }

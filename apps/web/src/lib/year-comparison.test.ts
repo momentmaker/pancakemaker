@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  compareWithYear,
   compareYears,
   comparedRoutes,
   type CategoryChange,
@@ -170,5 +171,54 @@ describe('compareYears', () => {
     )
     expect(others).toEqual([])
     expect(change.names.map(({ name }) => name)).toEqual(['b', 'a'])
+  })
+})
+
+describe('compareWithYear', () => {
+  const canConvert = (currency: string): boolean => currency !== 'XYZ'
+  const compareAll = (earlier: YearExpense[], later: YearExpense[]) =>
+    compareWithYear({
+      expenses: { earlier, later },
+      years: { earlier: '2025', later: '2026' },
+      convert: inDollars,
+      canConvert,
+    })
+
+  it('compares only the routes that both years have enough of', () => {
+    const comparison = compareAll(
+      [...inMonths('2025', 12), expense('2025-06-10', { route_type: 'personal', amount: 500000 })],
+      [
+        ...inMonths('2026', 6),
+        ...inMonths('2026', 12, 'personal').map((row) => ({ ...row, category_id: 'food' })),
+      ],
+    )
+    expect(comparison).toMatchObject({
+      compared: ['business'],
+      leftOut: [{ route: 'personal', year: '2025', months: 1 }],
+      percent: -50,
+      categories: [{ id: 'hosting', difference: -6000 }],
+    })
+  })
+
+  it('gives the months of the earlier year only when no route is left out', () => {
+    const [earlier, later] = [inMonths('2025', 2), inMonths('2026', 2)]
+    expect(compareAll(earlier, later).earlierMonths).toEqual([
+      1000, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ])
+    const personal = inMonths('2026', 12, 'personal')
+    expect(compareAll(earlier, [...later, ...personal]).earlierMonths).toBeNull()
+  })
+
+  it('names a category it can’t convert, and gives no percentage', () => {
+    const unknown = { category_id: 'travel', category_name: 'Travel', currency: 'XYZ' }
+    const comparison = compareAll(
+      [...times('2025', 1), ...times('2025', 1, unknown)],
+      [...times('2026', 2), ...times('2026', 1, { ...unknown, currency: 'USD' })],
+    )
+    expect(comparison).toMatchObject({
+      percent: null,
+      unconverted: ['Travel'],
+      categories: [{ id: 'hosting', difference: 1000 }],
+    })
   })
 })

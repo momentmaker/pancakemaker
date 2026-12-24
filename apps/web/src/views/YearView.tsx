@@ -3,15 +3,20 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ActivityCalendar, type CalendarDay } from '../components/ActivityCalendar'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { Card } from '../components/Card'
+import { CompareYearPicker } from '../components/CompareYearPicker'
 import { EmptyState } from '../components/EmptyState'
 import { PeriodPicker } from '../components/PeriodPicker'
 import { ReportFrame, ReportSummary } from '../components/ReportFrame'
 import { UnconvertedNote } from '../components/UnconvertedNote'
+import { percentText, YearComparisonNotes } from '../components/YearComparisonNotes'
 import { useDatabase } from '../db/DatabaseContext'
 import {
+  getExpenseYears,
+  getFirstMonths,
   getYearCategoryTotals,
   getYearDailyTotals,
   getYearExpensePeaks,
+  getYearExpenses,
   type DailyTotalRow,
   type YearCategoryTotalRow,
   type YearExpensePeak,
@@ -31,8 +36,8 @@ import {
   noSpendStats,
   yearDateAtCutoff,
   yearMonthTotals,
-  yearOverYear,
 } from '../lib/year'
+import { compareWithYear, type ReportRoute, type YearExpense } from '../lib/year-comparison'
 import { useSync } from '../sync/SyncContext'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -42,9 +47,24 @@ function monthAt(year: string, index: number) {
   return `${year}-${String(index + 1).padStart(2, '0')}`
 }
 
+interface YearData {
+  key: string
+  daily: DailyTotalRow[]
+  categories: YearCategoryTotalRow[]
+  peaks: YearExpensePeak[]
+  expenses: YearExpense[]
+  earlierYears: string[]
+  comparison: { year: string; expenses: YearExpense[] } | null
+  firstMonths: Partial<Record<ReportRoute, string>>
+}
+
+/** The requested year if it can be chosen, or else the last one before. */
+const chooseYear = (years: string[], requested: string | null): string | undefined =>
+  years.find((year) => year === requested) ?? years[0]
+
 export function YearView() {
   const { year: requestedYear } = useParams<{ year: string }>()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const scope = reportScope(params.get('scope'))
   const today = localDateString()
   const thisMonth = today.slice(0, 7)
@@ -59,7 +79,7 @@ export function YearView() {
   const previousYear = String(Number(year) - 1)
   const partialYear = year === thisYear
   const cutoff = partialYear ? today : `${year}-12-31`
-  const previousCutoff = yearDateAtCutoff(previousYear, cutoff)
+  const requestedComparison = params.get('vs')
   const navigate = useNavigate()
   const prefix = useRoutePrefix()
   const db = useDatabase()
@@ -77,26 +97,34 @@ export function YearView() {
   useMonthScrub((delta) => selectYear(String(Number(year) + delta)))
 
   const viewKey = cutoff + '/' + firstRoute + '/' + secondRoute
-  const [data, setData] = useState<{
-    key: string
-    daily: DailyTotalRow[]
-    previous: DailyTotalRow[]
-    categories: YearCategoryTotalRow[]
-    peaks: YearExpensePeak[]
-  } | null>(null)
+  const [data, setData] = useState<YearData | null>(null)
   const [failedKey, setFailedKey] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
     setFailedKey(null)
-    Promise.all([
-      getYearDailyTotals(db, firstRoute, secondRoute, year, cutoff),
-      getYearDailyTotals(db, firstRoute, secondRoute, previousYear, previousCutoff),
-      getYearCategoryTotals(db, firstRoute, secondRoute, year, cutoff),
-      getYearExpensePeaks(db, firstRoute, secondRoute, year, cutoff),
-    ])
-      .then(([daily, previous, categories, peaks]) => {
-        if (active) setData({ key: viewKey, daily, previous, categories, peaks })
+    async function load(): Promise<YearData> {
+      const years = await getExpenseYears(db, firstRoute, secondRoute)
+      const earlierYears = years.filter((value) => value < year)
+      const compareYear = chooseYear(earlierYears, requestedComparison)
+      const expensesOf = (of: string): Promise<YearExpense[]> =>
+        getYearExpenses(db, firstRoute, secondRoute, of, yearDateAtCutoff(of, cutoff))
+      return {
+        key: viewKey,
+        daily: await getYearDailyTotals(db, firstRoute, secondRoute, year, cutoff),
+        categories: await getYearCategoryTotals(db, firstRoute, secondRoute, year, cutoff),
+        peaks: await getYearExpensePeaks(db, firstRoute, secondRoute, year, cutoff),
+        expenses: await expensesOf(year),
+        earlierYears,
+        comparison: compareYear
+          ? { year: compareYear, expenses: await expensesOf(compareYear) }
+          : null,
+        firstMonths: await getFirstMonths(db, firstRoute, secondRoute),
+      }
+    }
+    load()
+      .then((loaded) => {
+        if (active) setData(loaded)
       })
       .catch(() => {
         if (active) setFailedKey(viewKey)
@@ -104,17 +132,7 @@ export function YearView() {
     return () => {
       active = false
     }
-  }, [
-    db,
-    firstRoute,
-    secondRoute,
-    year,
-    cutoff,
-    previousYear,
-    previousCutoff,
-    viewKey,
-    dataVersion,
-  ])
+  }, [db, firstRoute, secondRoute, year, cutoff, requestedComparison, viewKey, dataVersion])
 
   const stats = useMemo(() => {
     if (data?.key !== viewKey) return null
@@ -133,15 +151,14 @@ export function YearView() {
     const months = yearMonthTotals(spentByDay)
     const total = months.reduce((sum, amount) => sum + amount, 0)
     const unconverted = summarizeUnconverted(data.daily, canConvert)
-    const previousIncomplete = data.previous.some(({ currency }) => !canConvert(currency))
-    const previousTotal = data.previous.reduce(
-      (sum, row) => sum + convert(row.total, row.currency),
-      0,
-    )
-    const change =
-      unconverted.count === 0 && !previousIncomplete && data.daily.length > 0
-        ? yearOverYear(total, previousTotal)
-        : null
+    const comparison =
+      data.comparison &&
+      compareWithYear({
+        expenses: { earlier: data.comparison.expenses, later: data.expenses },
+        years: { earlier: data.comparison.year, later: year },
+        convert,
+        canConvert,
+      })
     const categories = new Map<
       string,
       { id: string; name: string; color: string; route: string; amount: number }
@@ -166,8 +183,7 @@ export function YearView() {
       days,
       spentByDay,
       unconverted,
-      previousIncomplete,
-      change,
+      comparison,
       peak,
       maxDay: Math.max(0, ...spentByDay.values()),
       topCategories: [...categories.values()]
@@ -175,28 +191,38 @@ export function YearView() {
         .sort((a, b) => b.amount - a.amount)
         .slice(0, 8),
       streaks: noSpendStats(year, loggedDays, cutoff),
-      usesConversion: [...data.daily, ...data.previous].some(
+      usesConversion: [...data.expenses, ...(data.comparison?.expenses ?? [])].some(
         ({ currency }) => currency !== baseCurrency && canConvert(currency),
       ),
     }
   }, [data, viewKey, cutoff, year, baseCurrency, convert, canConvert])
-  const maxMonth = Math.max(0, ...(stats?.months ?? []))
+  const compareYear = data?.comparison?.year
+  const percent = stats?.comparison?.percent ?? null
+  const earlierMonths = stats?.comparison?.earlierMonths ?? null
+  const maxMonth = Math.max(0, ...(stats?.months ?? []), ...(earlierMonths ?? []))
+  const barHeight = (amount: number): number =>
+    Math.max(3, maxMonth > 0 ? (amount / maxMonth) * 54 : 0)
   const activeMonth = Number(month.slice(5)) - 1
   const cutoffLabel = new Date(cutoff + 'T12:00:00').toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
   })
-  const previousCutoffLabel = new Date(previousCutoff + 'T12:00:00').toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-  })
+  const previousCutoffLabel = new Date(
+    yearDateAtCutoff(compareYear ?? year, cutoff) + 'T12:00:00',
+  ).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   const yearContext = !partialYear
     ? year
-    : stats?.change == null
+    : percent === null
       ? `Through ${cutoffLabel}`
       : cutoffLabel === previousCutoffLabel
         ? `Through ${cutoffLabel} in both years`
         : `Through ${cutoffLabel} vs ${previousCutoffLabel}`
+
+  function setParam(name: 'vs' | 'scope', value: string): void {
+    const next = new URLSearchParams(params)
+    next.set(name, value)
+    setParams(next, { replace: true, preventScrollReset: true })
+  }
 
   return (
     <ReportFrame
@@ -233,19 +259,28 @@ export function YearView() {
             currency={baseCurrency}
             context={yearContext}
             change={
-              stats.change === null
-                ? undefined
-                : {
-                    text: `${stats.change > 0 ? '+' : ''}${stats.change}% vs ${previousYear}`,
-                    direction: stats.change,
-                  }
+              stats.comparison && compareYear && percent !== null
+                ? { text: percentText(stats.comparison, compareYear), direction: percent }
+                : undefined
+            }
+            footer={
+              data && data.earlierYears.length > 1 ? (
+                <CompareYearPicker
+                  years={data.earlierYears}
+                  year={chooseYear(data.earlierYears, requestedComparison)!}
+                  onChange={(value) => setParam('vs', value)}
+                />
+              ) : undefined
             }
           />
           <UnconvertedNote summary={stats.unconverted} />
-          {stats.previousIncomplete && (
-            <p className="text-xs text-text-secondary">
-              The {previousYear} comparison needs more exchange rates.
-            </p>
+          {stats.comparison && compareYear && data && stats.days.size > 0 && (
+            <YearComparisonNotes
+              comparison={stats.comparison}
+              year={compareYear}
+              firstMonths={data.firstMonths}
+              onShowOnly={(route) => setParam('scope', route)}
+            />
           )}
           {stats.usesConversion && (
             <p className="text-xs text-text-secondary">
@@ -274,17 +309,32 @@ export function YearView() {
                         type="button"
                         disabled={value > thisMonth}
                         aria-pressed={isActive}
-                        aria-label={`${reportMonthName(value)}, ${formatCurrency(amount, baseCurrency)}`}
+                        aria-label={[
+                          `${reportMonthName(value)}, ${formatCurrency(amount, baseCurrency)}`,
+                          ...(earlierMonths
+                            ? [
+                                `${compareYear}: ${formatCurrency(earlierMonths[index], baseCurrency)}`,
+                              ]
+                            : []),
+                        ].join(', ')}
                         onClick={() => setMonth(value)}
                         className="flex min-h-20 min-w-0 flex-col items-center justify-end gap-1 rounded-md px-0.5 pb-1 font-mono text-[10px] text-text-secondary hover:bg-bg-elevated aria-pressed:bg-neon-cyan/12 aria-pressed:text-neon-cyan disabled:text-text-muted"
                       >
                         <span
                           aria-hidden="true"
-                          className={`w-3/5 max-w-8 rounded-t-sm ${value > thisMonth ? 'bg-border-dim' : isActive ? 'bg-neon-cyan' : 'bg-neon-cyan/45'}`}
-                          style={{
-                            height: Math.max(3, maxMonth > 0 ? (amount / maxMonth) * 54 : 0),
-                          }}
-                        />
+                          className="flex w-3/5 max-w-8 items-end justify-center gap-0.5"
+                        >
+                          {earlierMonths && (
+                            <span
+                              className="flex-1 rounded-t-sm bg-text-muted/60"
+                              style={{ height: barHeight(earlierMonths[index]) }}
+                            />
+                          )}
+                          <span
+                            className={`flex-1 rounded-t-sm ${value > thisMonth ? 'bg-border-dim' : isActive ? 'bg-neon-cyan' : 'bg-neon-cyan/45'}`}
+                            style={{ height: barHeight(amount) }}
+                          />
+                        </span>
                         {MONTHS[index]}
                       </button>
                     )
@@ -297,6 +347,11 @@ export function YearView() {
                       {month === thisMonth ? ' so far' : ''}
                     </p>
                     <AmountDisplay amount={stats.months[activeMonth]} currency={baseCurrency} />
+                    {earlierMonths && (
+                      <p className="mt-0.5 text-xs text-text-secondary">
+                        {compareYear}: {formatCurrency(earlierMonths[activeMonth], baseCurrency)}
+                      </p>
+                    )}
                   </div>
                   <Link
                     data-fhint
