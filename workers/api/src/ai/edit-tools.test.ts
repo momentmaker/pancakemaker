@@ -36,6 +36,7 @@ const CHANGED_COFFEE = {
   tags: [],
 }
 const REF = { id: 'expense-1', version: 'version-1' }
+const MOVED_SERIES = { ...REF, day: 23, stop_after: false }
 const OPTIONS = { summary: 'Add October', batch: 'batch-1', preview: true }
 const IN_REAL_NAME = ['user-1', 'connection-1'] as const
 
@@ -64,6 +65,12 @@ const TOOLS: Tool[] = [
     method: 'deleteExpenses',
     input: { items: [REF], ...OPTIONS },
     passedOn: ['connection-1', [REF], OPTIONS],
+  },
+  {
+    name: 'update_recurring',
+    method: 'updateRecurring',
+    input: { items: [MOVED_SERIES], ...OPTIONS },
+    passedOn: ['connection-1', [MOVED_SERIES], OPTIONS],
   },
   {
     name: 'create_category',
@@ -121,7 +128,7 @@ const remoteError = (name: string, message: string): Error =>
 const edits = (): unknown[] => TOOLS.flatMap(({ method }) => copy[method].mock.calls)
 
 describe('the edit tools', () => {
-  it('are five, and those that do more than add say so', async () => {
+  it('are six, and those that do more than add say so', async () => {
     // #then
     expect(
       (await editTools()).map(({ name, annotations }) => [
@@ -134,6 +141,7 @@ describe('the edit tools', () => {
       ['add_expenses', false, false, false],
       ['update_expenses', false, true, false],
       ['delete_expenses', false, true, false],
+      ['update_recurring', false, true, false],
       ['create_category', false, false, false],
       ['undo_batch', false, true, false],
     ])
@@ -240,6 +248,7 @@ describe('the edit tools', () => {
     ['add_expenses', 'categoryId', { items: [{ ...NEW_COFFEE, categoryId: 'category-2' }] }],
     ['update_expenses', 'currency', { items: [{ ...CHANGED_COFFEE, currency: 'EUR' }] }],
     ['delete_expenses', 'reason', { items: [{ ...REF, reason: 'Twice' }] }],
+    ['update_recurring', 'date', { items: [{ ...MOVED_SERIES, date: '2026-11-23' }] }],
   ])('%s refuses the unknown field %s', async (name, field, input) => {
     // #when
     const result = await call(name, input)
@@ -250,7 +259,7 @@ describe('the edit tools', () => {
     expect(edits()).toEqual([])
   })
 
-  it.each(['add_expenses', 'update_expenses', 'delete_expenses'])(
+  it.each(['add_expenses', 'update_expenses', 'delete_expenses', 'update_recurring'])(
     '%s takes 1 to 100 items',
     async (name) => {
       // #given
@@ -268,6 +277,11 @@ describe('the edit tools', () => {
       ])
     },
   )
+
+  it.each([0, 29, 2.5])('update_recurring refuses day %d', async (day) => {
+    const { isError } = await call('update_recurring', { items: [{ ...REF, day }] })
+    expect([isError, edits()]).toEqual([true, []])
+  })
 
   it.each(TOOLS)('$name passes on what the copy says about it', async ({ name, method, input }) => {
     // #given

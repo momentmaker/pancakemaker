@@ -69,8 +69,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     })
     const unsubAttempted = engine.onAttempted(() => {
       generateRecurringExpenses(db)
-        .then((generated) => {
-          if (generated === 0) return
+        .then((changed) => {
+          if (changed === 0) return
           bumpVersions(['expenses'])
           if (engine.getStatus() === 'synced') return engine.sync()
         })

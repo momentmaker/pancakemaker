@@ -1,7 +1,7 @@
 import type { Database } from '@pancakemaker/ledger/interface'
 import { addDays } from '@pancakemaker/ledger/month'
 import type { ExpenseRow } from '@pancakemaker/ledger/queries'
-import { calculateMissingDates } from '@pancakemaker/ledger/recurring-generator'
+import { calculateMissingDates, recurrenceDayOf } from '@pancakemaker/ledger/recurring-generator'
 
 const PRICE_CHANGE_LOOKBACK_DAYS = 120
 const RECENTLY_ENDED_DAYS = 90
@@ -75,12 +75,11 @@ function projectSeries(
 ): UpcomingCharge | null {
   const endDate = series.recurrence_end_date
   const horizonEnd = addDays(today, horizonDays)
-  const recurrenceDay = series.recurrence_day ?? new Date(series.date + 'T00:00:00Z').getUTCDate()
   const lastGenerated = copies.length > 0 ? copies[copies.length - 1].date : null
 
   const charges = calculateMissingDates(
     series.panel_recurrence_type,
-    recurrenceDay,
+    recurrenceDayOf(series),
     series.date,
     lastGenerated,
     horizonEnd,

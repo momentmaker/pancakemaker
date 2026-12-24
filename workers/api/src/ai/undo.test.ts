@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  changeRecurrenceDay,
   editExpense,
   getEditableExpense,
   removeExpense,
@@ -33,6 +34,7 @@ import { getBatch, savedToday, UNDO_DAYS } from './batches.js'
 import { addConnection } from './connections.js'
 import type { EditOptions, EditResult, ExpenseChange, NewExpense } from './edits.js'
 import type { ReceiptLink } from './plan-receipts.js'
+import type { RecurringChange } from './plan-recurring.js'
 import {
   anotherDevice,
   applyingEveryEntry,
@@ -141,6 +143,15 @@ async function aiChanges(
 async function aiDeletes(id: string, options = SUMMARY): Promise<{ batch: string }> {
   const item = { id, version: await versionOf(id) }
   return savedBatch(ledger.deleteExpenses(PERSON, CONNECTION, [item], options))
+}
+
+async function aiChangesSeries(
+  id: string,
+  values: Omit<RecurringChange, 'id' | 'version'>,
+  options = SUMMARY,
+): Promise<{ batch: string }> {
+  const item = { id, version: await versionOf(id), ...values }
+  return savedBatch(ledger.updateRecurring(PERSON, CONNECTION, [item], options))
 }
 
 const aiAddsCategory = (options = SUMMARY): Promise<{ batch: string; id: string }> =>
@@ -1191,6 +1202,234 @@ describe('undoing a deletion', () => {
       expect(await onPhone(september)).toMatchObject({ deleted: 0 })
       await everywhere()
     })
+  })
+})
+
+describe('undoing a change to a series', () => {
+  let first: string
+
+  beforeEach(async () => {
+    first = await addSeries('2026-08-05')
+  })
+
+  async function addSeries(date: string): Promise<string> {
+    const id = await personAdds(
+      { panelId: place.monthlyPanelId, date, amount: 1500, description: 'Gym' },
+      [],
+    )
+    await appAddsUntil('2026-10-20')
+    return id
+  }
+
+  const appAddsUntil = (day: string): Promise<unknown> =>
+    onLaptop(() => generateRecurringExpenses(laptop.db, day))
+
+  const personMovesTo = (day: number): Promise<unknown> =>
+    onLaptop(async () => {
+      const charge = (await getEditableExpense(laptop.db, PERSON.id, first))!
+      await changeRecurrenceDay(laptop.db, PERSON.id, charge, day)
+    })
+
+  async function chargeOf(month: string): Promise<string> {
+    const [row] = await laptop.db.query<{ id: string }>(
+      'SELECT id FROM expenses WHERE source_expense_id = ? AND date LIKE ?',
+      [first, `${month}%`],
+    )
+    return row.id
+  }
+
+  const datesOnPhone = async (today = '2026-10-20'): Promise<string[]> => {
+    await syncDevice(d1, phone)
+    await generateRecurringExpenses(phone.db, today)
+    const rows = await phone.db.query<{ date: string }>(
+      'SELECT date FROM expenses WHERE deleted_at IS NULL ORDER BY date',
+    )
+    return rows.map((row) => row.date)
+  }
+
+  const UNTIL_OCTOBER = ['2026-08-05', '2026-09-05', '2026-10-05']
+
+  it('moves it back to its old day', async () => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { day: 23 })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    await everywhere()
+    expect(await datesOnPhone('2026-11-30')).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
+  })
+
+  it('keeps the charge that the app added on the new day, and counts it', async () => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { day: 2 })
+    const untilNovember = [...UNTIL_OCTOBER, '2026-11-02']
+    expect(await datesOnPhone('2026-11-03')).toEqual(untilNovember)
+    await syncDevice(d1, phone)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, later_charges: 1 })
+    expect(await datesOnPhone('2026-12-31')).toEqual([...untilNovember, '2026-12-05'])
+  })
+
+  it('doesn’t count a charge on the new day that gives way to the one on the old day', async () => {
+    // #given
+    await syncDevice(d1, phone)
+    const { batch } = await aiChangesSeries(first, { day: 2 })
+    await generateRecurringExpenses(phone.db, '2026-11-20')
+    await appAddsUntil('2026-11-20')
+    await syncDevice(d1, phone)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await datesOnPhone('2026-11-20')).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
+  })
+
+  it('moves it back to day 31, which the database can’t store', async () => {
+    // #given
+    await personDeletes(first)
+    for (const month of ['2026-09', '2026-10']) await personDeletes(await chargeOf(month))
+    first = await addSeries('2026-08-31')
+    const { batch } = await aiChangesSeries(first, { day: 5 })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await datesOnPhone('2026-10-31')).toEqual(['2026-08-31', '2026-09-30', '2026-10-31'])
+  })
+
+  it('lets a stopped series go on, with its charges and their receipts', async () => {
+    // #given
+    await personAttaches('receipt-1', `${first}:2026-10-05`)
+    const { batch } = await aiChangesSeries(first, { stop_after: true })
+    expect(await datesOnPhone('2026-11-30')).toEqual(['2026-08-05'])
+    expect(await placeOnPhone('receipt-1')).toBe('removed')
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 3 })
+    expect(await placeOnPhone('receipt-1')).toBe(`${first}:2026-10-05`)
+    await everywhere()
+    expect(await datesOnPhone('2026-11-30')).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
+  })
+
+  it('brings back a charge that a device added before it knew of the stop', async () => {
+    // #given
+    await syncDevice(d1, phone)
+    const { batch } = await aiChangesSeries(await chargeOf('2026-10'), { stop_after: true })
+    await generateRecurringExpenses(phone.db, '2026-11-20')
+    expect(await datesOnPhone()).toEqual(UNTIL_OCTOBER)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await datesOnPhone()).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
+    await everywhere()
+  })
+
+  it('brings back a first charge that the same batch deleted after the stop', async () => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { stop_after: true })
+    await aiDeletes(first, { batch })
+    expect(await datesOnPhone()).toEqual([])
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, undone: 4 })
+    expect(await datesOnPhone()).toEqual(UNTIL_OCTOBER)
+    await everywhere()
+  })
+
+  it('leaves an amount that the person changed later', async () => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { day: 23 })
+    await personEdits(first, { amount: 2000 })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await onPhone(first)).toMatchObject({ amount: 2000 })
+    expect(await datesOnPhone('2026-11-30')).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
+  })
+
+  it('counts a later charge on the new day once, whatever the person changed since', async () => {
+    // #given
+    for (const month of ['2026-09', '2026-10']) await personDeletes(await chargeOf(month))
+    const { batch } = await aiChangesSeries(first, { day: 6 })
+    await appAddsUntil('2026-11-20')
+    await personEdits(first, { amount: 2000 })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, later_charges: 1 })
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['moved to another day', () => personMovesTo(10)],
+    [
+      'stopped',
+      () =>
+        onLaptop(async () => {
+          const october = await chargeOf('2026-10')
+          const charge = (await getEditableExpense(laptop.db, PERSON.id, october))!
+          await removeRecurringSeries(laptop.db, PERSON.id, charge)
+        }),
+    ],
+  ])('keeps the series when the person %s it later', async (_name, change) => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { day: 23 })
+    await change()
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(keeps('Gym', 'Its series was changed later'))
+  })
+
+  it('still puts back the amount when only the series was changed later', async () => {
+    // #given
+    const { batch } = await aiChanges(first, { amount: '20' })
+    await aiChangesSeries(first, { day: 23 }, { batch })
+    await personMovesTo(10)
+
+    // #then
+    const { undone, kept } = await ledger.undo(PERSON, batch)
+    expect([undone, kept.map(({ reason }) => reason)]).toEqual([
+      1,
+      ['Its series was changed later'],
+    ])
+    expect(await onPhone(first)).toMatchObject({ amount: 1500 })
+  })
+
+  it('puts the series back when a later batch changed only the amount', async () => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { day: 23 })
+    await aiChanges(first, { amount: '20' })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await onPhone(first)).toMatchObject({ amount: 2000 })
+  })
+
+  it('puts the amount back when a later batch changed only the series', async () => {
+    // #given
+    const { batch } = await aiChanges(first, { amount: '20' })
+    await aiChangesSeries(first, { day: 23 })
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await datesOnPhone('2026-11-30')).toEqual([...UNTIL_OCTOBER, '2026-11-23'])
+  })
+
+  it('keeps the day that the person set back after a later batch changed it', async () => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { day: 23 })
+    await aiChangesSeries(first, { day: 10 })
+    await personMovesTo(23)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(keeps('Gym', 'Its series was changed later'))
+  })
+
+  it('keeps a series whose first charge the person deleted, and says so once', async () => {
+    // #given
+    const { batch } = await aiChanges(first, { amount: '20' })
+    await aiChangesSeries(first, { day: 23 }, { batch })
+    await personDeletes(first)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual(keeps('Gym', 'It was deleted later'))
   })
 })
 

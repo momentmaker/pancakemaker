@@ -13,7 +13,7 @@ import {
 } from './expected-receipts.js'
 import { OPEN_BATCH_ID, openBatchValues, type OpenBatch } from './open-batch.js'
 import { cursorValue, limitValue, TIME_CURSOR } from './reads.js'
-import type { Change } from './snapshots.js'
+import { changeKey, type Change } from './snapshots.js'
 
 export const MAX_BATCH_CHANGES = 1000
 // So that an undo fits in one write, however many tags the changes have.
@@ -537,7 +537,7 @@ export async function earlierAdditions(
 
 /**
  * For each expense and receipt that a batch changed, the newest change that another batch made and
- * is still in place.
+ * is still in place, by its changeKey.
  */
 export async function lastChangesInOtherBatches(
   db: D1Database,
@@ -546,7 +546,8 @@ export async function lastChangesInOtherBatches(
 ): Promise<Map<string, number>> {
   const { results } = await db
     .prepare(
-      `SELECT c.record_id AS id, MAX(c.id) AS change_id
+      `SELECT c.record_id AS id, MAX(c.id) AS change_id,
+              json_extract(c.after, '$.series') IS NOT NULL AS is_series
        FROM (SELECT DISTINCT changed.table_name, changed.record_id
              FROM ai_batches undoing CROSS JOIN ai_batch_changes changed
                ON changed.batch_id = undoing.id
@@ -556,11 +557,13 @@ export async function lastChangesInOtherBatches(
          ON c.record_id = own.record_id AND c.table_name = own.table_name
        CROSS JOIN ai_batches b ON b.id = c.batch_id
        WHERE b.user_id = ? AND b.id <> ? AND c.undone = 0
-       GROUP BY c.record_id`,
+       GROUP BY c.record_id, is_series`,
     )
     .bind(batch, userId, userId, batch)
-    .all<{ id: string; change_id: number }>()
-  return new Map(results.map((row) => [row.id, row.change_id]))
+    .all<{ id: string; change_id: number; is_series: number }>()
+  return new Map(
+    results.map(({ id, change_id, is_series }) => [changeKey(id, is_series === 1), change_id]),
+  )
 }
 
 /**

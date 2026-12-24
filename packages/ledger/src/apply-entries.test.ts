@@ -15,6 +15,7 @@ import type { Database } from './interface.js'
 import { changePanel } from './panel-changes.js'
 import type { SyncPullEntry } from './sync-entry.js'
 import { applyEntries, applyRemoteEntry } from './apply-entries.js'
+import { applySeriesRules } from './series-rules.js'
 
 let db: Database
 let routeId: string
@@ -476,5 +477,109 @@ describe('applying a new default panel', () => {
 
     // #then
     expect(await defaultPanels(routeId)).toEqual(['travel'])
+  })
+})
+
+describe('a month with an extra charge of a series that moved to another day', () => {
+  const MOVED = '2027-01-23'
+  const OLD = '2027-01-03'
+  let firstId: string
+  let oldId: string
+
+  beforeEach(async () => {
+    const monthly = await createPanel(db, routeId, 'Bills', 'USD', 1, 'monthly')
+    const bills = await createCategory(db, routeId, 'Bills', '#ffffff', 0)
+    const add = async (
+      date: string,
+      recurrenceDay: number,
+      sourceExpenseId?: string,
+    ): Promise<string> => {
+      const place = { panelId: monthly.id, categoryId: bills.id, sourceExpenseId }
+      const values = { amount: 100, currency: 'USD', date, recurrenceDay }
+      return (await createExpense(db, { ...place, ...values })).id
+    }
+    firstId = await add('2026-12-03', 23)
+    oldId = await add(OLD, 3, firstId)
+    await add(MOVED, 23, firstId)
+  })
+
+  async function shownInJanuary(): Promise<string[]> {
+    const rows = await db.query<{ date: string }>(
+      "SELECT date FROM expenses WHERE date LIKE '2027-01-%' AND deleted_at IS NULL ORDER BY date",
+    )
+    return rows.map((row) => row.date)
+  }
+
+  const at = '2027-01-24T00:00:00.000Z'
+
+  it.each<[string, () => SyncPullEntry[]]>([
+    [
+      'receipt',
+      () => [
+        entry('entry-receipt', 'receipts', {
+          id: 'receipt',
+          expense_key: `${firstId}:${OLD}`,
+          content_type: 'image/jpeg',
+          byte_size: 1000,
+          created_at: at,
+          updated_at: at,
+        }),
+      ],
+    ],
+    [
+      'tag',
+      () => [
+        entry('entry-tag', 'tags', { id: 'tag', user_id: userId, name: 'work', created_at: at }),
+        {
+          ...entry('entry-link', 'expense_tags', { expense_id: oldId, tag_id: 'tag' }),
+          record_id: `${oldId}:tag`,
+        },
+      ],
+    ],
+    [
+      'review',
+      () => [
+        entry('entry-review', 'expense_reviews', {
+          id: `${firstId}:${OLD}`,
+          buy_again: 'yes',
+          updated_at: at,
+        }),
+      ],
+    ],
+  ])('shows the one that gets a %s', async (_name, entries) => {
+    const appliedTables = new Set<string>()
+    expect(await applyEntries(db, entries(), appliedTables)).toBe(entries().length)
+    expect(await shownInJanuary()).toEqual([OLD])
+    expect(appliedTables).toContain('expenses')
+  })
+
+  it('lists no expenses as changed when a receipt changes none', async () => {
+    // #given
+    await applySeriesRules(db)
+    const receipt = entry('entry-receipt', 'receipts', {
+      id: 'receipt',
+      expense_key: null,
+      content_type: 'image/jpeg',
+      byte_size: 1000,
+      created_at: at,
+      updated_at: at,
+    })
+
+    // #when
+    const appliedTables = new Set<string>()
+    await applyEntries(db, [receipt], appliedTables)
+
+    // #then
+    expect([...appliedTables]).toEqual(['receipts'])
+  })
+
+  it.each([
+    [23, MOVED],
+    [null, OLD],
+  ])('loses it before a series on day %s leaves its recurring panel', async (day, shown) => {
+    await db.execute('UPDATE expenses SET recurrence_day = ? WHERE id = ?', [day, firstId])
+    const move = { ...entry('entry-move', 'expenses', { id: firstId, panel_id: panelId }) }
+    await applyEntries(db, [{ ...move, action: 'update' }], new Set())
+    expect(await shownInJanuary()).toEqual([shown])
   })
 })

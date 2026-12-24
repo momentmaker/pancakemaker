@@ -11,6 +11,7 @@ import {
   type SeenRows,
 } from './test-seen-rows.js'
 import { trackLastReceiptWriter, type KeptAdditions } from './test-last-receipt-writer.js'
+import { trackLastSeriesWriter } from './test-last-series-writer.js'
 import type { KeptChange } from './undo.js'
 
 type Writer = 'person' | 'ai'
@@ -54,6 +55,7 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
   const written = new Map<string, Values>()
   const batches = new Map<string, Batch>()
   const receipts = await trackLastReceiptWriter(db)
+  const series = await trackLastSeriesWriter(db)
 
   function batchOf(id: string): Batch {
     const batch = batches.get(id) ?? { expenses: new Map(), addedCategories: new Map() }
@@ -138,6 +140,8 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
   }
 
   function isLost(field: Field, was: SeenExpense, now: SeenExpense | undefined): boolean {
+    // It goes and comes back with the day and the end of its series.
+    if (field === 'deleted' && (was.is_out_of_series || now?.is_out_of_series)) return false
     if (!now || now.deleted > was.deleted) return true
     return now[field] !== was[field]
   }
@@ -259,12 +263,16 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
   }
 
   async function aiUndid(batchId: string, allKept: KeptChange[]): Promise<UndoFaults> {
-    const kept = allKept.filter(({ type }) => type !== 'receipt')
     const now = await readSeenRows(db)
     const batch = batchOf(batchId)
+    const isOnlyOfSeries = ({ id, reason }: KeptChange): boolean =>
+      reason === 'Its series was changed later' ||
+      (series.hasChanged(batchId, id) && !batch.expenses.has(id))
+    const kept = allKept.filter((change) => change.type !== 'receipt' && !isOnlyOfSeries(change))
     const keptIds = new Set(kept.map(({ id }) => id))
     const additions = keptAdditions(now, batch, keptIds)
     const ofReceipts = await receipts.aiUndid(batchId, allKept, additions)
+    const ofSeries = await series.aiUndid(batchId, allKept)
     const faults: UndoFaults = {
       lost: [
         ...[...seen.expenses.keys()].flatMap((id) =>
@@ -273,13 +281,19 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
         ...lostForGood(batchId, now),
         ...lostCategories(now, batch),
         ...ofReceipts.lost,
+        ...ofSeries.lost,
       ],
-      leftBehind: [...findLeftBehind(now, batch, keptIds), ...ofReceipts.leftBehind],
+      leftBehind: [
+        ...findLeftBehind(now, batch, keptIds),
+        ...ofReceipts.leftBehind,
+        ...ofSeries.leftBehind,
+      ],
       wronglyKept: [
         ...kept
           .filter((change) => !isTrue(change, batchId, now))
           .map(({ id, reason }) => `${id}: ${reason}`),
         ...ofReceipts.wronglyKept,
+        ...ofSeries.wronglyKept,
       ],
     }
 
@@ -310,10 +324,12 @@ export async function trackLastWriter(db: Database): Promise<LastWriter> {
     personWrote: async () => {
       await wrote('person')
       await receipts.wrote()
+      await series.wrote()
     },
     aiWrote: async (batch) => {
       await wrote('ai', batch)
       await receipts.wrote(batch)
+      await series.wrote(batch)
     },
     aiUndid,
   }

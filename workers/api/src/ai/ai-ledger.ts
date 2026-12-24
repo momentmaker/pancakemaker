@@ -64,6 +64,7 @@ import {
   type ExpectResult,
   type ReceiptToExpect,
 } from './plan-expected.js'
+import { planRecurring, type RecurringChange } from './plan-recurring.js'
 import { planLink, planRemoval, type ReceiptLink, type ReceiptRemoval } from './plan-receipts.js'
 import {
   getOverview,
@@ -262,6 +263,15 @@ export class AiLedger extends DurableObject<Bindings> {
     options: EditOptions,
   ): Promise<EditResult> {
     return this.edit(person, connectionId, options, (tx) => planDeletions(tx, person.id, items))
+  }
+
+  updateRecurring(
+    person: Person,
+    connectionId: string,
+    items: RecurringChange[],
+    options: EditOptions,
+  ): Promise<EditResult> {
+    return this.edit(person, connectionId, options, (tx) => planRecurring(tx, person.id, items))
   }
 
   createCategory(

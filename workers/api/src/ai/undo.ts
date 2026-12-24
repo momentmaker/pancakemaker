@@ -1,4 +1,9 @@
-import { getEditableExpense, removeExpense } from '@pancakemaker/ledger/expense-actions'
+import {
+  getEditableExpense,
+  removeExpense,
+  resumeSeries,
+  saveRecurrenceDay,
+} from '@pancakemaker/ledger/expense-actions'
 import {
   EXPENSE_KEY_SQL,
   expenseOccurrenceKey,
@@ -7,33 +12,38 @@ import {
 import { logExpenseChange } from '@pancakemaker/ledger/expense-log'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { Database } from '@pancakemaker/ledger/interface'
-import { restoreExpense } from '@pancakemaker/ledger/queries'
+import { restoreExpense, type ExpenseRow } from '@pancakemaker/ledger/queries'
 import {
   changeReceipt,
   getReceipt,
   unlinkReceiptsFromExpenses,
   type ReceiptChange,
 } from '@pancakemaker/ledger/receipts'
+import { MAX_RECURRENCE_DAY } from '@pancakemaker/ledger/series-rules'
 import { KEEP_DELETED_MS } from '../lib/receipt-cleanup.js'
 import type { LogEntry } from '../lib/sync-log.js'
 import type { StoredChange } from './batches.js'
-import { countLaterCharges, type UndoneChange } from './later-charges.js'
+import { countLaterCharges, type UndoneChange, type UndoneMove } from './later-charges.js'
 import type { Person } from './ledger-copy.js'
 import { overwriteExpense } from './overwrite-expense.js'
 import { planChanges } from './plan-changes.js'
 import { findExpenseByKey } from './reads.js'
 import {
+  changeKey,
   hasSameScan,
   isSameExpense,
   isSameReceipt,
+  isSeriesChange,
   readCategory,
   readExpense,
   readReceipt,
+  readSeries,
   RECORD_TYPES,
   type CategorySnapshot,
   type ExpenseSnapshot,
   type ReceiptSnapshot,
   type RecordType,
+  type SeriesSnapshot,
 } from './snapshots.js'
 
 export interface KeptChange {
@@ -59,6 +69,7 @@ export interface UndoPlan {
 }
 
 const CHANGED_LATER = 'It was changed later'
+const SERIES_CHANGED_LATER = 'Its series was changed later'
 const HAS_REVIEW = 'It has a review'
 const HAD_RECEIPT = 'It has a receipt that was there before'
 const DELETED_LATER = 'It was deleted later'
@@ -79,7 +90,8 @@ type Step =
 export interface UndoContext {
   startedAt: string
   addedInBatch: ReadonlySet<string> // expenses and receipts
-  // The newest change still in place that another batch made to each expense and receipt.
+  // The newest change still in place that another batch made to each expense and receipt, by its
+  // changeKey.
   changesInOtherBatches: ReadonlyMap<string, number>
   // The newest one still in place of each receipt that this batch removed too, by itself or with
   // its expense.
@@ -215,11 +227,9 @@ function hasReceiptsAsLeft(
 }
 
 // The values alone don't show it: the person may have set them back to those of this change.
-function isChangedByLaterBatch(
-  { changesInOtherBatches }: Undoing,
-  { id, change_id }: StoredChange,
-): boolean {
-  return (changesInOtherBatches.get(id) ?? 0) > change_id
+function isChangedByLaterBatch({ changesInOtherBatches }: Undoing, change: StoredChange): boolean {
+  const key = changeKey(change.id, isSeriesChange(change))
+  return (changesInOtherBatches.get(key) ?? 0) > change.change_id
 }
 
 async function undoAddition(
@@ -262,6 +272,37 @@ async function undoEdit(
   if (isChangedByLaterBatch(undoing, change) || !isAsEdited) return { kept: CHANGED_LATER }
   if (!(await placeExists(tx, before))) return { kept: OLD_PLACE_GONE }
   return { undo: () => putBackValues(tx, userId, change.id, before) }
+}
+
+async function putBackSeries(
+  tx: Database,
+  userId: string,
+  id: string,
+  before: SeriesSnapshot,
+  after: SeriesSnapshot,
+): Promise<void> {
+  if (before.day !== after.day) {
+    await saveRecurrenceDay(tx, userId, id, before.day <= MAX_RECURRENCE_DAY ? before.day : null)
+  }
+  if (before.last_charge !== after.last_charge) {
+    const [original] = await tx.query<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', [id])
+    const stopped = { original, deletedIds: [], previousEndDate: before.last_charge }
+    await resumeSeries(tx, userId, stopped)
+  }
+}
+
+async function undoSeriesChange(
+  undoing: Undoing,
+  change: StoredChange,
+  before: SeriesSnapshot,
+  after: SeriesSnapshot,
+): Promise<Step> {
+  const { tx, userId } = undoing
+  const current = (await readSeries(tx, change.id))?.series
+  if (!current) return { kept: DELETED_LATER }
+  const isAsLeft = current.day === after.day && current.last_charge === after.last_charge
+  if (isChangedByLaterBatch(undoing, change) || !isAsLeft) return { kept: SERIES_CHANGED_LATER }
+  return { undo: () => putBackSeries(tx, userId, change.id, before, after) }
 }
 
 type DeletedExpense = Pick<ExpenseSnapshot, 'date' | 'amount' | 'description'> & {
@@ -480,10 +521,20 @@ function nextStep(undoing: Undoing, change: StoredChange): Promise<Step> {
   if (change.table === 'categories') return undoCategory(undoing, change.id, change.after)
   if (change.table === 'receipts') return undoReceipt(undoing, change)
   const { before, after } = change
+  if (before?.series && after?.series) {
+    return undoSeriesChange(undoing, change, before.series, after.series)
+  }
   if (before && after) return undoEdit(undoing, change, before, after)
   if (after) return undoAddition(undoing, change, after)
   return undoDeletion(undoing, change, before!)
 }
+
+// A deleted first charge keeps both its values and its series, for the same reason.
+const withoutRepeats = (kept: KeptChange[]): KeptChange[] =>
+  kept.filter(
+    ({ id, reason }, index) =>
+      kept.findIndex((other) => other.id === id && other.reason === reason) === index,
+  )
 
 interface TriedUndo {
   plan: UndoPlan
@@ -511,10 +562,12 @@ async function tryUndo(
     const undone: number[] = []
     const already_gone: number[] = []
     const putBack: UndoneChange[] = []
+    const movedBack: UndoneMove[] = []
     const kept = new Map<string, KeptChange>()
     const keptExpenses: string[] = []
     for (const change of changes) {
       const { id, change_id } = change
+      const key = changeKey(id, isSeriesChange(change))
       const step = await nextStep(undoing, change)
       if (step === 'already_gone') {
         already_gone.push(change_id)
@@ -525,22 +578,24 @@ async function tryUndo(
         continue
       }
       // A later change of it stays, so putting back an earlier one would overwrite that.
-      if (kept.has(id)) continue
+      if (kept.has(key)) continue
       if ('kept' in step) {
         const type = RECORD_TYPES[change.table]
-        kept.set(id, { type, id, name: await currentName(tx, change), reason: step.kept })
+        kept.set(key, { type, id, name: await currentName(tx, change), reason: step.kept })
         if (change.table === 'expenses' && !step.onlyForReceipt) keptExpenses.push(id)
       } else {
         await step.undo()
         undone.push(change_id)
-        if (change.table === 'expenses' && change.before) putBack.push(change)
+        if (change.table !== 'expenses' || !change.before) continue
+        if (!isSeriesChange(change)) putBack.push(change)
+        else if (change.after?.series) movedBack.push({ id, movedTo: change.after.series.day })
       }
     }
     const result: UndoPlan['result'] = {
       undone: undone.length + already_gone.length,
-      kept: [...kept.values()],
+      kept: withoutRepeats([...kept.values()]),
       receipts_erased: undoing.erasedReceipts.size,
-      later_charges: await countLaterCharges(tx, putBack, context.startedAt),
+      later_charges: await countLaterCharges(tx, putBack, movedBack, context.startedAt),
     }
     return { result, undone, already_gone, keptExpenses }
   })

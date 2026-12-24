@@ -6,6 +6,7 @@ import { seedDefaultData } from '@pancakemaker/ledger/seed'
 import {
   createCategory,
   createExpense,
+  createPanel,
   createTag,
   addTagToExpense,
   getPanelsByRoute,
@@ -15,6 +16,7 @@ import {
   type ExpenseRow,
 } from '@pancakemaker/ledger/queries'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import { applySeriesRules } from '@pancakemaker/ledger/series-rules'
 import { createBackup, parseBackup, restoreBackup, type PancakeBackup } from './backup.js'
 import type { Database } from '@pancakemaker/ledger/interface'
 import {
@@ -227,6 +229,39 @@ describe('backup round trip', () => {
     )
     expect(entries.map((e) => e.action)).toEqual(['create'])
   })
+})
+
+it('leaves a charge hidden that its series has no place for, also after its category is deleted', async () => {
+  // #given
+  const device = await newDevice()
+  const { db, userId, personalRouteId } = device
+  const meals = await firstCategory(device, 'Meals')
+  const bills = await createCategory(db, personalRouteId, 'Bills', '#ffffff', 50)
+  const panel = await createPanel(db, personalRouteId, 'Repeating', 'USD', 9, 'monthly')
+  const add = (date: string, categoryId: string, day: number, sourceExpenseId?: string) =>
+    createExpense(db, {
+      panelId: panel.id,
+      categoryId,
+      amount: 450,
+      currency: 'USD',
+      date,
+      recurrenceDay: day,
+      sourceExpenseId,
+    })
+  const first = await add('2026-12-20', meals.id, 20)
+  await add('2027-01-05', bills.id, 5, first.id)
+  const backup = await createBackup(db)
+  await add('2027-01-20', meals.id, 20, first.id)
+  await applySeriesRules(db)
+  await deleteGroup(db, userId, 'categories', bills.id)
+
+  // #when
+  await restoreBackup(db, userId, backup)
+  await applySeriesRules(db)
+
+  // #then
+  const shown = (await liveExpenses(device)).map(({ date }) => date)
+  expect(shown).toEqual(['2026-12-20', '2027-01-20'])
 })
 
 describe('receipts in backups', () => {

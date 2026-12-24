@@ -2,6 +2,7 @@ import type { ReceiptContentType } from '@pancakemaker/shared'
 import { EXPENSE_KEY_SQL, expenseOccurrenceKey, type ExpenseOccurrence } from './expense-key.js'
 import type { Database } from './interface.js'
 import { logSyncEntry } from './queries.js'
+import { DAY_OF_SERIES } from './series-rules.js'
 
 export type ScanStatus = 'none' | 'done' | 'failed'
 
@@ -54,12 +55,17 @@ const SERIES_IN_KEY = 'substr(r.expense_key, 1, length(r.expense_key) - 11)'
 const DATE_IN_KEY = 'substr(r.expense_key, -10)'
 const MONTH_IN_KEY = 'substr(r.expense_key, -10, 7)'
 
-// A charge that another device added first. This one adds it only after all that it has.
+const LAST_DAY_OF_MONTH_IN_KEY = `strftime('%d', ${MONTH_IN_KEY} || '-01', '+1 month', '-1 day')`
+
+// A charge that another device added first. This one adds it only after all that it has, and only
+// if the series still repeats on that day.
 const IS_CHARGE_TO_COME = `EXISTS (
   SELECT 1 FROM expenses original JOIN panels panel ON panel.id = original.panel_id
   WHERE original.id = ${SERIES_IN_KEY} AND original.deleted_at IS NULL
     AND panel.recurrence_type IS NOT NULL AND original.date < ${MONTH_IN_KEY}
     AND (original.recurrence_end_date IS NULL OR original.recurrence_end_date >= ${DATE_IN_KEY})
+    AND CAST(substr(r.expense_key, -2) AS INTEGER)
+      = MIN(${DAY_OF_SERIES}, CAST(${LAST_DAY_OF_MONTH_IN_KEY} AS INTEGER))
     AND NOT EXISTS (
       SELECT 1 FROM expenses charge
       WHERE charge.source_expense_id = original.id AND charge.date >= ${MONTH_IN_KEY}

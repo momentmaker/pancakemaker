@@ -1,8 +1,15 @@
 import type { Database } from './interface.js'
 import { columnNames } from './column-names.js'
-import { getPanelsByRoute, logSyncEntry, softDeleteExpense, type PanelRow } from './queries.js'
+import {
+  getPanelsByRoute,
+  logSyncEntry,
+  softDeleteExpense,
+  type ExpenseRow,
+  type PanelRow,
+} from './queries.js'
 import { removeReceiptsIn } from './receipts.js'
 import { pickDefaultPanel } from './default-panel.js'
+import { OUT_OF_SERIES } from './series-rules.js'
 
 // Categories and panels are the two groups every expense belongs to.
 export const GROUPS = {
@@ -68,22 +75,55 @@ export async function ensureGroupExists(
   )
 }
 
-// The generator skips a date that has a deleted occurrence, so one whose series continues
-// outside the group is kept as deleted, next to the first expense of its series.
-async function skipOccurrence(db: Database, id: string, groupId: string): Promise<boolean> {
-  const [original] = await db.query<{ category_id: string; panel_id: string }>(
-    `SELECT original.category_id, original.panel_id
+type Place = Pick<ExpenseRow, 'category_id' | 'panel_id'>
+
+async function moveTo(db: Database, id: string, place: Place): Promise<void> {
+  await db.execute('UPDATE expenses SET category_id = ?, panel_id = ? WHERE id = ?', [
+    place.category_id,
+    place.panel_id,
+    id,
+  ])
+}
+
+/** The place of the first expense of its series, for an occurrence whose series continues. */
+async function placeOutsideGroup(
+  db: Database,
+  id: string,
+  groupId: string,
+): Promise<(Place & { is_hidden: number }) | undefined> {
+  const [place] = await db.query<Place & { is_hidden: number }>(
+    `SELECT original.category_id, original.panel_id,
+            occurrence.deleted_at IS '${OUT_OF_SERIES}' AS is_hidden
      FROM expenses occurrence JOIN expenses original ON original.id = occurrence.source_expense_id
      WHERE occurrence.id = ? AND original.category_id != ? AND original.panel_id != ?`,
     [id, groupId, groupId],
   )
-  if (!original) return false
+  return place
+}
+
+// The generator skips a date that has a deleted occurrence, so one whose series continues
+// outside the group is kept as deleted, next to the first expense of its series.
+async function skipOccurrence(db: Database, id: string, groupId: string): Promise<boolean> {
+  const place = await placeOutsideGroup(db, id, groupId)
+  if (!place) return false
   await softDeleteExpense(db, id)
-  await db.execute('UPDATE expenses SET category_id = ?, panel_id = ? WHERE id = ?', [
-    original.category_id,
-    original.panel_id,
-    id,
-  ])
+  await moveTo(db, id, place)
+  return true
+}
+
+// The person doesn't see an occurrence that its series has no place for, so they don't remove it
+// with the group. Another device may not have hidden it yet, so that one only gets its new place.
+async function keepHidden(
+  tx: Database,
+  userId: string,
+  id: string,
+  groupId: string,
+): Promise<boolean> {
+  const place = await placeOutsideGroup(tx, id, groupId)
+  if (!place?.is_hidden) return false
+  const { category_id, panel_id } = place
+  await moveTo(tx, id, place)
+  await logSyncEntry(tx, userId, 'expenses', id, 'update', { id, category_id, panel_id })
   return true
 }
 
@@ -103,18 +143,14 @@ export async function removeExpenseWithGroup(
   await db.execute(`DELETE FROM expense_tags WHERE expense_id IN (${removed})`, params)
   await db.execute(`DELETE FROM expenses WHERE id IN (${removed})`, params)
 
-  const [occurrence] = await db.query<{ category_id: string; panel_id: string }>(
+  const [occurrence] = await db.query<Place>(
     'SELECT category_id, panel_id FROM expenses WHERE source_expense_id = ? ORDER BY id LIMIT 1',
     [id],
   )
   if (occurrence) {
     // Occurrences kept in another group still need the first expense of their series.
     await softDeleteExpense(db, id)
-    await db.execute('UPDATE expenses SET category_id = ?, panel_id = ? WHERE id = ?', [
-      occurrence.category_id,
-      occurrence.panel_id,
-      id,
-    ])
+    await moveTo(db, id, occurrence)
     return
   }
   await db.execute('DELETE FROM expense_tags WHERE expense_id = ?', [id])
@@ -171,7 +207,7 @@ export async function deleteGroup(
           id: expense.id,
           [column]: targetId,
         })
-      } else {
+      } else if (!(await keepHidden(tx, userId, expense.id, id))) {
         await removeExpenseWithGroup(tx, expense.id, id)
         await logSyncEntry(tx, userId, 'expenses', expense.id, 'delete', {
           id: expense.id,

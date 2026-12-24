@@ -120,6 +120,18 @@ function changedFields(before: AiExpenseValues, after: AiExpenseValues): Changed
       ),
     })
   }
+  if (before.repeats_on_day !== after.repeats_on_day) {
+    fields.push({
+      name: 'Repeats on',
+      before: `day ${before.repeats_on_day}`,
+      after: `day ${after.repeats_on_day}`,
+    })
+  }
+  if (before.last_charge !== after.last_charge) {
+    const lastCharge = ({ last_charge }: AiExpenseValues): ReactNode =>
+      last_charge ? formatDate(last_charge) : NONE
+    fields.push({ name: 'Last charge', before: lastCharge(before), after: lastCharge(after) })
+  }
   return fields
 }
 

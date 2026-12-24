@@ -115,12 +115,18 @@ export interface EditContext {
   addedInBatch: ReadonlySet<string>
 }
 
+export interface PlannedChange {
+  change: Change
+  version: string | null
+}
+
 export interface EditPlan extends Pick<EditResult, 'skipped' | 'possible_duplicates' | 'problems'> {
-  changes: { item: number; change: Change; version: string | null }[]
+  changes: (PlannedChange & { item: number })[]
 }
 
 export type Outcome =
-  | { change: Change; version: string | null }
+  | PlannedChange
+  | { changes: PlannedChange[] } // in the order they were made
   | { skipped: EditResult['skipped'][number]['reason']; id: string }
   | { existing: SimilarExpense[] }
   | null // it has problems
@@ -132,7 +138,7 @@ const CHANGED_EXPENSE =
 const REPEATED_EXPENSE = 'This expense is in the call more than once'
 const REPEATED_EXTERNAL_ID = 'external_id is used more than once in this call'
 const FIRST_CHARGE =
-  'This is the first charge of a repeating series. Deleting it would stop the series, so the person has to do that in the app'
+  'This is the first charge of a series that still runs, so deleting it would stop the series. If the person wants that, stop it with update_recurring first'
 
 export function canSave(plan: EditPlan): boolean {
   return (
@@ -170,7 +176,9 @@ export async function planItems<T>(
       const outcome = await work(input, problems)
       if (outcome === null) plan.problems.push(...problems.map((found) => ({ item, ...found })))
       else if ('change' in outcome) plan.changes.push({ item, ...outcome })
-      else if ('existing' in outcome) plan.possible_duplicates.push({ item, ...outcome })
+      else if ('changes' in outcome) {
+        plan.changes.push(...outcome.changes.map((planned) => ({ item, ...planned })))
+      } else if ('existing' in outcome) plan.possible_duplicates.push({ item, ...outcome })
       else plan.skipped.push({ item, id: outcome.id, reason: outcome.skipped })
     } catch (error) {
       if (!(error instanceof ExpenseEditError)) throw error
@@ -180,11 +188,11 @@ export async function planItems<T>(
   return plan
 }
 
-async function changedExpense(
+export async function changedExpense(
   tx: Database,
   id: string,
   before: ExpenseSnapshot | null,
-): Promise<Outcome> {
+): Promise<PlannedChange> {
   const after = await readExpense(tx, id)
   const saved = await getExpense(tx, id)
   return { change: { table: 'expenses', id, before, after }, version: saved?.version ?? null }

@@ -1073,7 +1073,7 @@ describe('planDeletions', () => {
     // #then
     expect((await deleting([charge])).changes).toHaveLength(1)
     expect(messages(await deleting([first]))).toEqual([
-      'This is the first charge of a repeating series. Deleting it would stop the series, so the person has to do that in the app',
+      'This is the first charge of a series that still runs, so deleting it would stop the series. If the person wants that, stop it with update_recurring first',
     ])
   })
 

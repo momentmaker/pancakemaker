@@ -1,7 +1,9 @@
 import {
   belongsToSeries,
+  changeRecurrenceDay,
   editExpense,
   getEditableExpense,
+  getMonthlySeries,
   removeExpense,
   removeRecurringSeries,
   type EditableExpense,
@@ -34,6 +36,7 @@ import type { Random } from './test-random.js'
 
 const DESCRIPTIONS = ['Shoes', 'Bus', 'Tea', 'Milk']
 const TAGS = ['work', 'trip', 'sport']
+const REPEAT_DAYS = [3, 5, 12, 28]
 
 type Undo = () => Promise<void>
 
@@ -44,7 +47,6 @@ export interface PersonDevice extends TestDevice {
 
 export interface PersonDevices {
   all: PersonDevice[]
-  seriesEnds: Set<string> // the log entries that stopped a series, or undid that
 }
 
 interface Group {
@@ -355,31 +357,33 @@ async function deleteOne(
   return { text: `deletes ${short(id)} from the ${table} and ${expenses}` }
 }
 
-const updatesOf = (db: Database, expenseId: string): Promise<{ id: string }[]> =>
-  db.query("SELECT id FROM sync_log WHERE record_id = ? AND action = 'update'", [expenseId])
-
-const stopSeries: Action = async ({ db, userId }, random, { seriesEnds }) => {
-  const charges = await db.query<{ id: string }>(
-    `SELECT charge.id FROM expenses charge
+const onCharge =
+  (
+    work: (charge: EditableExpense, device: PersonDevice, random: Random) => Promise<Done>,
+  ): Action =>
+  async (device, random) => {
+    const { db, userId } = device
+    const charges = await db.query<{ id: string }>(
+      `SELECT charge.id FROM expenses charge
      JOIN expenses original ON original.id = charge.source_expense_id
      WHERE charge.deleted_at IS NULL AND original.deleted_at IS NULL ORDER BY charge.id`,
-  )
-  if (charges.length === 0) return null
-  const charge = (await getEditableExpense(db, userId, random.pick(charges).id))!
-  async function remembered<T>(work: () => Promise<T>): Promise<T> {
-    const before = new Set((await updatesOf(db, charge.source_expense_id!)).map(({ id }) => id))
-    const result = await work()
-    for (const { id } of await updatesOf(db, charge.source_expense_id!)) {
-      if (!before.has(id)) seriesEnds.add(id)
-    }
-    return result
+    )
+    if (charges.length === 0) return null
+    const charge = (await getEditableExpense(db, userId, random.pick(charges).id))!
+    return work(charge, device, random)
   }
-  const { undo } = await remembered(() => removeRecurringSeries(db, userId, charge))
-  return {
-    text: `stops the series of ${short(charge.id)} from ${charge.date}`,
-    undo: () => remembered(undo),
-  }
-}
+
+const stopSeries = onCharge(async (charge, { db, userId }) => {
+  const { undo } = await removeRecurringSeries(db, userId, charge)
+  return { text: `stops the series of ${short(charge.id)} from ${charge.date}`, undo }
+})
+
+const moveSeries = onCharge(async (charge, { db, userId }, random) => {
+  if (!(await getMonthlySeries(db, userId, charge))) return null
+  const day = random.pick(REPEAT_DAYS)
+  const { undo } = await changeRecurrenceDay(db, userId, charge, day)
+  return { text: `moves the series of ${short(charge.id)} to day ${day}`, undo }
+})
 
 const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [3, add],
@@ -400,6 +404,7 @@ const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [2, rename],
   [2, removeGroup],
   [1, stopSeries],
+  [2, moveSeries],
 ]
 const WEIGHTED_ACTIONS = PERSON_ACTIONS.flatMap(([weight, action]) =>
   Array.from({ length: weight }, () => action),
@@ -499,6 +504,12 @@ export async function aiActs(turn: AiTurn): Promise<EditResult> {
   if (expenses.length > 0 && random.isOneIn(3)) {
     const result = await aiChangesReceipt(turn, expenses)
     if (result) return result
+  }
+  const charges = expenses.filter(({ recurring }) => recurring)
+  if (charges.length > 0 && random.isOneIn(7)) {
+    const { id, version } = random.pick(charges)
+    const values = random.isOneIn(3) ? { stop_after: true } : { day: random.pick(REPEAT_DAYS) }
+    return ledger.updateRecurring(person, connectionId, [{ id, version, ...values }], options)
   }
   const kind = random.below(9)
   if (kind === 0) {

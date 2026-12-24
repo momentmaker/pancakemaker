@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.17.0] - 2026-12-24
+
+### Added
+
+- **Change the day a monthly charge repeats on.** Open any charge of the series and choose a day under **Repeats on day**. It applies from the first month that has no charge yet, and charges already added keep their dates.
+- A connected AI with edit access can move a monthly series to another day, or stop a series after a charge it names. Both show in **AI activity** with **Undo**. Undoing a move changes only months that have no charge yet, like the move itself.
+
 ## [1.16.2] - 2026-12-24
 
 ### Fixed

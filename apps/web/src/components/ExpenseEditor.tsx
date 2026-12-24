@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  changeRecurrenceDay,
   editExpense,
   duplicateExpense,
   removeExpense,
   removeRecurringSeries,
   startsSeries,
   getEditableExpense,
+  getMonthlySeries,
   belongsToSeries,
   type EditableExpense,
+  type MonthlySeries,
 } from '@pancakemaker/ledger/expense-actions'
 import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
 import {
@@ -21,10 +24,13 @@ import { useDatabase } from '../db/DatabaseContext'
 import { useRoutePrefix } from '../demo/demo-context'
 import { useAppState } from '../hooks/useAppState'
 import { useUndo, type UndoEntry } from '../hooks/useUndo'
+import { formatDate } from '../lib/ai-values'
 import { useSync } from '../sync/SyncContext'
 import { saveExpenseReview, type ExpenseReviewPatch } from '@pancakemaker/ledger/expense-reviews'
 import { AMOUNT_HELP, parseAmount } from '@pancakemaker/ledger/amount'
 import { formatMonth } from '@pancakemaker/ledger/month'
+import { nextMonthlyDate } from '@pancakemaker/ledger/recurring-generator'
+import { MAX_RECURRENCE_DAY } from '@pancakemaker/ledger/series-rules'
 import { Button } from './Button'
 import { ExpenseReceipts } from './ExpenseReceipts'
 import { ExpenseReviewControls } from './ExpenseReviewControls'
@@ -33,6 +39,7 @@ import { Modal } from './Modal'
 
 interface EditorData {
   expense: EditableExpense
+  series: MonthlySeries | null
   panels: PanelRow[]
   categories: CategoryRow[]
 }
@@ -40,8 +47,14 @@ interface EditorData {
 const selectClass =
   'block min-h-11 w-full rounded-md border border-border-dim bg-bg-primary px-3 py-2 text-base text-text-primary [color-scheme:dark] disabled:opacity-60'
 
+/** Days that every month has, and the present one if it's later. */
+function repeatDays(present: number): number[] {
+  const days = Array.from({ length: MAX_RECURRENCE_DAY }, (_, index) => index + 1)
+  return present > MAX_RECURRENCE_DAY ? [...days, present] : days
+}
+
 function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () => void }) {
-  const { expense, panels, categories } = data
+  const { expense, series, panels, categories } = data
   const db = useDatabase()
   const { userId, personalRouteId } = useAppState()
   const { markPending, notifyLocalChange, triggerSync } = useSync()
@@ -52,6 +65,7 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
   const [date, setDate] = useState(expense.date)
   const [panelId, setPanelId] = useState(expense.panel_id)
   const [categoryId, setCategoryId] = useState(expense.category_id)
+  const [repeatDay, setRepeatDay] = useState(series?.day)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [review, setReview] = useState(expense)
@@ -76,12 +90,14 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
   const [amountChecked, setAmountChecked] = useState(false)
   const cents = parseAmount(amount)
   const amountError = amountChecked && amount.trim() !== '' && cents === null
-  const changed =
+  const edited =
     cents !== expense.amount ||
     note.trim() !== (expense.description ?? '') ||
     date !== expense.date ||
     panelId !== expense.panel_id ||
     categoryId !== expense.category_id
+  const newRepeatDay = repeatDay === series?.day ? undefined : repeatDay
+  const changed = edited || newRepeatDay !== undefined
 
   function changedLedger() {
     markPending()
@@ -149,17 +165,19 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
         className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault()
-          if (changed && cents !== null && categoryId && date) {
-            void run(() =>
-              editExpense(db, userId, expense, {
-                amount: cents,
-                description: note,
-                date,
-                panelId,
-                categoryId,
-              }),
-            )
-          }
+          if (!changed || cents === null || !categoryId || !date) return
+          void run(() =>
+            newRepeatDay !== undefined && !edited
+              ? changeRecurrenceDay(db, userId, expense, newRepeatDay)
+              : editExpense(db, userId, expense, {
+                  amount: cents,
+                  description: note,
+                  date,
+                  panelId,
+                  categoryId,
+                  recurrenceDay: newRepeatDay,
+                }),
+          )
         }}
       >
         <fieldset disabled={busy} className="space-y-3">
@@ -248,7 +266,29 @@ function ExpenseEditorForm({ data, onClose }: { data: EditorData; onClose: () =>
               </select>
             </div>
           </div>
-          {recurring && (
+          {series && repeatDay !== undefined && (
+            <div className="space-y-1 text-xs text-text-secondary">
+              <label htmlFor="expense-editor-repeat-day">Repeats on day</label>
+              <select
+                id="expense-editor-repeat-day"
+                aria-describedby="expense-editor-next-charge"
+                className={selectClass}
+                value={repeatDay}
+                onChange={(event) => setRepeatDay(Number(event.target.value))}
+              >
+                {repeatDays(series.day).map((day) => (
+                  <option key={day} value={day}>
+                    {day}
+                  </option>
+                ))}
+              </select>
+              <p id="expense-editor-next-charge">
+                Next charge: {formatDate(nextMonthlyDate(series.lastDate, repeatDay))}. Charges
+                already added keep their dates.
+              </p>
+            </div>
+          )}
+          {recurring && !series && (
             <p className="text-xs text-text-secondary">
               Recurring expense · Edit the amount, note, or category.
             </p>
@@ -345,20 +385,25 @@ export default function ExpenseEditor({ id, onClose }: { id: string; onClose: ()
   useEffect(() => {
     let active = true
     Promise.all([
-      getEditableExpense(db, userId, id),
+      getEditableExpense(db, userId, id).then(async (expense) => ({
+        expense,
+        series: expense && (await getMonthlySeries(db, userId, expense)),
+      })),
       getPanelsByRoute(db, personalRouteId, true),
       getPanelsByRoute(db, businessRouteId, true),
       getCategoriesByRoute(db, personalRouteId),
       getCategoriesByRoute(db, businessRouteId),
     ])
-      .then(([expense, personalPanels, businessPanels, personalCategories, businessCategories]) => {
+      .then(([loaded, personalPanels, businessPanels, personalCategories, businessCategories]) => {
         if (!active) return
+        const { expense, series } = loaded
         if (!expense || expense.deleted_at) {
           setError('This expense is unavailable.')
           return
         }
         setData({
           expense,
+          series,
           panels: [...personalPanels, ...businessPanels],
           categories: [...personalCategories, ...businessCategories],
         })

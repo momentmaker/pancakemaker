@@ -2,7 +2,10 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { expenseOccurrenceKey, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
 import type { Database, DatabaseRow } from '@pancakemaker/ledger/interface'
 import { getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
-import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import {
+  generateRecurringExpenses,
+  nextMonthlyDate,
+} from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { createTestD1 } from '../test-d1.js'
@@ -50,7 +53,15 @@ const JPEG = {
   contentType: 'image/jpeg',
 } as const
 
-const totals = { steps: 0, undos: 0, files: 0, receiptChanges: 0, inReview: 0, comparisons: 0 }
+const totals = {
+  steps: 0,
+  undos: 0,
+  files: 0,
+  receiptChanges: 0,
+  seriesChanges: 0,
+  inReview: 0,
+  comparisons: 0,
+}
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -79,25 +90,38 @@ async function addSeries({ db }: { db: Database }): Promise<void> {
   })
 }
 
-/** The end that the last stop or its undo in the log gave each series. */
-function lastEnds(log: SyncPullEntry[], seriesEnds: Set<string>): Map<unknown, unknown> {
+type SeriesField = 'recurrence_end_date' | 'recurrence_day'
+
+/** What the last entry of only this field gave each series: a stop, a move, or their undo. */
+function lastSent(log: SyncPullEntry[], field: SeriesField): Map<unknown, unknown> {
+  const keys = ['id', field, 'updated_at'].sort().join()
   return new Map(
     log
-      .filter(({ id }) => seriesEnds.has(id))
-      .map(({ record_id, payload }) => [
-        record_id,
-        (JSON.parse(payload) as { recurrence_end_date: string | null }).recurrence_end_date,
-      ]),
+      .filter(({ table_name, action }) => table_name === 'expenses' && action === 'update')
+      .map(({ record_id, payload }) => ({ record_id, sent: JSON.parse(payload) as DatabaseRow }))
+      .filter(({ sent }) => Object.keys(sent).sort().join() === keys)
+      .map(({ record_id, sent }) => [record_id, sent[field]]),
   )
 }
 
-/** Each expense that isn't a generated charge, with its own end or the one it should have. */
-const endsOf = (expenses: DatabaseRow[], ends?: Map<unknown, unknown>): Record<string, unknown> =>
-  Object.fromEntries(
+/** Each expense that isn't a generated charge, with its own end and day or those it should have. */
+function seriesOf(expenses: DatabaseRow[], log?: SyncPullEntry[]): Record<string, unknown> {
+  const [ends, days] = [
+    lastSent(log ?? [], 'recurrence_end_date'),
+    lastSent(log ?? [], 'recurrence_day'),
+  ]
+  return Object.fromEntries(
     expenses
       .filter((row) => row.source_expense_id === null)
-      .map((row) => [row.id, ends ? (ends.get(row.id) ?? null) : row.recurrence_end_date]),
+      .map((row) => [
+        row.id,
+        {
+          end: log ? (ends.get(row.id) ?? null) : row.recurrence_end_date,
+          day: days.has(row.id) ? days.get(row.id) : row.recurrence_day,
+        },
+      ]),
   )
+}
 
 function hasOtherDeletedAt({ payload }: SyncPullEntry): boolean {
   const { deleted_at } = JSON.parse(payload) as { deleted_at?: string | null }
@@ -118,6 +142,39 @@ async function placesOf(db: Database): Promise<Map<string, string>> {
       return [id, places.filter(Boolean).join(' and ') || 'lost']
     }),
   )
+}
+
+/** The series that lost charges for good, because someone deleted their category or panel. */
+function seriesWithGoneCharges(log: SyncPullEntry[]): Set<unknown> {
+  const expenses = log
+    .filter(({ table_name }) => table_name === 'expenses')
+    .map(({ record_id, payload }) => ({ id: record_id, sent: JSON.parse(payload) as DatabaseRow }))
+  const firstOf = new Map<string, unknown>()
+  for (const { id, sent } of expenses) {
+    if (sent.source_expense_id) firstOf.set(id, sent.source_expense_id)
+  }
+  const gone = expenses.filter(({ sent }) => sent.deletedWith)
+  return new Set(gone.map(({ id }) => firstOf.get(id) ?? id))
+}
+
+/** The months in which a series that still runs has no charge, not even a removed one. */
+async function skippedMonths(db: Database, log: SyncPullEntry[]): Promise<string[]> {
+  const leftOut = seriesWithGoneCharges(log)
+  const rows = await db.query<{ series: string; month: string }>(
+    `SELECT first.id AS series, substr(e.date, 1, 7) AS month
+     FROM expenses first JOIN panels p ON p.id = first.panel_id AND p.recurrence_type = 'monthly'
+     JOIN expenses e ON first.id IN (e.id, e.source_expense_id)
+     WHERE first.source_expense_id IS NULL AND first.deleted_at IS NULL
+       AND first.recurrence_end_date IS NULL
+     GROUP BY 1, 2 ORDER BY 1, 2`,
+  )
+  return rows
+    .filter(({ series, month }, index) => {
+      const previous = rows[index - 1]
+      if (previous?.series !== series || leftOut.has(series)) return false
+      return nextMonthlyDate(`${previous.month}-01`, 1) < `${month}-01`
+    })
+    .map(({ series, month }) => `${series} before ${month}`)
 }
 
 const isLost = ([, place]: [string, string]): boolean =>
@@ -167,10 +224,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   }
   const alwaysOnline = await anotherDevice(d1, PERSON)
   people.push(laptop, phone)
-  const devices: PersonDevices = {
-    all: people,
-    seriesEnds: new Set(),
-  }
+  const devices: PersonDevices = { all: people }
 
   const lastWriter = await trackLastWriter(alwaysOnline.db)
   const syncAlwaysOnline = (): Promise<void> => syncDevice(d1, alwaysOnline, isExpected)
@@ -201,6 +255,10 @@ async function run(seed: number, steps: string[]): Promise<void> {
       totals.receiptChanges += 1
       lastReceipt = { id: receipt.id!, from: receipt.before?.expense_id }
     }
+    const isOfSeries = result.changes.some(
+      ({ after }) => after && ('repeats_on_day' in after || 'last_charge' in after),
+    )
+    if (isOfSeries) totals.seriesChanges += 1
     await syncAlwaysOnline()
     await lastWriter.aiWrote(batch)
     return `The AI in ${batch.slice(0, 8)}: ${describeChanges(result)}`
@@ -332,9 +390,10 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const expected = await rowsOf(laptop.db)
   for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
     const { expenses } = await ledgerRows(db, log)
-    expect(endsOf(expenses), 'Ends of the series').toEqual(
-      endsOf(expenses, lastEnds(log, devices.seriesEnds)),
-    )
+    expect(seriesOf(expenses), 'Ends and days of the series').toEqual(seriesOf(expenses, log))
+  }
+  for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
+    expect(await skippedMonths(db, log), 'Months that a series skips').toEqual([])
   }
   expect(log.filter(hasOtherDeletedAt), 'Entries whose deleted_at is not a time').toEqual([])
   const places: Record<string, [string, string][]> = {}
