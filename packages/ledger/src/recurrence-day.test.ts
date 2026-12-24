@@ -11,6 +11,7 @@ import {
 import type { Database } from './interface.js'
 import { runMigrations } from './migrations.js'
 import { createExpense, createPanel, getCategoriesByRoute, type ExpenseRow } from './queries.js'
+import { getUnlinkedReceipts } from './receipts.js'
 import { generateRecurringExpenses } from './recurring-generator.js'
 import { seedDefaultData } from './seed.js'
 import { createTestDatabase } from './test-db.js'
@@ -304,5 +305,45 @@ describe('getMonthlySeries', () => {
 
     // #then
     expect(await getMonthlySeries(db, userId, await charge(first))).toBeNull()
+  })
+})
+
+describe('a receipt that another device put on a charge that isn’t here', () => {
+  async function receiveReceipt(expenseKey: string): Promise<void> {
+    const now = '2026-12-24T12:00:00.000Z'
+    await db.execute(
+      `INSERT INTO receipts (id, expense_key, content_type, byte_size, created_at, updated_at)
+       VALUES ('receipt', ?, 'image/jpeg', 100, ?, ?)`,
+      [expenseKey, now, now],
+    )
+  }
+
+  const inReview = async (): Promise<string[]> =>
+    (await getUnlinkedReceipts(db)).map((receipt) => receipt.id)
+
+  it.each([
+    ['2026-12-03', '2027-01-03'],
+    ['2026-12-31', '2027-02-28'],
+  ])('waits for its charge in a series from %s that comes to %s', async (start, date) => {
+    // #given
+    const first = await addFirstCharge(start)
+
+    // #when
+    await receiveReceipt(`${first}:${date}`)
+
+    // #then
+    expect(await inReview()).toEqual([])
+  })
+
+  it('is in review once the series moved to another day', async () => {
+    // #given
+    const first = await addFirstCharge('2026-12-03')
+    await receiveReceipt(`${first}:2027-01-03`)
+
+    // #when
+    await changeRecurrenceDay(db, userId, await charge(first), 23)
+
+    // #then
+    expect(await inReview()).toEqual(['receipt'])
   })
 })

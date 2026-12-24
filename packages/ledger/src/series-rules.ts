@@ -29,7 +29,9 @@ const HAS_PERSONS_CHANGES = `(
   )
 )`
 
-const DAY_OF_SERIES = 'COALESCE(original.recurrence_day, CAST(substr(original.date, 9) AS INTEGER))'
+/** The day that a series repeats on, given its first charge `original`. */
+export const DAY_OF_SERIES =
+  'COALESCE(original.recurrence_day, CAST(substr(original.date, 9) AS INTEGER))'
 
 // The one that counts in its month comes first: one that the person changed or removed, or else one
 // for the day of the series. A charge for day 29 to 31 is stored without its day.
