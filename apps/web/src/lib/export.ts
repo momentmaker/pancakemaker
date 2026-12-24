@@ -20,7 +20,7 @@ function escapeCSVField(value: string): string {
   return value
 }
 
-function escapeCSVText(value: string): string {
+export function escapeCSVText(value: string): string {
   // A leading tab inside a quoted cell keeps formula-like text as text in Excel.
   return escapeCSVField(/^\s*[=+\-@＝＋－＠]/u.test(value) ? `\t${value}` : value)
 }
