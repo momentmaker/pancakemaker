@@ -50,7 +50,15 @@ const JPEG = {
   contentType: 'image/jpeg',
 } as const
 
-const totals = { steps: 0, undos: 0, files: 0, receiptChanges: 0, inReview: 0, comparisons: 0 }
+const totals = {
+  steps: 0,
+  undos: 0,
+  files: 0,
+  receiptChanges: 0,
+  seriesChanges: 0,
+  inReview: 0,
+  comparisons: 0,
+}
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -79,25 +87,38 @@ async function addSeries({ db }: { db: Database }): Promise<void> {
   })
 }
 
-/** The end that the last stop or its undo in the log gave each series. */
-function lastEnds(log: SyncPullEntry[], seriesEnds: Set<string>): Map<unknown, unknown> {
+type SeriesField = 'recurrence_end_date' | 'recurrence_day'
+
+/** What the last entry of only this field gave each series: a stop, a move, or their undo. */
+function lastSent(log: SyncPullEntry[], field: SeriesField): Map<unknown, unknown> {
+  const keys = ['id', field, 'updated_at'].sort().join()
   return new Map(
     log
-      .filter(({ id }) => seriesEnds.has(id))
-      .map(({ record_id, payload }) => [
-        record_id,
-        (JSON.parse(payload) as { recurrence_end_date: string | null }).recurrence_end_date,
-      ]),
+      .filter(({ table_name, action }) => table_name === 'expenses' && action === 'update')
+      .map(({ record_id, payload }) => ({ record_id, sent: JSON.parse(payload) as DatabaseRow }))
+      .filter(({ sent }) => Object.keys(sent).sort().join() === keys)
+      .map(({ record_id, sent }) => [record_id, sent[field]]),
   )
 }
 
-/** Each expense that isn't a generated charge, with its own end or the one it should have. */
-const endsOf = (expenses: DatabaseRow[], ends?: Map<unknown, unknown>): Record<string, unknown> =>
-  Object.fromEntries(
+/** Each expense that isn't a generated charge, with its own end and day or those it should have. */
+function seriesOf(expenses: DatabaseRow[], log?: SyncPullEntry[]): Record<string, unknown> {
+  const [ends, days] = [
+    lastSent(log ?? [], 'recurrence_end_date'),
+    lastSent(log ?? [], 'recurrence_day'),
+  ]
+  return Object.fromEntries(
     expenses
       .filter((row) => row.source_expense_id === null)
-      .map((row) => [row.id, ends ? (ends.get(row.id) ?? null) : row.recurrence_end_date]),
+      .map((row) => [
+        row.id,
+        {
+          end: log ? (ends.get(row.id) ?? null) : row.recurrence_end_date,
+          day: days.has(row.id) ? days.get(row.id) : row.recurrence_day,
+        },
+      ]),
   )
+}
 
 function hasOtherDeletedAt({ payload }: SyncPullEntry): boolean {
   const { deleted_at } = JSON.parse(payload) as { deleted_at?: string | null }
@@ -167,10 +188,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   }
   const alwaysOnline = await anotherDevice(d1, PERSON)
   people.push(laptop, phone)
-  const devices: PersonDevices = {
-    all: people,
-    seriesEnds: new Set(),
-  }
+  const devices: PersonDevices = { all: people }
 
   const lastWriter = await trackLastWriter(alwaysOnline.db)
   const syncAlwaysOnline = (): Promise<void> => syncDevice(d1, alwaysOnline, isExpected)
@@ -201,6 +219,10 @@ async function run(seed: number, steps: string[]): Promise<void> {
       totals.receiptChanges += 1
       lastReceipt = { id: receipt.id!, from: receipt.before?.expense_id }
     }
+    const isOfSeries = result.changes.some(
+      ({ after }) => after && ('repeats_on_day' in after || 'last_charge' in after),
+    )
+    if (isOfSeries) totals.seriesChanges += 1
     await syncAlwaysOnline()
     await lastWriter.aiWrote(batch)
     return `The AI in ${batch.slice(0, 8)}: ${describeChanges(result)}`
@@ -332,9 +354,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const expected = await rowsOf(laptop.db)
   for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
     const { expenses } = await ledgerRows(db, log)
-    expect(endsOf(expenses), 'Ends of the series').toEqual(
-      endsOf(expenses, lastEnds(log, devices.seriesEnds)),
-    )
+    expect(seriesOf(expenses), 'Ends and days of the series').toEqual(seriesOf(expenses, log))
   }
   expect(log.filter(hasOtherDeletedAt), 'Entries whose deleted_at is not a time').toEqual([])
   const places: Record<string, [string, string][]> = {}

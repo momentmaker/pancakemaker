@@ -1,5 +1,6 @@
 import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import type { Database } from '@pancakemaker/ledger/interface'
+import { OUT_OF_SERIES } from '@pancakemaker/ledger/series-rules'
 
 export interface SeenExpense {
   deleted: number
@@ -13,6 +14,7 @@ export interface SeenExpense {
   receipts: string | null // the live ones
   source_expense_id: string | null
   is_past_end: number // its series was stopped before it
+  is_out_of_series: number // nobody deleted it, but its series has no place for it
 }
 
 export interface SeenCategory {
@@ -59,6 +61,7 @@ export async function readSeenRows(db: Database): Promise<SeenRows> {
     `SELECT e.id, e.deleted_at IS NOT NULL AS deleted, e.amount, e.description, e.date,
             e.category_id, e.panel_id, e.source_expense_id,
             COALESCE(e.date > original.recurrence_end_date, 0) AS is_past_end,
+            COALESCE(e.deleted_at = '${OUT_OF_SERIES}', 0) AS is_out_of_series,
             (SELECT GROUP_CONCAT(name) FROM (
                SELECT DISTINCT LOWER(t.name) AS name FROM expense_tags et
                JOIN tags t ON t.id = et.tag_id WHERE et.expense_id = e.id ORDER BY 1)) AS tags,
