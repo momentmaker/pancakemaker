@@ -72,6 +72,19 @@ describe('YearChanges', () => {
     expect(textOf(screen.getByRole('list', { name: 'Why Hosting changed' }))).toBe(text)
   })
 
+  it('names no direction for a category with refunds', () => {
+    const refund = {
+      name: 'Cashback',
+      earlier: { count: 1, total: -1000 },
+      later: { count: 3, total: -3000 },
+      difference: -2000,
+    }
+    show([change({ parts: { ...NO_PARTS, often: -2000, perTime: 100 }, names: [refund] })])
+    expect(textOf(screen.getByRole('list', { name: 'Why Hosting changed' }))).toBe(
+      '−$20.00 from how often+$1.00 from the amount per time',
+    )
+  })
+
   it.each<[string, Partial<NameChange>, string]>([
     ['times and average of both years', {}, '12 × $10.00 → 12 × $25.00'],
     [

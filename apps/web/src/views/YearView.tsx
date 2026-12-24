@@ -212,9 +212,14 @@ export function YearView() {
     }
   }, [data, viewKey, cutoff, year, baseCurrency, convert, canConvert])
   const compareYear = data?.comparison?.year
-  const percent = stats?.comparison?.percent ?? null
-  const earlierMonths = stats?.comparison?.earlierMonths ?? null
+  const comparison = stats?.comparison ?? null
+  const percent = comparison?.percent ?? null
+  const earlierMonths = comparison?.earlierMonths ?? null
   const maxMonth = Math.max(0, ...(stats?.months ?? []), ...(earlierMonths ?? []))
+  const canShowChanges =
+    comparison !== null &&
+    comparison.compared.length > 0 &&
+    (comparison.categories.length > 0 || comparison.unconverted.length === 0)
   const barHeight = (amount: number): number =>
     Math.max(3, maxMonth > 0 ? (amount / maxMonth) * 54 : 0)
   const activeMonth = Number(month.slice(5)) - 1
@@ -274,8 +279,8 @@ export function YearView() {
             currency={baseCurrency}
             context={yearContext}
             change={
-              stats.comparison && compareYear && percent !== null
-                ? { text: percentText(stats.comparison, compareYear), direction: percent }
+              comparison && compareYear && percent !== null
+                ? { text: percentText(comparison, compareYear), direction: percent }
                 : undefined
             }
             footer={
@@ -289,10 +294,11 @@ export function YearView() {
             }
           />
           <UnconvertedNote summary={stats.unconverted} />
-          {stats.comparison && compareYear && data && stats.days.size > 0 && (
+          {comparison && compareYear && data && stats.days.size > 0 && (
             <YearComparisonNotes
-              comparison={stats.comparison}
+              comparison={comparison}
               year={compareYear}
+              through={partialYear ? cutoffLabel : null}
               firstMonths={data.firstMonths}
               onShowOnly={(route) => setParam('scope', route)}
             />
@@ -377,10 +383,10 @@ export function YearView() {
                   </Link>
                 </div>
               </Card>
-              {stats.comparison && compareYear && stats.comparison.compared.length > 0 && (
+              {canShowChanges && compareYear && (
                 <YearChanges
                   key={`${viewKey}/${compareYear}`}
-                  changes={stats.comparison.categories}
+                  changes={comparison.categories}
                   years={{ earlier: compareYear, later: year }}
                   currency={baseCurrency}
                 />

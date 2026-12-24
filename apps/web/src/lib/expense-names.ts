@@ -6,9 +6,13 @@ const COMPANY_ENDINGS = new Set(
 
 const ACCENTS = /[\u0300-\u036f]/g
 const BETWEEN_WORDS = /[^\p{L}\p{N}\p{M}]+/u
+const SYMBOLS = /[\p{S}\p{Extended_Pictographic}]/u
 const DASH = /\s+[-–—]\s+/
 
-/** The letters and digits of a name, without accents, capitals and company endings. */
+/**
+ * The letters and digits of a name, without accents, capitals and company endings. A name of only
+ * emoji or other symbols is its own key.
+ */
 export function nameKey(description: string | null): string {
   const words = (description ?? '')
     .normalize('NFKD')
@@ -17,6 +21,7 @@ export function nameKey(description: string | null): string {
     .toLowerCase()
     .split(BETWEEN_WORDS)
     .filter(Boolean)
+  if (words.length === 0) return description && SYMBOLS.test(description) ? description.trim() : ''
   while (words.length > 1 && COMPANY_ENDINGS.has(words.at(-1)!)) words.pop()
   return words.join('')
 }

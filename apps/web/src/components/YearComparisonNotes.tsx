@@ -4,12 +4,12 @@ import type { LeftOutRoute, ReportRoute, YearComparison } from '../lib/year-comp
 
 const ROUTE_NAMES = { personal: 'Personal', business: 'Business' } as const
 
-function whyLeftOut({ route, year, months }: LeftOutRoute): string {
+function whyLeftOut({ route, year, months }: LeftOutRoute, through: string | null): string {
   const reason =
     months === 0
       ? `${year} has no expenses there`
       : `${year} has expenses in only ${months} ${months === 1 ? 'month' : 'months'}`
-  return `${ROUTE_NAMES[route]} isn’t compared, because ${reason}.`
+  return `${ROUTE_NAMES[route]} isn’t compared, because ${reason}${through ? ` up to ${through}` : ''}.`
 }
 
 /** The percentage, with the route that it is about when another one is left out. */
@@ -21,6 +21,8 @@ export function percentText({ percent, compared, leftOut }: YearComparison, year
 interface YearComparisonNotesProps {
   comparison: YearComparison
   year: string
+  /** The last day that counts, like "Feb 10", when that isn't the end of the year. */
+  through: string | null
   firstMonths: Partial<Record<ReportRoute, string>>
   onShowOnly: (route: ReportRoute) => void
 }
@@ -28,6 +30,7 @@ interface YearComparisonNotesProps {
 export function YearComparisonNotes({
   comparison: { compared, leftOut, unconverted },
   year,
+  through,
   firstMonths,
   onShowOnly,
 }: YearComparisonNotesProps): ReactNode {
@@ -36,7 +39,7 @@ export function YearComparisonNotes({
     return firstYear === year && month !== '01'
   })
   const notes = [
-    ...leftOut.map(whyLeftOut),
+    ...leftOut.map((route) => whyLeftOut(route, through)),
     ...startedLate.map(
       (route) =>
         `${ROUTE_NAMES[route]} was first logged in ${formatMonth(firstMonths[route]!)}, so that year is shorter.`,

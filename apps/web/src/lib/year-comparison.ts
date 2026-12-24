@@ -202,6 +202,10 @@ export function compareWithYear({
   const canCompare = ({ category_id }: YearExpense): boolean => !unconverted.has(category_id)
   const sum = (rows: YearExpense[]): number =>
     rows.reduce((total, { amount, currency }) => total + convert(amount, currency), 0)
+  const canShowMonths =
+    leftOut.length === 0 &&
+    compared.length > 0 &&
+    earlier.every(({ currency }) => canConvert(currency))
   const months = Array<number>(12).fill(0)
   for (const { date, amount, currency } of earlier) {
     months[Number(date.slice(5, 7)) - 1] += convert(amount, currency)
@@ -210,7 +214,7 @@ export function compareWithYear({
     compared,
     leftOut,
     percent: unconverted.size > 0 ? null : yearOverYear(sum(later), sum(earlier)),
-    earlierMonths: leftOut.length > 0 || compared.length === 0 ? null : months,
+    earlierMonths: canShowMonths ? months : null,
     categories: compareYears(earlier.filter(canCompare), later.filter(canCompare), convert),
     unconverted: [...unconverted.values()].sort((a, b) => a.localeCompare(b)),
   }

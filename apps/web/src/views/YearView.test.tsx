@@ -172,6 +172,14 @@ describe('YearView', () => {
       expect(within(changes).getAllByText('+$5.00').length).toBeGreaterThan(0)
     })
 
+    it('doesn’t call a year the same when its categories can’t be converted', async () => {
+      const { db } = getTestDb()
+      await db.execute("UPDATE expenses SET currency = 'XYZ'")
+      renderYear('2025')
+      expect(await screen.findByText(/because of a currency without a rate/)).toBeTruthy()
+      expect(screen.queryByText('What changed')).toBeNull()
+    })
+
     it('shows no changes when nothing can be compared', async () => {
       await spendEachMonth('2023', 12)
       renderYear('2025?scope=business')

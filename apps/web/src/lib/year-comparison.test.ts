@@ -209,6 +209,13 @@ describe('compareWithYear', () => {
     expect(compareAll(earlier, [...later, ...personal]).earlierMonths).toBeNull()
   })
 
+  it('gives no months of the earlier year when one of its amounts can’t be converted', () => {
+    const [earlier, later] = [inMonths('2025', 2), inMonths('2026', 2)]
+    const unknown = expense('2025-05-01', { currency: 'XYZ' })
+    expect(compareAll([...earlier, unknown], later).earlierMonths).toBeNull()
+    expect(compareAll(earlier, [...later, unknown]).earlierMonths).not.toBeNull()
+  })
+
   it('names a category it can’t convert, and gives no percentage', () => {
     const unknown = { category_id: 'travel', category_name: 'Travel', currency: 'XYZ' }
     const comparison = compareAll(

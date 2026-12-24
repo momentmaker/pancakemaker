@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { formatCurrency, formatSpendingChange } from '@pancakemaker/ledger/format'
 import { useFirstItems } from '../hooks/useFirstItems'
-import type { CategoryChange, ChangeParts, NameChange, TwoYears } from '../lib/year-comparison'
+import type { CategoryChange, NameChange, TwoYears } from '../lib/year-comparison'
 import { Card } from './Card'
 
 const FIRST_CATEGORIES = 8
@@ -23,12 +23,24 @@ function Difference({ amount, currency }: { amount: number; currency: string }):
   )
 }
 
-function whyOf(parts: ChangeParts, years: TwoYears<string>): { amount: number; why: string }[] {
+// More of a refund is less money, so "more often" would read the wrong way around.
+function whyOf(
+  { parts, names }: CategoryChange,
+  years: TwoYears<string>,
+): { amount: number; why: string }[] {
+  const hasRefunds = names.some(({ earlier, later }) => earlier.total < 0 || later.total < 0)
+  const direction = (amount: number): string => (amount > 0 ? 'more' : 'less')
   return [
     { amount: parts.onlyLater, why: `not in ${years.earlier}` },
     { amount: parts.onlyEarlier, why: `not in ${years.later}` },
-    { amount: parts.often, why: parts.often > 0 ? 'more often' : 'less often' },
-    { amount: parts.perTime, why: parts.perTime > 0 ? 'more per time' : 'less per time' },
+    {
+      amount: parts.often,
+      why: hasRefunds ? 'from how often' : `${direction(parts.often)} often`,
+    },
+    {
+      amount: parts.perTime,
+      why: hasRefunds ? 'from the amount per time' : `${direction(parts.perTime)} per time`,
+    },
   ].filter(({ amount }) => amount !== 0)
 }
 
@@ -103,7 +115,7 @@ function Category({
           aria-label={`Why ${change.name} changed`}
           className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary"
         >
-          {whyOf(change.parts, years).map(({ amount, why }) => (
+          {whyOf(change, years).map(({ amount, why }) => (
             <li key={why}>
               <span className={`font-mono font-semibold ${colorOf(amount)}`}>
                 {formatSpendingChange(amount, currency)}

@@ -24,6 +24,11 @@ describe('nameKey', () => {
     expect(nameKey('Inc')).toBe('inc')
   })
 
+  it('tells names of only symbols apart', () => {
+    expect(new Set(['🍕', '☕', ''].map(nameKey)).size).toBe(3)
+    expect(nameKey('Pizza 🍕')).toBe(nameKey('pizza'))
+  })
+
   it.each([null, '', ' ', '—'])('is empty for %j', (description) => {
     expect(nameKey(description)).toBe('')
   })
