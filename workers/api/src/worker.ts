@@ -10,6 +10,7 @@ import { serveMcp, type AiProps } from './ai/mcp-handler.js'
 import { aiIsSetUp, type AiBindings } from './ai/setup.js'
 import app from './index.js'
 import { eraseOldEmails } from './inbox/inbox-record.js'
+import { receiveEmail } from './inbox/receive-email.js'
 import { isOverLimit, TOO_MANY_TRIES } from './middleware/sign-in-limit.js'
 import type { Bindings } from './types.js'
 
@@ -108,6 +109,10 @@ export default {
       return tooManyRegistrations(request)
     }
     return providerFor(env).fetch(request, env, ctx)
+  },
+
+  async email(message: ForwardableEmailMessage, env: Bindings): Promise<void> {
+    await receiveEmail(message, env, new Date())
   },
 
   async scheduled(event: ScheduledController, env: Bindings): Promise<void> {
