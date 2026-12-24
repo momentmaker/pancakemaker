@@ -9,6 +9,7 @@ import { eraseOldExpected } from './ai/expected-receipts.js'
 import { serveMcp, type AiProps } from './ai/mcp-handler.js'
 import { aiIsSetUp, type AiBindings } from './ai/setup.js'
 import app from './index.js'
+import { eraseOldEmails } from './inbox/inbox-record.js'
 import { isOverLimit, TOO_MANY_TRIES } from './middleware/sign-in-limit.js'
 import type { Bindings } from './types.js'
 
@@ -115,6 +116,7 @@ export default {
       app.scheduled(event, env),
       eraseOldBatches(env.DB, now),
       eraseOldExpected(env.DB, now),
+      eraseOldEmails(env.DB, now),
     ]
     if (aiIsSetUp(env)) cleanUps.push(purgeOldAccess(env))
     const errors = (await Promise.allSettled(cleanUps)).flatMap((result) =>

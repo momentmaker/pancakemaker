@@ -9,6 +9,7 @@ import {
   createTestAi,
   type TestAi,
 } from './ai/test-mcp.js'
+import { startEmail } from './inbox/inbox-record.js'
 import { createAuthToken } from './lib/auth-code.js'
 import type { Bindings } from './types.js'
 import worker from './worker.js'
@@ -403,6 +404,42 @@ describe('the daily schedule', () => {
 
     // #then
     expect(await expectedLeft()).toEqual(['young'])
+  })
+
+  describe('with an old email in the record of the receipt inbox', () => {
+    const emailsLeft = async () =>
+      (await ai.db.prepare('SELECT id FROM inbox_emails').bind().all()).results.length
+
+    beforeEach(async () => {
+      await startEmail(ai.db, { id: 'old', userId: 'user-1' }, new Date('2026-01-01T00:00:00Z'))
+    })
+
+    it('erases it', async () => {
+      await run()
+      expect(await emailsLeft()).toBe(0)
+    })
+
+    it('erases it when the other clean-ups fail', async () => {
+      const result = run({
+        OAUTH_KV: failing('KV is unavailable') as KVNamespace,
+        RECEIPTS: failing('R2 is unavailable') as R2Bucket,
+      })
+
+      await expect(result).rejects.toThrow()
+      expect(await emailsLeft()).toBe(0)
+    })
+
+    it('does the other clean-ups when erasing it fails', async () => {
+      const prepare = (sql: string) => {
+        if (sql.includes('inbox_emails')) throw new Error('D1 is unavailable')
+        return ai.db.prepare(sql)
+      }
+
+      await expect(run({ DB: { ...ai.db, prepare } as D1Database })).rejects.toThrow(
+        'D1 is unavailable',
+      )
+      expect([await filesLeft(), await batchesLeft()]).toEqual([0, ['recent']])
+    })
   })
 
   it('erases old batches when both other clean-ups fail', async () => {
