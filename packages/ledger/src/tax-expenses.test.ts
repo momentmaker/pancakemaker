@@ -82,6 +82,8 @@ describe('getTaxExpenses', () => {
     // #then
     expect(expenses).toEqual([
       {
+        id: expense.id,
+        source_expense_id: null,
         key: expense.id,
         date: '2026-03-02',
         amount: 1500,
