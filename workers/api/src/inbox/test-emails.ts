@@ -38,3 +38,41 @@ export function rawEmail(headers: string[], content: TestPart = NOTHING): Uint8A
     render({ ...content, headers: [...headers, 'MIME-Version: 1.0', ...content.headers] }),
   )
 }
+
+export const plain = (text: string): TestPart => ({
+  headers: ['Content-Type: text/plain; charset=utf-8'],
+  body: text,
+})
+
+export const html = (text: string): TestPart => ({
+  headers: ['Content-Type: text/html; charset=utf-8'],
+  body: text,
+})
+
+export const attached = (
+  name: string,
+  type: string,
+  bytes: Uint8Array,
+  ...headers: string[]
+): TestPart => ({
+  headers: [
+    `Content-Type: ${type}; name="${name}"`,
+    `Content-Disposition: attachment; filename="${name}"`,
+    ...headers,
+  ],
+  body: bytes,
+})
+
+export const inline = (
+  name: string,
+  type: string,
+  bytes: Uint8Array,
+  ...headers: string[]
+): TestPart => ({
+  headers: [
+    `Content-Type: ${type}; name="${name}"`,
+    `Content-Disposition: inline; filename="${name}"`,
+    ...headers,
+  ],
+  body: bytes,
+})
