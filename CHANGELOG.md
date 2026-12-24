@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.19.0] - 2026-12-24
+
+### Added
+
+- The server can receive receipts by email. This is switched off for now, so nothing changes in the app yet.
+
 ## [1.18.0] - 2026-12-24
 
 ### Added

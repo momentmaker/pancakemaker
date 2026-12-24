@@ -35,6 +35,12 @@ class_name = "AiLedger"
 tag = "v1"
 new_sqlite_classes = ["AiLedger"]
 
+[images]
+binding = "IMAGES"
+
+[browser]
+binding = "BROWSER"
+
 [[ratelimits]]
 name = "SIGN_IN_LIMITER"
 namespace_id = "20261222"

@@ -12,6 +12,7 @@
     "src/test-cloudflare-workers.ts",
     "src/test-d1.ts",
     "src/ai/test-*.ts",
+    "src/inbox/test-*.ts",
     "src/test-r2.ts"
   ],
   "references": [{ "path": "../../packages/shared" }, { "path": "../../packages/ledger" }]

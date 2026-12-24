@@ -36,7 +36,33 @@ export interface NewReceipt {
   byteSize: number
   // When the person added the file, which can be long before it uploads.
   addedAt?: string
-  details?: Pick<ReceiptChange, 'vendor' | 'receipt_date' | 'total' | 'currency' | 'scan_status'>
+  details?: Pick<
+    ReceiptChange,
+    'vendor' | 'receipt_date' | 'total' | 'currency' | 'description' | 'scan_status'
+  >
+}
+
+/** Every new receipt starts as this row, on a device and on the server. */
+export function newReceiptRow(input: NewReceipt, now: string): ReceiptRow {
+  const { details } = input
+  return {
+    id: input.id,
+    expense_key: input.expenseKey,
+    content_type: input.contentType,
+    byte_size: input.byteSize,
+    vendor: details?.vendor ?? null,
+    receipt_date: details?.receipt_date ?? null,
+    total: details?.total ?? null,
+    currency: details?.currency ?? null,
+    sales_tax: null,
+    description: details?.description ?? null,
+    category_hint: null,
+    unclear: '[]',
+    scan_status: details?.scan_status ?? 'none',
+    created_at: input.addedAt ?? now,
+    updated_at: now,
+    deleted_at: null,
+  }
 }
 
 export async function getReceipt(db: Database, id: string): Promise<ReceiptRow | null> {
@@ -121,28 +147,13 @@ export async function createReceipt(
   await db.transaction(async (tx) => {
     if (await getReceipt(tx, input.id)) return
     const linked = input.expenseKey !== null && (await hasLiveExpense(tx, userId, input.expenseKey))
-    const now = new Date().toISOString()
-    const { details } = input
+    const expenseKey = linked ? input.expenseKey : null
+    const row = newReceiptRow({ ...input, expenseKey }, new Date().toISOString())
+    const columns = Object.keys(row)
     await tx.execute(
-      `INSERT INTO receipts (
-         id, expense_key, content_type, byte_size, vendor, receipt_date, total, currency,
-         scan_status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        input.id,
-        linked ? input.expenseKey : null,
-        input.contentType,
-        input.byteSize,
-        details?.vendor ?? null,
-        details?.receipt_date ?? null,
-        details?.total ?? null,
-        details?.currency ?? null,
-        details?.scan_status ?? 'none',
-        input.addedAt ?? now,
-        now,
-      ],
+      `INSERT INTO receipts (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      Object.values(row),
     )
-    const row = (await getReceipt(tx, input.id))!
     await logSyncEntry(tx, userId, 'receipts', row.id, 'create', { ...row })
     created = true
   })

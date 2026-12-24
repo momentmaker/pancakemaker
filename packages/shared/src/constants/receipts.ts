@@ -36,4 +36,6 @@ export interface ReceiptsConfig {
   scanning: boolean
   limits: { scansPerMonth: number; storageBytes: number; fileBytes: number }
   usage: { scansThisMonth: number; storageBytes: number }
+  // Missing in a config that a device saved before there was one.
+  inboxAddress?: string | null
 }

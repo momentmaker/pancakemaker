@@ -3,9 +3,9 @@ import type { ReceiptLimits } from './receipt-files.js'
 const SITE = 'site'
 
 const month = (now: Date): string => now.toISOString().slice(0, 7)
-const day = (now: Date): string => now.toISOString().slice(0, 10)
+export const day = (now: Date): string => now.toISOString().slice(0, 10)
 
-async function take(
+export async function take(
   db: D1Database,
   scope: string,
   period: string,

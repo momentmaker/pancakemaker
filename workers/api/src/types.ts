@@ -18,6 +18,9 @@ export type Bindings = {
   OAUTH_KV?: KVNamespace
   AI_LEDGER?: DurableObjectNamespace<AiLedger>
   API_URL?: string
+  IMAGES?: ImagesBinding
+  BROWSER?: BrowserRun
+  INBOX_ADDRESS?: string
 }
 
 export type Variables = {

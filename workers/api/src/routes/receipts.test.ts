@@ -169,6 +169,16 @@ describe('receipt files', () => {
     expect((await upload('not-a-uuid', JPEG)).status).toBe(400)
   })
 
+  it.each([
+    ['receipts@example.com', 'receipts@example.com'],
+    ['', null],
+    [undefined, null],
+  ])('gives the address for emailed receipts when it’s %j', async (address, expected) => {
+    env.INBOX_ADDRESS = address
+
+    expect((await config()).inboxAddress).toBe(expected)
+  })
+
   it('needs a sign-in', async () => {
     expect((await app.request('/receipts/config', {}, env)).status).toBe(401)
   })
