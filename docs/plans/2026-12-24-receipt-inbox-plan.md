@@ -736,9 +736,13 @@ Each numbered step needs the owner's OK at that time. Nothing shows in the app y
 | Photos app → Share → Mail, with the phone's usual signature | The photo, the right way up              |
 | Files app → Share → Mail                                    | The file                                 |
 | One email to both addresses                                 | One receipt, after a while without error |
+| A photo dragged into the text in Mail on a Mac              | The photo                                |
+| A screenshot pasted into the text in Gmail, next to a PDF   | Both                                     |
+| One from an address on a subdomain, if there is one         | The receipt                              |
+| One with a From address on another domain than the sender's | Nothing                                  |
 | One from an address without an account                      | Nothing, `no_account` in the log         |
 
-If a phone's JPEG photo arrives as an email with the photo in it, add a rule with a test first: a picture that is part of the layout but as large as a photo is a receipt.
+Also check with the first email what Cloudflare's result header looks like. The sender check needs a DMARC result that names the domain of the From address. If the real header has none, every email is dropped as `not_proven`, and the check has to change before going on.
 
 To stop it at any time, switch off the two rules.
 

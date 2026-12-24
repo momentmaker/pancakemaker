@@ -1,11 +1,32 @@
-import { describe, expect, it } from 'vitest'
-import { preparePicture } from './prepare-picture.js'
-import { createTestImages, testPicture, type TestPictureSize } from './test-media.js'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createTestD1 } from '../test-d1.js'
+import type { Bindings } from '../types.js'
+import { isPhoto, preparePicture, type PreparedPicture } from './prepare-picture.js'
+import type { InboxBindings } from './setup.js'
+import {
+  createTestImages,
+  testPicture,
+  type TestImages,
+  type TestPictureSize,
+} from './test-media.js'
 
 const KB = 1024
+const NOW = new Date('2026-12-24T10:00:00Z')
+const TOMORROW = new Date('2026-12-25T00:00:00Z')
+
+let images: TestImages
+let env: InboxBindings
+
+beforeEach(() => {
+  images = createTestImages()
+  env = { DB: createTestD1().db, IMAGES: images.images } as Bindings as InboxBindings
+})
+
+const prepare = (picture: Uint8Array, userId = 'user-1', now = NOW): Promise<PreparedPicture> =>
+  preparePicture(env, userId, picture, now)
 
 const sizeAfter = async (size: TestPictureSize): Promise<unknown> => {
-  const result = await preparePicture(createTestImages().images, testPicture('heic', size))
+  const result = await prepare(testPicture('heic', size))
   return typeof result === 'string' ? result : result.byteLength
 }
 
@@ -35,11 +56,9 @@ describe('preparePicture', () => {
   })
 
   it('asks for a JPEG of at most 2,000 pixels a side on white, and never a larger one', async () => {
-    const { images, conversions } = createTestImages()
+    await prepare(testPicture('png'))
 
-    await preparePicture(images, testPicture('png'))
-
-    expect(conversions).toEqual([
+    expect(images.conversions).toEqual([
       {
         transform: { width: 2000, height: 2000, fit: 'scale-down' },
         output: { format: 'image/jpeg', quality: 80, background: '#ffffff' },
@@ -53,20 +72,79 @@ describe('preparePicture', () => {
   it.each(steps.flatMap((step) => FILE_ERRORS.map((code) => [step, code] as const)))(
     'says that a file is unreadable after the %s error %i',
     async (step, code) => {
-      const { images, failNext } = createTestImages()
-      failNext(step, code)
+      images.failNext(step, code)
 
-      expect(await preparePicture(images, testPicture('jpeg'))).toBe('unreadable')
+      expect(await prepare(testPicture('jpeg'))).toBe('unreadable')
     },
   )
 
   it.each(steps.flatMap((step) => [9422, undefined].map((code) => [step, code] as const)))(
     'leaves it to another try after the %s error %s',
     async (step, code) => {
-      const { images, failNext } = createTestImages()
-      failNext(step, code)
+      images.failNext(step, code)
 
-      await expect(preparePicture(images, testPicture('jpeg'))).rejects.toThrow('IMAGES_ERROR')
+      await expect(prepare(testPicture('jpeg'))).rejects.toThrow('IMAGES_ERROR')
     },
   )
+
+  describe('after 100 pictures of one person in a day', () => {
+    beforeEach(async () => {
+      for (let i = 0; i < 100; i++) await prepare(testPicture('jpeg'))
+    })
+
+    it('leaves the next one to another try, without converting it', async () => {
+      await expect(prepare(testPicture('jpeg'))).rejects.toThrow('today’s pictures are used up')
+      expect(images.conversions).toHaveLength(100)
+    })
+
+    it('still converts those of others', async () => {
+      await expect(prepare(testPicture('jpeg'), 'user-2')).resolves.toBeInstanceOf(ArrayBuffer)
+    })
+
+    it('converts the person’s again the next day', async () => {
+      await expect(prepare(testPicture('jpeg'), 'user-1', TOMORROW)).resolves.toBeInstanceOf(
+        ArrayBuffer,
+      )
+    })
+  })
+
+  it('doesn’t count logos', async () => {
+    for (let i = 0; i < 100; i++) await prepare(testPicture('png', { width: 16, height: 16 }))
+
+    await expect(prepare(testPicture('jpeg'))).resolves.toBeInstanceOf(ArrayBuffer)
+  })
+})
+
+describe('isPhoto', () => {
+  const check = (width: number, height: number): Promise<boolean> =>
+    isPhoto(images.images, testPicture('jpeg', { width, height }))
+
+  it.each([
+    [640, 480],
+    [480, 640],
+    [3024, 4032],
+  ])('is true for %i by %i pixels', async (width, height) => {
+    expect(await check(width, height)).toBe(true)
+  })
+
+  it.each([
+    [1200, 300],
+    [600, 600],
+    [640, 479],
+    [16, 16],
+  ])('is false for a logo or banner of %i by %i pixels', async (width, height) => {
+    expect(await check(width, height)).toBe(false)
+  })
+
+  it('is false for a picture that can’t be read', async () => {
+    images.failNext('info', 9412)
+
+    expect(await check(3024, 4032)).toBe(false)
+  })
+
+  it('leaves it to another try after an error of Images', async () => {
+    images.failNext('info')
+
+    await expect(check(3024, 4032)).rejects.toThrow('IMAGES_ERROR')
+  })
 })

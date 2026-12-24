@@ -21,7 +21,11 @@ beforeEach(() => {
 })
 
 const find = async (content: TestPart, id = 'email-1'): Promise<Found> =>
-  findReceipts(inbox.env, await PostalMime.parse(rawEmail(HEADERS, content)), id, NOW)
+  findReceipts(
+    inbox.env,
+    { id, userId: 'user-1', email: await PostalMime.parse(rawEmail(HEADERS, content)) },
+    NOW,
+  )
 
 const namesIn = async (content: TestPart): Promise<string[]> =>
   (await find(content)).receipts.map(({ name, contentType }) => `${name}: ${contentType}`)
@@ -83,6 +87,101 @@ describe('the receipts in an email', () => {
   })
 })
 
+describe('the pictures in the text of an email', () => {
+  const LOGO = { width: 512, height: 512 }
+  const BANNER = { width: 1200, height: 300 }
+
+  const shown = (name: string, picture: Uint8Array): TestPart =>
+    inline(name, 'image/any', picture, `Content-ID: <${name}@x>`)
+
+  /** An email with this text, and the pictures in it. */
+  const withText = (text: string, ...pictures: [string, Uint8Array][]): TestPart =>
+    group(
+      'related',
+      html(text + pictures.map(([name]) => `<img src="cid:${name}@x" alt="${name}">`).join('')),
+      ...pictures.map(([name, picture]) => shown(name, picture)),
+    )
+
+  const photoOf = (width: number): Uint8Array => testPicture('jpeg', { width })
+
+  it('are receipts when they’re as large as photos', async () => {
+    const content = withText(
+      'Sent from my iPhone',
+      ['1.jpeg', photoOf(1001)],
+      ['2.jpeg', photoOf(1002)],
+    )
+
+    expect(await namesIn(content)).toEqual(['1.jpeg: image/jpeg', '2.jpeg: image/jpeg'])
+  })
+
+  it('are receipts next to a PDF', async () => {
+    const pdf = attached('bill.pdf', 'application/pdf', testPdf())
+    const content = group(
+      'mixed',
+      withText('Two bills', ['screenshot.png', testPicture('png')]),
+      pdf,
+    )
+
+    expect(await namesIn(content)).toEqual([
+      'bill.pdf: application/pdf',
+      'screenshot.png: image/jpeg',
+    ])
+  })
+
+  it('are receipts next to a HEIC photo', async () => {
+    const content = withText('', ['1.heic', testPicture('heic')], ['2.jpeg', photoOf(1002)])
+
+    expect(await namesIn(content)).toEqual(['1.heic: image/jpeg', '2.jpeg: image/jpeg'])
+  })
+
+  it('count once if they’re attached too', async () => {
+    const again = attached('1.jpeg', 'image/jpeg', photoOf(1001))
+
+    expect(await namesIn(group('mixed', withText('', ['1.jpeg', photoOf(1001)]), again))).toEqual([
+      '1.jpeg: image/jpeg',
+    ])
+  })
+
+  it('aren’t receipts when they’re logos, banners or animations', async () => {
+    const pdf = attached('bill.pdf', 'application/pdf', testPdf())
+    const layout = withText(
+      'Your bill',
+      ['logo.png', testPicture('png', LOGO)],
+      ['banner.jpeg', testPicture('jpeg', BANNER)],
+      ['fun.gif', testPicture('gif')],
+    )
+
+    expect(await find(group('mixed', layout, pdf))).toMatchObject({
+      receipts: [{ name: 'bill.pdf' }],
+      notSaved: [],
+    })
+  })
+
+  it('leave the email a receipt too if its text has a number', async () => {
+    const content = withText('Total 95.00', ['hotel.jpeg', testPicture('jpeg')])
+
+    expect(await namesIn(content)).toEqual([
+      'hotel.jpeg: image/jpeg',
+      'The email itself: application/pdf',
+    ])
+  })
+
+  it('aren’t in the PDF of the email as well', async () => {
+    await find(withText('Total 95.00', ['hotel.jpeg', testPicture('jpeg')]))
+
+    expect(inbox.browser.prints[0]).toMatchObject({
+      html: expect.not.stringContaining('data:image'),
+    })
+  })
+
+  it('are named when there are more than 20 receipts', async () => {
+    const photos = Array.from({ length: 20 }, (_, i) => photo(i))
+    const content = group('mixed', withText('', ['late.jpeg', photoOf(999)]), ...photos)
+
+    expect((await find(content)).notSaved).toEqual([{ name: 'late.jpeg', problem: 'too_many' }])
+  })
+})
+
 describe('an email that is the receipt', () => {
   it('is printed when it has only text', async () => {
     const { receipts } = await find(html('<p>Total 5.00</p>'))
@@ -107,7 +206,8 @@ describe('an email that is the receipt', () => {
   })
 
   it('is printed with the pictures of its layout', async () => {
-    const picture = inline('a.png', 'image/png', testPicture('png'), 'Content-ID: <a@x>')
+    const small = testPicture('png', { width: 600, height: 200 })
+    const picture = inline('a.png', 'image/png', small, 'Content-ID: <a@x>')
     await find(group('related', html('<img src="cid:a@x">'), picture))
 
     expect(inbox.browser.prints[0]).toMatchObject({

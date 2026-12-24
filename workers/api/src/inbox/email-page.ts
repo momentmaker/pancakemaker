@@ -21,11 +21,16 @@ const STYLE = `
   img { max-width: 100%; }
   iframe, object, embed, video, audio { display: none; }`
 
-function hasText(html: string): boolean {
-  const text = html
+const visibleText = (html: string): string =>
+  html
     .replace(/<(style|script|title)\b[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->|<[^>]*>/gi, ' ')
     .replace(/&(?:nbsp|zwnj|zwj|shy|#\d+|#x[\da-f]+);/gi, ' ')
-  return /[\p{L}\p{N}]/u.test(text)
+
+const hasText = (html: string): boolean => /[\p{L}\p{N}]/u.test(visibleText(html))
+
+/** Whether a person would see a number in it. A receipt always has one. */
+export function hasNumber(html: string): boolean {
+  return /\p{N}/u.test(visibleText(html))
 }
 
 function withPictures(html: string, layout: LayoutPicture[]): string {

@@ -9,6 +9,7 @@ export interface EmailFile {
 }
 
 export interface LayoutPicture {
+  name: string
   /** Without the angle brackets. */
   contentId: string
   type: string
@@ -70,14 +71,15 @@ export function emailFiles(email: Email): { files: EmailFile[]; layout: LayoutPi
   for (const attachment of email.attachments) {
     const bytes = bytesOf(attachment)
     const type = typeOf(bytes)
+    const name = attachment.filename || NO_NAME
     const contentId = attachment.contentId?.replace(/^<|>$/g, '')
     // The browser that makes the PDF can't show HEIC, so such a photo is a file.
     if (contentId && shown.has(contentId) && type?.startsWith('image/') && type !== HEIC) {
-      layout.push({ contentId, type, bytes })
+      layout.push({ name, contentId, type, bytes })
       continue
     }
     const kind = kindOf(type, attachment)
-    if (kind) files.push({ name: attachment.filename || NO_NAME, kind, bytes })
+    if (kind) files.push({ name, kind, bytes })
   }
   return { files, layout }
 }

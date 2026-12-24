@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { emailPage, type EmailText } from './email-page.js'
+import { emailPage, hasNumber, type EmailText } from './email-page.js'
 
 const page = (email: Partial<EmailText>): string | null =>
   emailPage({ from: '', date: '', subject: '', html: '', text: '', layout: [], ...email })
 
 const picture = (contentId: string, size = 3): EmailText['layout'][number] => ({
+  name: 'a.png',
   contentId,
   type: 'image/png',
   bytes: new Uint8Array(size),
@@ -93,5 +94,20 @@ describe('an email with nothing to show', () => {
     ['only a subject', { subject: 'Receipt' }],
   ])('has no page with %s', (_, email) => {
     expect(page(email)).toBeNull()
+  })
+})
+
+describe('hasNumber', () => {
+  it.each(['<p>Total 5.00</p>', '<td>¥1,200</td>', '<p>٣٫٥٠</p>'])('finds one in %s', (html) => {
+    expect(hasNumber(html)).toBe(true)
+  })
+
+  it.each([
+    '',
+    'Sent from my iPhone',
+    '<h1 style="margin:0"><img src="cid:1@x" alt="IMG_1.jpeg"></h1>',
+    '<style>p { margin: 0 }</style><!-- 5.00 --><p>Hi&#8203;</p>',
+  ])('finds none in %j', (html) => {
+    expect(hasNumber(html)).toBe(false)
   })
 })

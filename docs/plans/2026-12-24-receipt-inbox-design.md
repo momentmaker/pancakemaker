@@ -53,6 +53,7 @@ The rules for reading Cloudflare's result:
 - Only the first `Authentication-Results` header counts, and only if it is from `mx.cloudflare.net`. The sender could have written any other.
 - It is read from the original message, because the Worker's `headers.get` joins all of them into one.
 - A missing or unclear result counts as not proven.
+- The result has to name the domain of the From address.
 - An email needs exactly one From address.
 
 On 2026-12-24, Gmail, iCloud, Outlook, Yahoo, Fastmail and Proton all published the DMARC record this needs. A person with their own domain may have to add one. Settings says so, because such emails are dropped without an answer.
@@ -62,9 +63,10 @@ On 2026-12-24, Gmail, iCloud, Outlook, Yahoo, Fastmail and Proton all published 
 In order:
 
 1. **Every attached PDF and picture.** The type comes from the file's content, not its name. JPEG, PNG, WebP and HEIC pictures work.
-2. **The email itself,** only if step 1 found nothing.
+2. **Every picture in the text of the email that is as large as a photo:** at least 640 by 480 pixels, either way up. Some mail programs put photos and screenshots there instead of attaching them.
+3. **The email itself,** only if step 1 found nothing. If step 2 found something, the text also needs a number in it, as every receipt has. So a hotel's bill with a large picture is saved, and "Sent from my iPhone" isn't.
 
-Pictures inside the layout of an email, such as logos, belong to the email and aren't receipts. If the email is saved as a PDF, they are in it. A HEIC picture is always a receipt of its own, because it's a photo and the browser that makes the PDF can't show it. An attached picture smaller than 300 by 300 pixels is skipped too, because it's probably a logo from a signature. A long, narrow receipt isn't.
+Smaller pictures and animations in the text, such as logos, belong to the email and aren't receipts. If the email is saved as a PDF, they are in it. A HEIC picture is always a receipt of its own, because it's a photo and the browser that makes the PDF can't show it. An attached picture smaller than 300 by 300 pixels is skipped too, because it's probably a logo from a signature. A long, narrow receipt isn't.
 
 Other files, such as calendar entries or Word files, are ignored.
 
@@ -105,20 +107,22 @@ A connected AI sees emailed receipts in the tray and can put them on expenses, a
 | One email                          | 25 MB, set by Cloudflare                                     |
 | Files from one email               | 20                                                           |
 | Emails from one person             | 50 in 24 hours                                               |
+| Pictures from one person           | 100 a day                                                    |
+| Emails made into PDFs, one person  | 50 tries a day                                               |
 | Emails made into PDFs, all persons | 300 tries a day, about the paid plan's 10 free hours a month |
 | Storage                            | The person's normal limit                                    |
 
 ## When something fails
 
-| What                                                    | What happens                                                                  |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| No file and no text                                     | Reply: no receipt found                                                       |
-| Some files are too large, unreadable or more than 20    | The others are saved. Reply: which ones weren't, and why                      |
-| Storage is full                                         | Reply: what wasn't saved                                                      |
-| Over 50 emails in 24 hours                              | One reply that this and later ones aren't saved until the next day            |
-| Storing or making the PDF fails, or the 300 are used up | The email is refused for now. The sender's mail service tries again by itself |
-| It still fails after the mail service gives up          | That service tells the person that the email wasn't delivered                 |
-| An email over 25 MB                                     | Cloudflare refuses it, and the sender's mail service says so                  |
+| What                                                                              | What happens                                                                  |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| No file and no text                                                               | Reply: no receipt found                                                       |
+| Some files are too large, unreadable or more than 20                              | The others are saved. Reply: which ones weren't, and why                      |
+| Storage is full                                                                   | Reply: what wasn't saved                                                      |
+| Over 50 emails in 24 hours                                                        | One reply that this and later ones aren't saved until the next day            |
+| Storing or making the PDF fails, or a daily limit for pictures or PDFs is reached | The email is refused for now. The sender's mail service tries again by itself |
+| It still fails after the mail service gives up                                    | That service tells the person that the email wasn't delivered                 |
+| An email over 25 MB                                                               | Cloudflare refuses it, and the sender's mail service says so                  |
 
 Replies are short and go through the service that sends sign-in codes, from the same `noreply@` address, and only to the address of the account. Automatic emails, such as out-of-office notes, never get one. If a reply can't be sent, the receipts that were saved stay saved.
 

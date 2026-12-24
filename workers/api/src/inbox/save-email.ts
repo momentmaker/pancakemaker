@@ -1,18 +1,11 @@
 import { derivedId } from '@pancakemaker/ledger/derived-id'
 import { newReceiptRow } from '@pancakemaker/ledger/receipts'
-import type { Email } from 'postal-mime'
 import { storeReceiptFile } from '../lib/receipt-store.js'
 import { appendToLog, type LogEntry } from '../lib/sync-log.js'
 import { subjectText } from './email-content.js'
-import { findReceipts, type FoundReceipt, type NotSaved } from './find-receipts.js'
+import { findReceipts, type FoundReceipt, type InboxEmail, type NotSaved } from './find-receipts.js'
 import { finishEmail, giveUpEmail } from './inbox-record.js'
 import type { InboxBindings } from './setup.js'
-
-export interface InboxEmail {
-  id: string
-  userId: string
-  email: Email
-}
 
 export interface Saved {
   saved: number
@@ -73,12 +66,13 @@ async function cleanUp(
 /** Saves every receipt that it can. After an error, another try starts over. "now" is its start. */
 export async function saveEmail(
   env: InboxBindings,
-  { id, userId, email }: InboxEmail,
+  inboxEmail: InboxEmail,
   now: Date,
 ): Promise<Saved> {
+  const { id, userId, email } = inboxEmail
   let receipts: FoundReceipt[] = []
   try {
-    const found = await findReceipts(env, email, id, now)
+    const found = await findReceipts(env, inboxEmail, now)
     receipts = found.receipts
     const notSaved = [...found.notSaved]
     const saved: FoundReceipt[] = []

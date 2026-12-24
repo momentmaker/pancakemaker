@@ -32,7 +32,9 @@ const filesOf = async (content: TestPart): Promise<string[]> =>
   emailFiles(await parse(content)).files.map(({ kind, name }) => `${kind}: ${name}`)
 
 const layoutOf = async (content: TestPart): Promise<string[]> =>
-  emailFiles(await parse(content)).layout.map(({ contentId, type }) => `${type}: ${contentId}`)
+  emailFiles(await parse(content)).layout.map(
+    ({ name, contentId, type }) => `${name}: ${type}: ${contentId}`,
+  )
 
 describe('the files of an email', () => {
   it('has the PDF of a forwarded email', async () => {
@@ -114,7 +116,10 @@ describe('the pictures of the layout', () => {
   )
 
   it('are the ones that the HTML shows', async () => {
-    expect(await layoutOf(two)).toEqual(['image/jpeg: one@x', 'image/gif: two@x'])
+    expect(await layoutOf(two)).toEqual([
+      'one.jpeg: image/jpeg: one@x',
+      'two.gif: image/gif: two@x',
+    ])
   })
 
   it('aren’t files', async () => {

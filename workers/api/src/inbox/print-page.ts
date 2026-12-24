@@ -4,10 +4,20 @@ import type { InboxBindings } from './setup.js'
 
 const SCOPE = 'inbox-pdfs'
 const PDFS_PER_DAY = 300
+const PDFS_PER_PERSON = 50
 
 /** Counts failed tries too, so that an email that can’t be printed doesn’t use up the browser. */
-export async function printPage(env: InboxBindings, html: string, now: Date): Promise<ArrayBuffer> {
-  if (!(await take(env.DB, SCOPE, day(now), PDFS_PER_DAY))) {
+export async function printPage(
+  env: InboxBindings,
+  userId: string,
+  html: string,
+  now: Date,
+): Promise<ArrayBuffer> {
+  const today = day(now)
+  const isAllowed =
+    (await take(env.DB, `${SCOPE}:${userId}`, today, PDFS_PER_PERSON)) &&
+    (await take(env.DB, SCOPE, today, PDFS_PER_DAY))
+  if (!isAllowed) {
     throw new Error('Inbox: today’s PDFs are used up')
   }
   const answer = await env.BROWSER.quickAction('pdf', {
