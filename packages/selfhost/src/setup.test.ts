@@ -320,10 +320,18 @@ describe('runSetup', () => {
     expect(memory.files.state?.databaseId).toBe('uuid-pancakemaker')
   })
 
-  it('requires Node 22', async () => {
+  it.each(['v20.19.0', 'v22.11.0'])('refuses Node %s', async (nodeVersion) => {
+    // #given / #when / #then
     await expect(
-      runSetup(makeDeps(new FakeWrangler(), undefined, { nodeVersion: 'v20.11.0' }), FIRST_RUN),
-    ).rejects.toThrow('Node 22')
+      runSetup(makeDeps(new FakeWrangler(), undefined, { nodeVersion }), FIRST_RUN),
+    ).rejects.toThrow('Node 22.12')
+  })
+
+  it.each(['v22.12.0', 'v24.0.0'])('accepts Node %s', async (nodeVersion) => {
+    // #given / #when / #then
+    await expect(
+      runSetup(makeDeps(new FakeWrangler(), undefined, { nodeVersion }), FIRST_RUN),
+    ).resolves.toBeDefined()
   })
 
   it('creates the sign-in link on the run that finishes a failed first install', async () => {

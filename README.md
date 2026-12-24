@@ -46,7 +46,7 @@ read SELF_HOSTING.md, and follow its "For AI agents" section.
 Ask me before installing anything or creating anything that costs money.
 ```
 
-**Or run three commands.** You need git, Node 22 and a free Cloudflare account.
+**Or run three commands.** You need git, Node 22.12 or later and a free Cloudflare account.
 
 ```bash
 git clone https://github.com/momentmaker/pancakemaker.git
@@ -71,7 +71,7 @@ Setup logs you in to Cloudflare in your browser, creates everything and prints a
 
 ### Prerequisites
 
-- Node.js 22, the version used in CI
+- Node.js 22.12 or later. CI uses Node 22
 - npm 10 or later
 
 ### Get started

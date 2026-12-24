@@ -13,7 +13,7 @@ import {
 } from './state.js'
 import type { CloudflareAccount, Wrangler } from './wrangler.js'
 
-const REQUIRED_NODE_MAJOR = 22
+const REQUIRED_NODE = { major: 22, minor: 12 }
 const HEALTH_ATTEMPTS = 12
 const HEALTH_DELAY_MS = 5_000
 const LIST_ATTEMPTS = 12
@@ -68,10 +68,13 @@ interface SetupAnswers {
 }
 
 function requireNodeVersion(version: string): void {
-  const major = Number(version.replace(/^v/, '').split('.')[0])
-  if (!(major >= REQUIRED_NODE_MAJOR)) {
+  const [major, minor] = version.replace(/^v/, '').split('.').map(Number)
+  const isEnough =
+    major > REQUIRED_NODE.major || (major === REQUIRED_NODE.major && minor >= REQUIRED_NODE.minor)
+  if (!isEnough) {
+    const required = `${REQUIRED_NODE.major}.${REQUIRED_NODE.minor}`
     throw new CliError(
-      `Pancakemaker needs Node ${REQUIRED_NODE_MAJOR} or later, and this is Node ${version}. Install Node ${REQUIRED_NODE_MAJOR}, then run setup again.`,
+      `Pancakemaker needs Node ${required} or later, and this is Node ${version}. Install a newer Node, then run setup again.`,
     )
   }
 }
