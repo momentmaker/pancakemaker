@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.16.2] - 2026-12-24
+
+### Fixed
+
+- `npm run setup`, `npm run doctor` and `npm run sign-in-link` work again for self-hosted copies. In 1.16.1 they stopped with "Couldn't find wrangler".
+- The web app is published again with each release. 1.16.1 only reached the server, but it changed nothing in the app.
+
 ## [1.16.1] - 2026-12-24
 
 ### Changed
