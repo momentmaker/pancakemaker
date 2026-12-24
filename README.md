@@ -17,6 +17,7 @@ The demo has seven sample personas. Choose **Chaos Goblin** or **Gym Bro** and s
 - **Expense details and Undo.** Open an expense from a ledger, the dashboard, a Lens, or Monthly Review. Edit or move it, duplicate it for today, or remove it with Undo.
 - **Recurring expenses and renewals.** Set up monthly or annual charges. **Upcoming** shows renewal dates and price changes. Remove a single charge or stop the series from that charge forward.
 - **Receipts.** Add a photo, image or PDF of a receipt, then save it as an expense or attach it to one you already have. No expense is added until you confirm it. Receipts need cloud sync. Automatic reading, which fills in the form for you to check, is off until you turn it on, because it sends receipt files to Anthropic.
+- **Receipts by email.** Forward a receipt to `receipts@pancakemaker.com` from the address you sign in with, or share a photo or file through your phone's Mail app. It waits in **Receipts to review** until you confirm it. Self-hosted copies don't have this.
 - **Connect your own AI.** Let an AI app such as Claude answer questions about your expenses and, if you allow it, add or change them and attach receipts. You can see and undo what it did in **AI activity**, and disconnect it at any time. It needs cloud sync, and the company that runs the AI can see what it reads. [How to connect an AI app](apps/web/public/ai-guide.md#connect-an-ai-app).
 
 ### Understand what you spent

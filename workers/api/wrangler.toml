@@ -8,6 +8,7 @@ ENVIRONMENT = "production"
 APP_URL = "https://pancakemaker.com"
 API_URL = "https://api.pancakemaker.com"
 EMAIL_FROM = "pancakemaker <noreply@pancakemaker.com>"
+INBOX_ADDRESS = "receipts@pancakemaker.com"
 
 [[routes]]
 pattern = "api.pancakemaker.com"
