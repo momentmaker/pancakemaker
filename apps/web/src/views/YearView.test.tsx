@@ -1,4 +1,4 @@
-import { screen, cleanup, fireEvent } from '@testing-library/react'
+import { screen, cleanup, fireEvent, within } from '@testing-library/react'
 import { Routes, Route } from 'react-router-dom'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { renderWithProviders, setupTestDb, getTestDb } from '../test-utils.js'
@@ -157,6 +157,21 @@ describe('YearView', () => {
       renderYear('2025')
       await screen.findByText('+50% vs 2024')
       expect(screen.queryByText(/was first logged/)).toBeNull()
+    })
+
+    it('shows what changed, only for a route that is compared', async () => {
+      await spendEachMonth('2025', 3)
+      renderYear('2025')
+      const changes = (await screen.findByRole('heading', { name: 'What changed' })).parentElement!
+      expect(within(changes).getAllByRole('group')).toHaveLength(1)
+      expect(within(changes).getAllByText('+$5.00').length).toBeGreaterThan(0)
+    })
+
+    it('shows no changes when nothing can be compared', async () => {
+      await spendEachMonth('2023', 12)
+      renderYear('2025?scope=business')
+      await screen.findByText('No expenses logged for this year.')
+      expect(screen.queryByText('What changed')).toBeNull()
     })
 
     it('shows the other year next to each month', async () => {

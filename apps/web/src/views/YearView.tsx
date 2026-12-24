@@ -8,6 +8,7 @@ import { EmptyState } from '../components/EmptyState'
 import { PeriodPicker } from '../components/PeriodPicker'
 import { ReportFrame, ReportSummary } from '../components/ReportFrame'
 import { UnconvertedNote } from '../components/UnconvertedNote'
+import { YearChanges } from '../components/YearChanges'
 import { percentText, YearComparisonNotes } from '../components/YearComparisonNotes'
 import { useDatabase } from '../db/DatabaseContext'
 import {
@@ -362,6 +363,14 @@ export function YearView() {
                   </Link>
                 </div>
               </Card>
+              {stats.comparison && compareYear && stats.comparison.compared.length > 0 && (
+                <YearChanges
+                  key={`${viewKey}/${compareYear}`}
+                  changes={stats.comparison.categories}
+                  years={{ earlier: compareYear, later: year }}
+                  currency={baseCurrency}
+                />
+              )}
               <ActivityCalendar
                 month={month}
                 throughDate={cutoff}
