@@ -10,7 +10,12 @@ import { expenseOccurrenceKey } from '@pancakemaker/ledger/expense-key'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import { tagExpense } from '@pancakemaker/ledger/lenses'
 import { createCategory, logSyncEntry, type ExpenseRow } from '@pancakemaker/ledger/queries'
-import { createReceipt, getExpenseReceipts, getReceipt } from '@pancakemaker/ledger/receipts'
+import {
+  createReceipt,
+  getExpenseReceipts,
+  getReceipt,
+  getUnlinkedReceipts,
+} from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createBackup, restoreBackup } from '../db/backup.js'
@@ -536,10 +541,7 @@ describe('a series stopped on one device while another one changes it', () => {
 
       // #then
       for (const device of [laptop, phone, await signedInDevice()]) {
-        expect(await getReceipt(device.db, id)).toMatchObject({
-          expense_key: null,
-          deleted_at: null,
-        })
+        expect((await getUnlinkedReceipts(device.db)).map((receipt) => receipt.id)).toEqual([id])
       }
     },
   )
@@ -692,6 +694,7 @@ describe('a charge past the end of a stopped series', () => {
     // #then
     expect(await liveCharges(laptop)).toHaveLength(3)
     expect((await getReceipt(laptop.db, receipt))?.expense_key).not.toBeNull()
+    expect(await getUnlinkedReceipts(laptop.db)).toEqual([])
   })
 
   it.each(['laptop', 'phone'])(

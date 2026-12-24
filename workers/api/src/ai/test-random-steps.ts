@@ -22,7 +22,7 @@ import {
   logSyncEntry,
   updateCategory,
 } from '@pancakemaker/ledger/queries'
-import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
+import { changeReceipt, createReceipt, getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import type { AiLedger } from './ai-ledger.js'
 import type { EditOptions, EditResult } from './edits.js'
@@ -219,6 +219,33 @@ const detach: Action = async (device, random, devices) => {
   }
 }
 
+// Any expense, also a charge, by itself or with its category or panel.
+const removeUnderReceipt: Action = async (device, random, { all }) => {
+  const other = all.find((another) => another !== device)!
+  const live = (db: Database): Promise<{ id: string; category_id: string; panel_id: string }[]> =>
+    db.query(
+      `SELECT id, category_id, panel_id FROM expenses WHERE deleted_at IS NULL
+       ORDER BY updated_at DESC, id`,
+    )
+  const there = new Set((await live(other.db)).map(({ id }) => id))
+  const onBoth = (await live(device.db)).filter(({ id }) => there.has(id))
+  if (onBoth.length === 0) return null
+  const { id, category_id, panel_id } = random.pick(newestOrAll(random, onBoth))
+  const expense = (await getEditableExpense(device.db, device.userId, id))!
+  const { text } = await attachTo(expense, other)
+  const meanwhile = `while the ${other.name} ${text}`
+  if (random.isOneIn(2)) {
+    const { undo } = await removeExpense(device.db, device.userId, expense)
+    return { text: `deletes ${short(id)} ${meanwhile}`, undo }
+  }
+  const [table, groupId] = random.pick<[GroupTable, string]>([
+    ['categories', category_id],
+    ['panels', panel_id],
+  ])
+  const done = await deleteOne(device, random, table, groupId)
+  return { text: `${done?.text ?? 'does nothing'} ${meanwhile}` }
+}
+
 // Also one that the AI removed, when its expense is still there.
 const bringBack: Action = async ({ db, userId }, random) => {
   const removed = await db.query<{ id: string }>(
@@ -248,13 +275,13 @@ const photograph: Action = async ({ db, userId }) => {
 }
 
 const attachFromTray = onExpense(async (expense, { db, userId }, random) => {
-  const tray = await receiptsOf(db, 'expense_key IS NULL')
+  const tray = await getUnlinkedReceipts(db)
   if (tray.length === 0) return null
-  const { id } = random.pick(tray)
+  const { id, expense_key } = random.pick(tray)
   await changeReceipt(db, userId, id, { expense_key: expenseOccurrenceKey(expense) })
   return {
     text: `attaches ${short(id)} from the tray to ${short(expense.id)}`,
-    undo: () => changeReceipt(db, userId, id, { expense_key: null }),
+    undo: () => changeReceipt(db, userId, id, { expense_key }),
   }
 })
 
@@ -295,12 +322,23 @@ const rename: Action = async ({ db, userId }, random) => {
   return { text: `changes ${short(id)} to ${JSON.stringify(values)}` }
 }
 
-const removeGroup: Action = async ({ db, userId }, random) => {
+const removeGroup: Action = async (device, random) => {
+  const { db } = device
   const table = categoriesOrPanels(random)
   const groupsOf = table === 'panels' ? allPanelsOf : categoriesOf
   const withCharges = await groupsWithCharges(db, table)
   const isOfSeries = withCharges.length > 0 && random.isOneIn(2)
   const { id } = random.pick(isOfSeries ? withCharges : await groupsOf(db))
+  return deleteOne(device, random, table, id)
+}
+
+async function deleteOne(
+  { db, userId }: PersonDevice,
+  random: Random,
+  table: GroupTable,
+  id: string,
+): Promise<Done> {
+  const groupsOf = table === 'panels' ? allPanelsOf : categoriesOf
   const [group] = await db.query<Group & { is_default?: number }>(
     `SELECT * FROM ${table} WHERE id = ?`,
     [id],
@@ -351,6 +389,7 @@ const PERSON_ACTIONS: [weight: number, action: Action][] = [
   [3, remove],
   [1, attach],
   [4, removeWhileAttaching],
+  [3, removeUnderReceipt],
   [4, detach],
   [3, bringBack],
   [2, photograph],

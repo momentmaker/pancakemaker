@@ -372,19 +372,18 @@ describe('receipts', () => {
       return key
     }
 
-    it('moves a receipt on a removed charge to the tray and queues it for sync', async () => {
+    it('shows a receipt on a removed charge in the tray, with nothing to sync', async () => {
       // #given
       const { db } = getTestDb()
       await seriesEndedOn('2026-02-01', '2026-03-01')
+      const unsynced = await getUnsyncedEntries(db)
 
       // #when
       await generateRecurringExpenses(db, '2026-03-15')
 
       // #then
       expect((await getUnlinkedReceipts(db)).map((r) => r.id)).toEqual([ID])
-      const entry = (await getUnsyncedEntries(db)).at(-1)!
-      expect(entry).toMatchObject({ table_name: 'receipts', record_id: ID, action: 'update' })
-      expect(JSON.parse(entry.payload)).toMatchObject({ expense_key: null })
+      expect(await getUnsyncedEntries(db)).toEqual(unsynced)
     })
 
     it('keeps a receipt on a charge up to the end date', async () => {

@@ -1,5 +1,7 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { expenseOccurrenceKey, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
 import type { Database, DatabaseRow } from '@pancakemaker/ledger/interface'
+import { getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
@@ -48,7 +50,7 @@ const JPEG = {
   contentType: 'image/jpeg',
 } as const
 
-const totals = { steps: 0, undos: 0, files: 0, receiptChanges: 0, comparisons: 0 }
+const totals = { steps: 0, undos: 0, files: 0, receiptChanges: 0, inReview: 0, comparisons: 0 }
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -101,6 +103,25 @@ function hasOtherDeletedAt({ payload }: SyncPullEntry): boolean {
   const { deleted_at } = JSON.parse(payload) as { deleted_at?: string | null }
   return typeof deleted_at === 'string' && Number.isNaN(Date.parse(deleted_at))
 }
+
+/** The live receipts by ID, each as in review or on a live expense. One on neither is lost. */
+async function placesOf(db: Database): Promise<Map<string, string>> {
+  const live = await db.query<ExpenseOccurrence>('SELECT * FROM expenses WHERE deleted_at IS NULL')
+  const keys = new Set(live.map(expenseOccurrenceKey))
+  const inReview = new Set((await getUnlinkedReceipts(db)).map(({ id }) => id))
+  const receipts = await db.query<{ id: string; expense_key: string }>(
+    'SELECT id, expense_key FROM receipts WHERE deleted_at IS NULL ORDER BY id',
+  )
+  return new Map(
+    receipts.map(({ id, expense_key }) => {
+      const places = [inReview.has(id) && 'in review', keys.has(expense_key) && 'on its expense']
+      return [id, places.filter(Boolean).join(' and ') || 'lost']
+    }),
+  )
+}
+
+const isLost = ([, place]: [string, string]): boolean =>
+  place !== 'in review' && place !== 'on its expense'
 
 async function run(seed: number, steps: string[]): Promise<void> {
   const random = seededRandom(seed)
@@ -245,6 +266,13 @@ async function run(seed: number, steps: string[]): Promise<void> {
     const rows = await rowsOf(alwaysOnline.db)
     expect(await rowsOf(copyAsDatabase(laptop, storage)), 'Rows of the copy').toEqual(rows)
 
+    const places = [...(await placesOf(alwaysOnline.db))]
+    expect(places.filter(isLost), 'Receipts that show nowhere').toEqual([])
+    const tray = places.filter(([, place]) => place === 'in review').map(([id]) => id)
+    const { receipts } = await ledger.trayReceipts(PERSON, { limit: 100 })
+    expect(receipts.map(({ id }) => id).sort(), 'Receipts in review for the AI').toEqual(tray)
+    totals.inReview += tray.length
+
     const { results: files } = await d1
       .prepare('SELECT id, deleted_at IS NOT NULL AS deleted FROM receipt_files ORDER BY id')
       .bind()
@@ -304,6 +332,25 @@ async function run(seed: number, steps: string[]): Promise<void> {
     )
   }
   expect(log.filter(hasOtherDeletedAt), 'Entries whose deleted_at is not a time').toEqual([])
+  const places: Record<string, [string, string][]> = {}
+  const unsure = new Set<unknown>()
+  for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
+    const compared = new Set((await rowsOf(db)).expenses.map(({ id }) => id))
+    const all = await db.query<ExpenseOccurrence>('SELECT * FROM expenses')
+    for (const row of all) if (!compared.has(row.id)) unsure.add(expenseOccurrenceKey(row))
+  }
+  const keyOf = new Map(expected.receipts.map(({ id, expense_key }) => [id, expense_key]))
+  for (const { name, db } of [
+    laptop,
+    phone,
+    { name: 'device that was always online', db: alwaysOnline.db },
+    { name: 'new device', db: newDevice.db },
+  ]) {
+    const all = [...(await placesOf(db))]
+    expect(all.filter(isLost), `Receipts that show nowhere on the ${name}`).toEqual([])
+    places[name] = all.filter(([id]) => !unsure.has(keyOf.get(id)))
+    expect(places[name], `Places of the receipts on the ${name}`).toEqual(places.laptop)
+  }
   for (const [name, rows] of Object.entries(others)) {
     expect(await rows(), `Rows of the ${name}, compared with the laptop`).toEqual(expected)
     totals.comparisons += 1

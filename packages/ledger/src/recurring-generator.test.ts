@@ -21,7 +21,7 @@ import {
 } from './recurring-generator.js'
 import type { Database } from './interface.js'
 import { expenseOccurrenceKey } from './expense-key.js'
-import { createReceipt } from './receipts.js'
+import { createReceipt, getExpenseReceipts, getUnlinkedReceipts } from './receipts.js'
 
 describe('calculateMissingDates', () => {
   it('generates monthly dates from start when no prior generation', () => {
@@ -404,7 +404,7 @@ describe('generateRecurringExpenses', () => {
       ])
     })
 
-    it('unlinks the receipts of the removed charges and logs it once', async () => {
+    it('leaves the receipts of the removed charges in review until they come back', async () => {
       // #given
       const kept = expenseOccurrenceKey(await copyOn('2026-02-01'))
       const removed = expenseOccurrenceKey(await copyOn('2026-03-01'))
@@ -427,15 +427,18 @@ describe('generateRecurringExpenses', () => {
       await generateRecurringExpenses(db, '2026-04-15')
 
       // #then
-      expect(await db.query('SELECT id, expense_key FROM receipts ORDER BY id')).toEqual([
-        { id: 'receipt-kept', expense_key: kept },
-        { id: 'receipt-removed', expense_key: null },
-      ])
-      const log = await db.query<{ record_id: string; payload: string }>(
-        'SELECT record_id, payload FROM sync_log',
-      )
-      expect(log.map((entry) => [entry.record_id, JSON.parse(entry.payload)])).toEqual([
-        ['receipt-removed', expect.objectContaining({ expense_key: null })],
+      expect((await getUnlinkedReceipts(db)).map(({ id }) => id)).toEqual(['receipt-removed'])
+      expect((await getExpenseReceipts(db, kept)).map(({ id }) => id)).toEqual(['receipt-kept'])
+      expect(await db.query('SELECT * FROM sync_log')).toEqual([])
+
+      // #when
+      await db.execute('UPDATE expenses SET recurrence_end_date = NULL')
+      await generateRecurringExpenses(db, '2026-04-15')
+
+      // #then
+      expect(await getUnlinkedReceipts(db)).toEqual([])
+      expect((await getExpenseReceipts(db, removed)).map(({ id }) => id)).toEqual([
+        'receipt-removed',
       ])
     })
   })

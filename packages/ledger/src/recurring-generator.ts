@@ -1,7 +1,7 @@
 import type { Database } from './interface.js'
 import { logSyncEntry, type ExpenseRow, type PanelRow } from './queries.js'
 import { localDateString } from './month.js'
-import { applySeriesEnds, PAST_END, unlinkReceiptsPastEnd } from './series-end.js'
+import { applySeriesEnds, PAST_END } from './series-end.js'
 import { derivedId } from './derived-id.js'
 
 const MAX_STORED_RECURRENCE_DAY = 28
@@ -88,7 +88,6 @@ export async function generateRecurringExpenses(
 
   await db.transaction(async (db) => {
     await applySeriesEnds(db)
-    await unlinkReceiptsPastEnd(db)
 
     const recurringPanels = await db.query<PanelRow>(
       'SELECT * FROM panels WHERE recurrence_type IS NOT NULL',

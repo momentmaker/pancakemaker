@@ -477,10 +477,11 @@ describe('ReceiptForm', () => {
     expect(logged).toHaveBeenCalledTimes(1)
   })
 
+  const OTHER_EXPENSE = 'other-expense'
   const ELSEWHERE = [
     [
       'attached',
-      { expense_key: 'other-expense' },
+      { expense_key: OTHER_EXPENSE },
       'This receipt is already attached to an expense, so nothing was saved.',
     ],
     [
@@ -490,11 +491,50 @@ describe('ReceiptForm', () => {
     ],
   ] as const
 
+  async function addOtherExpense(): Promise<void> {
+    const { db } = getTestDb()
+    await addMatchingExpense()
+    await db.execute("UPDATE expenses SET id = ?, amount = 700, date = '2025-06-01'", [
+      OTHER_EXPENSE,
+    ])
+  }
+
+  it('adds an expense for a receipt whose own expense is gone', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await changeReceipt(db, state.userId, ID, { expense_key: OTHER_EXPENSE })
+    await open({ category: `Business / ${business}` })
+
+    // #when
+    add()
+
+    // #then
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    const [expense] = await savedExpenses()
+    expect((await getReceipt(db, ID))?.expense_key).toBe(expense.id)
+  })
+
+  it('puts such a receipt back as it was when attaching it is undone', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await changeReceipt(db, state.userId, ID, { expense_key: OTHER_EXPENSE })
+    await addMatchingExpense()
+    await open()
+
+    // #when
+    attach()
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo', hidden: true }))
+
+    // #then
+    await waitFor(async () => expect((await getReceipt(db, ID))?.expense_key).toBe(OTHER_EXPENSE))
+  })
+
   it.each(ELSEWHERE)(
     'doesn’t add an expense for a receipt %s elsewhere meanwhile',
     async (_how, change, message) => {
       // #given
       const { db, state } = getTestDb()
+      await addOtherExpense()
       await open({ category: `Business / ${business}` })
       await changeReceipt(db, state.userId, ID, change)
       const before = await getReceipt(db, ID)
@@ -504,7 +544,7 @@ describe('ReceiptForm', () => {
 
       // #then
       expect(await screen.findByText(message)).toBeTruthy()
-      expect(await savedExpenses()).toEqual([])
+      expect((await savedExpenses()).map((expense) => expense.id)).toEqual([OTHER_EXPENSE])
       expect(await getReceipt(db, ID)).toEqual(before)
       expect(onClose).not.toHaveBeenCalled()
     },
@@ -515,6 +555,7 @@ describe('ReceiptForm', () => {
     async (_how, change, message) => {
       // #given
       const { db, state } = getTestDb()
+      await addOtherExpense()
       await addMatchingExpense()
       await open()
       await changeReceipt(db, state.userId, ID, change)

@@ -50,10 +50,51 @@ export async function getExpenseReceipts(db: Database, expenseKey: string): Prom
   )
 }
 
+const SERIES_IN_KEY = 'substr(r.expense_key, 1, length(r.expense_key) - 11)'
+const DATE_IN_KEY = 'substr(r.expense_key, -10)'
+const MONTH_IN_KEY = 'substr(r.expense_key, -10, 7)'
+
+// A charge that another device added first. This one adds it only after all that it has.
+const IS_CHARGE_TO_COME = `EXISTS (
+  SELECT 1 FROM expenses original JOIN panels panel ON panel.id = original.panel_id
+  WHERE original.id = ${SERIES_IN_KEY} AND original.deleted_at IS NULL
+    AND panel.recurrence_type IS NOT NULL AND original.date < ${MONTH_IN_KEY}
+    AND (original.recurrence_end_date IS NULL OR original.recurrence_end_date >= ${DATE_IN_KEY})
+    AND NOT EXISTS (
+      SELECT 1 FROM expenses charge
+      WHERE charge.source_expense_id = original.id AND charge.date >= ${MONTH_IN_KEY}
+    )
+)`
+
+/**
+ * The live receipts `r` that wait in Receipts to review: on no expense, or on one that is gone
+ * because another device deleted it before it knew of the receipt. Every device reads that from
+ * its rows and sends nothing, so they agree, and the receipt is attached again if the expense
+ * comes back.
+ */
+export const IS_IN_REVIEW_SQL = `r.deleted_at IS NULL AND (r.expense_key IS NULL OR NOT (
+  EXISTS (
+    SELECT 1 FROM expenses e
+    WHERE e.id = r.expense_key AND e.source_expense_id IS NULL AND e.deleted_at IS NULL
+  ) OR EXISTS (
+    SELECT 1 FROM expenses e
+    WHERE e.source_expense_id = ${SERIES_IN_KEY} AND e.date = ${DATE_IN_KEY}
+      AND e.deleted_at IS NULL
+  ) OR ${IS_CHARGE_TO_COME}
+))`
+
 export async function getUnlinkedReceipts(db: Database): Promise<ReceiptRow[]> {
   return db.query<ReceiptRow>(
-    'SELECT * FROM receipts WHERE expense_key IS NULL AND deleted_at IS NULL ORDER BY created_at DESC, id',
+    `SELECT r.* FROM receipts r WHERE ${IS_IN_REVIEW_SQL} ORDER BY r.created_at DESC, r.id`,
   )
+}
+
+export async function isInReview(db: Database, id: string): Promise<boolean> {
+  const rows = await db.query(
+    `SELECT r.id FROM receipts r WHERE r.id = ? AND ${IS_IN_REVIEW_SQL}`,
+    [id],
+  )
+  return rows.length > 0
 }
 
 async function hasLiveExpense(db: Database, userId: string, key: string): Promise<boolean> {
@@ -181,6 +222,7 @@ export async function unlinkReceiptsFromExpenses(
   }
 }
 
+// A receipt in review stays there when the category or panel of its deleted expense goes too.
 export async function removeReceiptsIn(
   db: Database,
   userId: string,
@@ -188,7 +230,8 @@ export async function removeReceiptsIn(
   id: string,
 ): Promise<void> {
   const expenses = await db.query<ExpenseOccurrence>(
-    `SELECT id, source_expense_id, date FROM expenses WHERE ${column} = ?`,
+    `SELECT id, source_expense_id, date FROM expenses
+     WHERE ${column} = ? AND deleted_at IS NULL`,
     [id],
   )
   const now = new Date().toISOString()

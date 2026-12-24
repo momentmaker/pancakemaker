@@ -9,7 +9,7 @@ import {
   type PanelRow,
 } from '@pancakemaker/ledger/queries'
 import { findReceiptMatches, getVendorHistory, type ReceiptMatch } from '../db/receipt-matches'
-import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { getReceipt, isInReview, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 import { saveNewExpense, type NewExpenseInput } from '@pancakemaker/ledger/save-expense'
 import { useAppState, type AppState } from '../hooks/useAppState'
 import { useUndo } from '../hooks/useUndo'
@@ -51,7 +51,8 @@ async function recheck(
   const file = await waitingReceipts.get(id)
   const row = await getReceipt(db, id)
   if (row?.deleted_at || (!row && !file)) return { problem: REMOVED }
-  if (row ? row.expense_key : file?.expenseKey) return { problem: LINKED }
+  const isFree = row ? await isInReview(db, id) : !file?.expenseKey
+  if (!isFree) return { problem: LINKED }
   return { row }
 }
 
@@ -196,6 +197,7 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
     claimed.current = true
     setAttaching(true)
     setProblem('')
+    let previousKey: string | null
     try {
       const current = await recheck(db, id)
       if ('problem' in current) {
@@ -203,6 +205,7 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
         release()
         return
       }
+      previousKey = current.row?.expense_key ?? null
       await linkReceipt(db, app.userId, id, match.expense_key)
     } catch (error) {
       console.error('Couldn’t attach the receipt', error)
@@ -214,7 +217,7 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
     undo?.offerUndo({
       message: 'Receipt attached',
       undo: async () => {
-        await linkReceipt(db, app.userId, id, null)
+        await linkReceipt(db, app.userId, id, previousKey)
         changed(['receipts'])
       },
     })

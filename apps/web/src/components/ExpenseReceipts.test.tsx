@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { softDeleteExpense, type ExpenseRow } from '@pancakemaker/ledger/queries'
 import {
   changeReceipt,
   createReceipt,
@@ -13,6 +14,7 @@ import { ReceiptsProvider, useReceipts } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
 import { setScanChoice } from '../lib/receipt-consent.js'
 import { clearToken, storeToken } from '../sync/api-client.js'
+import { useSync } from '../sync/SyncContext.js'
 import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { ExpenseReceipts } from './ExpenseReceipts.js'
@@ -355,6 +357,18 @@ describe('receipts in the expense editor', () => {
     })
   }
 
+  async function addAnotherExpense(): Promise<ExpenseRow> {
+    const { db, state } = getTestDb()
+    const [expense] = await db.query<ExpenseRow>('SELECT * FROM expenses')
+    return saveNewExpense(db, state.userId, {
+      panelId: expense.panel_id,
+      categoryId: expense.category_id,
+      amount: 700,
+      currency: 'USD',
+      date: '2026-01-06',
+    })
+  }
+
   async function openTray(): Promise<HTMLElement> {
     fireEvent.click(await screen.findByText('Use one from Receipts to review'))
     return screen.findByRole('button', { name: /^Attach/ })
@@ -387,20 +401,81 @@ describe('receipts in the expense editor', () => {
     await waitFor(async () => expect(await getUnlinkedReceipts(getTestDb().db)).toHaveLength(1))
   })
 
+  describe('from an expense that is gone', () => {
+    const GONE = 'expense-deleted-elsewhere'
+
+    beforeEach(async () => {
+      const { db, state } = getTestDb()
+      await holdTrayReceipt()
+      await changeReceipt(db, state.userId, ID, { expense_key: GONE })
+      show()
+    })
+
+    it('attaches the receipt', async () => {
+      // #when
+      fireEvent.click(await openTray())
+
+      // #then
+      await waitFor(async () =>
+        expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1),
+      )
+    })
+
+    it('puts the receipt back as it was with Undo', async () => {
+      // #when
+      fireEvent.click(await openTray())
+      fireEvent.click(await screen.findByRole('button', { name: /undo/i }))
+
+      // #then
+      await waitFor(async () =>
+        expect((await getReceipt(getTestDb().db, ID))!.expense_key).toBe(GONE),
+      )
+    })
+  })
+
+  it('lists a receipt as soon as its expense is gone', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    const other = await addAnotherExpense()
+    await holdTrayReceipt()
+    await changeReceipt(db, state.userId, ID, { expense_key: other.id })
+    function ExpensesArrive(): ReactNode {
+      const { notifyLocalChange } = useSync()
+      return <button onClick={() => notifyLocalChange(['expenses'])}>sync</button>
+    }
+    renderWithProviders(
+      <ReceiptsProvider>
+        <ExpensesArrive />
+        <ExpenseReceipts expenseKey={expenseId} amount={1250} currency="USD" />
+      </ReceiptsProvider>,
+    )
+    await screen.findByLabelText('Add receipt')
+    const before = screen.queryByText('Use one from Receipts to review')
+
+    // #when
+    await softDeleteExpense(db, other.id)
+    fireEvent.click(screen.getByRole('button', { name: 'sync' }))
+
+    // #then
+    expect(before).toBeNull()
+    expect(await screen.findByText('Use one from Receipts to review')).toBeTruthy()
+  })
+
   it('doesn’t take a tray receipt that was attached elsewhere meanwhile', async () => {
     // #given
     const { db, state } = getTestDb()
     await holdTrayReceipt()
+    const other = await addAnotherExpense()
     show()
     const attach = await openTray()
-    await changeReceipt(db, state.userId, ID, { expense_key: 'another-expense' })
+    await changeReceipt(db, state.userId, ID, { expense_key: other.id })
 
     // #when
     fireEvent.click(attach)
 
     // #then
     expect((await screen.findByRole('alert')).textContent).toMatch(/already attached/)
-    expect((await getReceipt(db, ID))!.expense_key).toBe('another-expense')
+    expect((await getReceipt(db, ID))!.expense_key).toBe(other.id)
   })
 
   it('doesn’t attach a tray receipt that was removed meanwhile', async () => {

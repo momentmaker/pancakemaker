@@ -4,7 +4,7 @@ import { EXPENSE_KEY_SQL } from '@pancakemaker/ledger/expense-key'
 import { isImportDate } from '@pancakemaker/ledger/import-values'
 import type { Database } from '@pancakemaker/ledger/interface'
 import { getTagsForExpenses } from '@pancakemaker/ledger/lenses'
-import { getReceipt, type ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { getReceipt, IS_IN_REVIEW_SQL, type ReceiptRow } from '@pancakemaker/ledger/receipts'
 import { InvalidFilterError, NothingSyncedError } from './errors.js'
 import { AMOUNT_FORMAT, parsePlainAmount } from './plain-amount.js'
 
@@ -582,10 +582,10 @@ export async function listTrayReceipts(db: Database, query: TrayQuery = {}): Pro
   const limit = limitValue(query.limit)
   const cursor = cursorValue(query.cursor, TIME_CURSOR)
   const rows = await db.query<ReceiptRow>(
-    `SELECT * FROM receipts
-     WHERE expense_key IS NULL AND deleted_at IS NULL
-     ${cursor ? 'AND (created_at, id) < (?, ?)' : ''}
-     ORDER BY created_at DESC, id DESC
+    `SELECT r.* FROM receipts r
+     WHERE ${IS_IN_REVIEW_SQL}
+     ${cursor ? 'AND (r.created_at, r.id) < (?, ?)' : ''}
+     ORDER BY r.created_at DESC, r.id DESC
      LIMIT ?`,
     [...(cursor ?? []), limit + 1],
   )

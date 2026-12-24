@@ -7,7 +7,7 @@ import {
 import { saveExpenseReview } from '@pancakemaker/ledger/expense-reviews'
 import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { DatabaseRow } from '@pancakemaker/ledger/interface'
-import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
+import { changeReceipt, createReceipt, getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { createTestD1 } from '../test-d1.js'
@@ -382,6 +382,26 @@ describe('receiving a file', () => {
       deleted_at: null,
     })
     expect(await batchOf(batch)).toMatchObject({ changes: 1 })
+    await everywhere()
+  })
+
+  it('goes to the tray when a device had deleted the expense but not synced yet', async () => {
+    // #given
+    const expense = await personAdds()
+    const { id } = await aiExpects(expense)
+    await syncDevice(d1, laptop)
+    await removeExpense(laptop.db, PERSON.id, await live(expense))
+
+    // #when
+    expect(await aiSends(id)).toMatchObject({ status: 'attached' })
+    for (const device of [laptop, phone]) await syncDevice(d1, device)
+
+    // #then
+    const { receipts } = await ledger.trayReceipts(PERSON)
+    expect(receipts.map((receipt) => receipt.id)).toEqual([id])
+    for (const { db } of [laptop, phone]) {
+      expect((await getUnlinkedReceipts(db)).map((receipt) => receipt.id)).toEqual([id])
+    }
     await everywhere()
   })
 

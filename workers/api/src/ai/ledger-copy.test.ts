@@ -19,7 +19,7 @@ import {
   logSyncEntry,
   updateUserBaseCurrency,
 } from '@pancakemaker/ledger/queries'
-import { changeReceipt, createReceipt } from '@pancakemaker/ledger/receipts'
+import { changeReceipt, createReceipt, getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
@@ -573,7 +573,7 @@ describe('a copy and a device', () => {
     expect(await count(copy, "expenses WHERE date = '2026-12-05' AND deleted_at IS NULL")).toBe(0)
   })
 
-  it('have the same receipt after its charge is removed past the end of a series', async () => {
+  it('have the same receipt in the tray after its charge is removed past the end of a series', async () => {
     // #given
     const laptop = await deviceWithSeries()
     const phone = await anotherDevice(d1, PERSON)
@@ -585,13 +585,12 @@ describe('a copy and a device', () => {
       byteSize: 1000,
     })
     await sync(phone)
+    expect(await copy.query('SELECT id FROM receipts')).toHaveLength(1)
+    expect(await getUnlinkedReceipts(copy)).toEqual([])
 
     // #when
     await removeRecurringSeries(laptop.db, laptop.userId, await occurrence(laptop, '2026-12-05'))
     await sync(laptop)
-    expect(await copy.query('SELECT expense_key FROM receipts')).not.toEqual([
-      { expense_key: null },
-    ])
     for (const device of [phone, laptop, phone]) {
       await sync(device)
       await generateRecurringExpenses(device.db, '2027-01-22')
@@ -600,7 +599,9 @@ describe('a copy and a device', () => {
 
     // #then
     await expectSameRowsEverywhere([phone])
-    expect(await copy.query('SELECT expense_key FROM receipts')).toEqual([{ expense_key: null }])
+    for (const db of [copy, laptop.db, phone.db]) {
+      expect((await getUnlinkedReceipts(db)).map(({ id }) => id)).toEqual(['receipt-january'])
+    }
   })
 
   it('have the same tags, including one name made on two devices', async () => {
