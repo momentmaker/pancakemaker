@@ -395,10 +395,10 @@ describe('generateRecurringExpenses', () => {
       await endSeries('2026-02-28')
 
       // #when
-      const generated = await generateRecurringExpenses(db, '2026-06-15')
+      const changed = await generateRecurringExpenses(db, '2026-06-15')
 
       // #then
-      expect(generated).toBe(0)
+      expect(changed).toBe(2)
       expect((await liveExpenses()).map((e) => e.date)).toEqual(['2026-02-01'])
     })
 

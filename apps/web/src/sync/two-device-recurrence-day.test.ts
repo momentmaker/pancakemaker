@@ -5,6 +5,7 @@ import {
   removeExpense,
   removeRecurringSeries,
 } from '@pancakemaker/ledger/expense-actions'
+import { deleteGroup } from '@pancakemaker/ledger/group-deletes'
 import type { UndoEntry } from '@pancakemaker/ledger/undo-entry'
 import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
 import type { FakeSyncServer } from './test-sync-server.js'
@@ -38,9 +39,10 @@ const PAST = ['2026-10-05 5000', '2026-11-05 5000', '2026-12-05 5000']
 const moveToDay = async (device: Device, day: number): Promise<UndoEntry> =>
   changeRecurrenceDay(device.db, USER.id, await occurrence(device, '2026-12-05'), day)
 
-async function twoDevices(): Promise<{ laptop: Device; phone: Device }> {
-  const { laptop } = await deviceWithSeries()
-  return { laptop, phone: await signedInDevice() }
+type TwoDevices = Awaited<ReturnType<typeof deviceWithSeries>> & { phone: Device }
+
+async function twoDevices(): Promise<TwoDevices> {
+  return { ...(await deviceWithSeries()), phone: await signedInDevice() }
 }
 
 const inOrder = (when: string, laptop: Device, phone: Device): Device[] =>
@@ -177,4 +179,52 @@ describe('a series that moved to another day on one device', () => {
       '2027-02-05 5000',
     ])
   })
+
+  it('keeps the charge it got on the new day when the move is undone', async () => {
+    // #given
+    const { laptop, phone } = await twoDevices()
+    const move = await moveToDay(laptop, 2)
+    const january = [...PAST, '2027-01-02 5000']
+    expect(await settle(server, [laptop, phone], '2027-01-03')).toEqual(january)
+
+    // #when
+    await move.undo()
+
+    // #then
+    expect(await settle(server, [laptop, phone], '2027-02-22')).toEqual([
+      ...january,
+      '2027-02-05 5000',
+    ])
+  })
+
+  it.each(['laptop', 'phone'])(
+    'keeps its charge when the %s deletes the category of a hidden one',
+    async (name) => {
+      // #given
+      const { laptop, phone, bills, food } = await twoDevices()
+      const first = await firstCharge(laptop)
+      await editExpense(laptop.db, USER.id, first, {
+        panelId: first.panel_id,
+        categoryId: food,
+        amount: first.amount,
+        date: first.date,
+        description: 'power',
+      })
+      for (const date of ['2026-11-05', '2026-12-05']) {
+        await changeOccurrence(laptop, date, { categoryId: food })
+      }
+      await moveToDay(laptop, 20)
+      await generateRecurringExpenses(phone.db, '2027-01-06')
+      await nextMoment()
+      const january = [...PAST, '2027-01-20 5000']
+      expect(await settle(server, [laptop, phone], '2027-01-21')).toEqual(january)
+
+      // #when
+      const device = name === 'laptop' ? laptop : phone
+      await deleteGroup(device.db, USER.id, 'categories', bills)
+
+      // #then
+      expect(await settle(server, [laptop, phone], '2027-01-21')).toEqual(january)
+    },
+  )
 })

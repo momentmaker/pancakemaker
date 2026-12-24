@@ -15,6 +15,7 @@ import type { Database } from './interface.js'
 import { changePanel } from './panel-changes.js'
 import type { SyncPullEntry } from './sync-entry.js'
 import { applyEntries, applyRemoteEntry } from './apply-entries.js'
+import { applySeriesRules } from './series-rules.js'
 
 let db: Database
 let routeId: string
@@ -546,8 +547,30 @@ describe('a month with an extra charge of a series that moved to another day', (
       ],
     ],
   ])('shows the one that gets a %s', async (_name, entries) => {
-    expect(await applyEntries(db, entries(), new Set())).toBe(entries().length)
+    const appliedTables = new Set<string>()
+    expect(await applyEntries(db, entries(), appliedTables)).toBe(entries().length)
     expect(await shownInJanuary()).toEqual([OLD])
+    expect(appliedTables).toContain('expenses')
+  })
+
+  it('lists no expenses as changed when a receipt changes none', async () => {
+    // #given
+    await applySeriesRules(db)
+    const receipt = entry('entry-receipt', 'receipts', {
+      id: 'receipt',
+      expense_key: null,
+      content_type: 'image/jpeg',
+      byte_size: 1000,
+      created_at: at,
+      updated_at: at,
+    })
+
+    // #when
+    const appliedTables = new Set<string>()
+    await applyEntries(db, [receipt], appliedTables)
+
+    // #then
+    expect([...appliedTables]).toEqual(['receipts'])
   })
 
   it.each([

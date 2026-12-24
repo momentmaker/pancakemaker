@@ -160,13 +160,16 @@ export async function applyEntries(
   const knownGroups = await getGroupIds(db)
   await rememberUnknownGroups(db, entries, knownGroups)
   const sorted = inApplyOrder(entries, knownGroups)
+  const followSeriesRules = async (): Promise<void> => {
+    if ((await applySeriesRules(db)) > 0) appliedTables.add('expenses')
+  }
 
   let applied = 0
   for (let i = 0; i < sorted.length; i += APPLY_BATCH_SIZE) {
     const batch = sorted.slice(i, i + APPLY_BATCH_SIZE)
     for (const entry of batch) {
       try {
-        if (await canLeaveRecurringPanel(db, entry)) await applySeriesRules(db)
+        if (await canLeaveRecurringPanel(db, entry)) await followSeriesRules()
         if (isGroupDelete(entry)) {
           await applyGroupDeleteEntry(db, entry)
           appliedTables.add('expenses')
@@ -189,6 +192,6 @@ export async function applyEntries(
     }
     if (i + APPLY_BATCH_SIZE < sorted.length) await yieldToMain()
   }
-  if (sorted.some((entry) => SERIES_TABLES.has(entry.table_name))) await applySeriesRules(db)
+  if (sorted.some((entry) => SERIES_TABLES.has(entry.table_name))) await followSeriesRules()
   return applied
 }

@@ -2,7 +2,10 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { expenseOccurrenceKey, type ExpenseOccurrence } from '@pancakemaker/ledger/expense-key'
 import type { Database, DatabaseRow } from '@pancakemaker/ledger/interface'
 import { getUnlinkedReceipts } from '@pancakemaker/ledger/receipts'
-import { generateRecurringExpenses } from '@pancakemaker/ledger/recurring-generator'
+import {
+  generateRecurringExpenses,
+  nextMonthlyDate,
+} from '@pancakemaker/ledger/recurring-generator'
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import type { SyncPullEntry } from '@pancakemaker/ledger/sync-entry'
 import { createTestD1 } from '../test-d1.js'
@@ -139,6 +142,39 @@ async function placesOf(db: Database): Promise<Map<string, string>> {
       return [id, places.filter(Boolean).join(' and ') || 'lost']
     }),
   )
+}
+
+/** The series that lost charges for good, because someone deleted their category or panel. */
+function seriesWithGoneCharges(log: SyncPullEntry[]): Set<unknown> {
+  const expenses = log
+    .filter(({ table_name }) => table_name === 'expenses')
+    .map(({ record_id, payload }) => ({ id: record_id, sent: JSON.parse(payload) as DatabaseRow }))
+  const firstOf = new Map<string, unknown>()
+  for (const { id, sent } of expenses) {
+    if (sent.source_expense_id) firstOf.set(id, sent.source_expense_id)
+  }
+  const gone = expenses.filter(({ sent }) => sent.deletedWith)
+  return new Set(gone.map(({ id }) => firstOf.get(id) ?? id))
+}
+
+/** The months in which a series that still runs has no charge, not even a removed one. */
+async function skippedMonths(db: Database, log: SyncPullEntry[]): Promise<string[]> {
+  const leftOut = seriesWithGoneCharges(log)
+  const rows = await db.query<{ series: string; month: string }>(
+    `SELECT first.id AS series, substr(e.date, 1, 7) AS month
+     FROM expenses first JOIN panels p ON p.id = first.panel_id AND p.recurrence_type = 'monthly'
+     JOIN expenses e ON first.id IN (e.id, e.source_expense_id)
+     WHERE first.source_expense_id IS NULL AND first.deleted_at IS NULL
+       AND first.recurrence_end_date IS NULL
+     GROUP BY 1, 2 ORDER BY 1, 2`,
+  )
+  return rows
+    .filter(({ series, month }, index) => {
+      const previous = rows[index - 1]
+      if (previous?.series !== series || leftOut.has(series)) return false
+      return nextMonthlyDate(`${previous.month}-01`, 1) < `${month}-01`
+    })
+    .map(({ series, month }) => `${series} before ${month}`)
 }
 
 const isLost = ([, place]: [string, string]): boolean =>
@@ -355,6 +391,9 @@ async function run(seed: number, steps: string[]): Promise<void> {
   for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
     const { expenses } = await ledgerRows(db, log)
     expect(seriesOf(expenses), 'Ends and days of the series').toEqual(seriesOf(expenses, log))
+  }
+  for (const { db } of [laptop, phone, alwaysOnline, newDevice]) {
+    expect(await skippedMonths(db, log), 'Months that a series skips').toEqual([])
   }
   expect(log.filter(hasOtherDeletedAt), 'Entries whose deleted_at is not a time').toEqual([])
   const places: Record<string, [string, string][]> = {}

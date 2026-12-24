@@ -1259,6 +1259,18 @@ describe('undoing a change to a series', () => {
     expect(await datesOnPhone('2026-11-30')).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
   })
 
+  it('keeps the charge that the app added on the new day, and counts it', async () => {
+    // #given
+    const { batch } = await aiChangesSeries(first, { day: 2 })
+    const untilNovember = [...UNTIL_OCTOBER, '2026-11-02']
+    expect(await datesOnPhone('2026-11-03')).toEqual(untilNovember)
+    await syncDevice(d1, phone)
+
+    // #then
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, later_charges: 1 })
+    expect(await datesOnPhone('2026-12-31')).toEqual([...untilNovember, '2026-12-05'])
+  })
+
   it('moves it back to day 31, which the database can’t store', async () => {
     // #given
     await personDeletes(first)
@@ -1321,7 +1333,7 @@ describe('undoing a change to a series', () => {
     expect(await datesOnPhone('2026-11-30')).toEqual([...UNTIL_OCTOBER, '2026-11-05'])
   })
 
-  it('doesn’t count later charges with an amount from before the person’s own change', async () => {
+  it('counts a later charge on the new day once, whatever the person changed since', async () => {
     // #given
     for (const month of ['2026-09', '2026-10']) await personDeletes(await chargeOf(month))
     const { batch } = await aiChangesSeries(first, { day: 6 })
@@ -1329,7 +1341,7 @@ describe('undoing a change to a series', () => {
     await personEdits(first, { amount: 2000 })
 
     // #then
-    expect(await ledger.undo(PERSON, batch)).toEqual(ALL_UNDONE)
+    expect(await ledger.undo(PERSON, batch)).toEqual({ ...ALL_UNDONE, later_charges: 1 })
   })
 
   it.each<[string, () => Promise<unknown>]>([

@@ -55,27 +55,31 @@ export const EXTRA_CHARGES = `SELECT id FROM (
     OR ${IS_REMOVED}
 ) WHERE recurrence_day IS NOT day_that_counts AND NOT is_changed`
 
+// The first condition keeps SQLite from reading every expense that isn't a charge of a series.
+const IS_CHARGE = "source_expense_id > ''"
+const IS_OUT = `(${IS_PAST_END} OR id IN (${EXTRA_CHARGES}))`
+const IS_IN_RECURRING_PANEL = `source_expense_id IN (
+  SELECT original.id FROM expenses original JOIN panels panel ON panel.id = original.panel_id
+  WHERE panel.recurrence_type IS NOT NULL
+)`
+
 /**
  * Removes the charges that their series has no place for, and brings them back when it does.
  * Version 1.14.0 left those alone whose first charge wasn't in a recurring panel, so they still
- * show.
+ * show. Returns how many it removed and brought back.
  */
-export async function applySeriesRules(db: Database): Promise<void> {
-  // The first condition keeps SQLite from reading every expense that isn't a charge of a series.
-  const isCharge = "source_expense_id > ''"
-  const isOut = `(${IS_PAST_END} OR id IN (${EXTRA_CHARGES}))`
-  const isInRecurringPanel = `source_expense_id IN (
-    SELECT original.id FROM expenses original JOIN panels panel ON panel.id = original.panel_id
-    WHERE panel.recurrence_type IS NOT NULL
-  )`
-  await db.execute(
-    `UPDATE expenses SET deleted_at = ?
-     WHERE ${isCharge} AND deleted_at IS NULL AND ${isOut} AND ${isInRecurringPanel}`,
+export async function applySeriesRules(db: Database): Promise<number> {
+  const changed = await db.query<{ id: string }>(
+    `SELECT id FROM expenses WHERE ${IS_CHARGE}
+       AND (deleted_at = ? OR (deleted_at IS NULL AND ${IS_IN_RECURRING_PANEL}))
+       AND (deleted_at IS NULL) = ${IS_OUT}`,
     [OUT_OF_SERIES],
   )
+  if (changed.length === 0) return 0
   await db.execute(
-    `UPDATE expenses SET deleted_at = NULL
-     WHERE ${isCharge} AND deleted_at = ? AND NOT ${isOut}`,
-    [OUT_OF_SERIES],
+    `UPDATE expenses SET deleted_at = CASE WHEN deleted_at IS NULL THEN ? END
+     WHERE id IN (SELECT value FROM json_each(?))`,
+    [OUT_OF_SERIES, JSON.stringify(changed.map(({ id }) => id))],
   )
+  return changed.length
 }

@@ -1,10 +1,17 @@
 import type { Database } from '@pancakemaker/ledger/interface'
+import { DAY_OF_SERIES } from '@pancakemaker/ledger/series-rules'
 import type { ExpenseSnapshot } from './snapshots.js'
 
 /** An edit or, without an "after", a deletion that was undone. */
 export interface UndoneChange {
   id: string
   after: ExpenseSnapshot | null
+}
+
+/** A move of a series to another day that was undone, by the ID of its first charge. */
+export interface UndoneMove {
+  id: string
+  movedTo: number
 }
 
 interface Charge {
@@ -32,17 +39,36 @@ function liveChargesOfSeries(tx: Database, id: string): Promise<Charge[]> {
   )
 }
 
+async function chargesOnUndoneDays(
+  tx: Database,
+  moves: UndoneMove[],
+  startedAt: string,
+): Promise<string[]> {
+  const rows = await tx.query<{ id: string }>(
+    `SELECT e.id FROM json_each(?) move
+     JOIN expenses e ON e.source_expense_id = json_extract(move.value, '$.id')
+       AND e.recurrence_day = json_extract(move.value, '$.movedTo')
+     JOIN expenses original ON original.id = e.source_expense_id
+     WHERE e.deleted_at IS NULL AND e.created_at >= ?
+       AND ${DAY_OF_SERIES} IS NOT e.recurrence_day`,
+    [JSON.stringify(moves), startedAt],
+  )
+  return rows.map((row) => row.id)
+}
+
 /**
  * Counts the charges the app added since the batch started that still have a value from before
  * the undo: one that an edit had set or, when a charge was deleted, that of the charge before
- * it, which the app copied instead. They can have copied it through a charge between them.
+ * it, which the app copied instead. They can have copied it through a charge between them. Those
+ * on a day that their series had moved to count too.
  */
 export async function countLaterCharges(
   tx: Database,
   undone: UndoneChange[],
+  moves: UndoneMove[],
   startedAt: string,
 ): Promise<number> {
-  const counted = new Set<string>()
+  const counted = new Set(await chargesOnUndoneDays(tx, moves, startedAt))
   for (const { id, after } of undone) {
     const charges = await liveChargesOfSeries(tx, id)
     const position = charges.findIndex((charge) => charge.id === id)

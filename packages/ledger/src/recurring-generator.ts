@@ -95,14 +95,15 @@ async function logGeneratedExpense(db: Database, userId: string, id: string): Pr
   await logSyncEntry(db, userId, 'expenses', id, 'create', { ...row, generated: true })
 }
 
+/** Returns how many charges it added, hid or brought back. */
 export async function generateRecurringExpenses(
   db: Database,
   today: string = localDateString(),
 ): Promise<number> {
-  let generated = 0
+  let changed = 0
 
   await db.transaction(async (db) => {
-    await applySeriesRules(db)
+    changed = await applySeriesRules(db)
 
     const recurringPanels = await db.query<PanelRow>(
       'SELECT * FROM panels WHERE recurrence_type IS NOT NULL',
@@ -169,13 +170,13 @@ export async function generateRecurringExpenses(
             ],
           )
           await logGeneratedExpense(db, route.user_id, id)
-          generated++
+          changed++
         }
       }
     }
   })
 
-  return generated
+  return changed
 }
 
 export interface StopRecurringResult {

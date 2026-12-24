@@ -23,7 +23,7 @@ import { MAX_RECURRENCE_DAY } from '@pancakemaker/ledger/series-rules'
 import { KEEP_DELETED_MS } from '../lib/receipt-cleanup.js'
 import type { LogEntry } from '../lib/sync-log.js'
 import type { StoredChange } from './batches.js'
-import { countLaterCharges, type UndoneChange } from './later-charges.js'
+import { countLaterCharges, type UndoneChange, type UndoneMove } from './later-charges.js'
 import type { Person } from './ledger-copy.js'
 import { overwriteExpense } from './overwrite-expense.js'
 import { planChanges } from './plan-changes.js'
@@ -562,6 +562,7 @@ async function tryUndo(
     const undone: number[] = []
     const already_gone: number[] = []
     const putBack: UndoneChange[] = []
+    const movedBack: UndoneMove[] = []
     const kept = new Map<string, KeptChange>()
     const keptExpenses: string[] = []
     for (const change of changes) {
@@ -585,15 +586,16 @@ async function tryUndo(
       } else {
         await step.undo()
         undone.push(change_id)
-        const hasValues = change.table === 'expenses' && !isSeriesChange(change)
-        if (hasValues && change.before) putBack.push(change)
+        if (change.table !== 'expenses' || !change.before) continue
+        if (!isSeriesChange(change)) putBack.push(change)
+        else if (change.after?.series) movedBack.push({ id, movedTo: change.after.series.day })
       }
     }
     const result: UndoPlan['result'] = {
       undone: undone.length + already_gone.length,
       kept: withoutRepeats([...kept.values()]),
       receipts_erased: undoing.erasedReceipts.size,
-      later_charges: await countLaterCharges(tx, putBack, context.startedAt),
+      later_charges: await countLaterCharges(tx, putBack, movedBack, context.startedAt),
     }
     return { result, undone, already_gone, keptExpenses }
   })
