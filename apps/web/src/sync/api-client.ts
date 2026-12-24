@@ -181,8 +181,8 @@ export function apiRequest<T>(path: string, options: RequestInit = {}): Promise<
   return readBody(path, options, (res) => res.json() as Promise<T>)
 }
 
-export function apiDownload(path: string): Promise<ApiResult<Blob>> {
-  return readBody(path, {}, (res) => res.blob())
+export function apiDownload(path: string, signal?: AbortSignal): Promise<ApiResult<Blob>> {
+  return readBody(path, { signal }, (res) => res.blob())
 }
 
 export async function pushEntries(entries: SyncPushEntry[]): Promise<ApiResult<PushResult>> {
