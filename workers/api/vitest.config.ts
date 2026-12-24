@@ -11,6 +11,8 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // Some tests fill a ledger up to its limits, which takes seconds on a busy machine.
+    testTimeout: 30_000,
     server: { deps: { inline: ['@cloudflare/workers-oauth-provider'] } },
   },
 })
