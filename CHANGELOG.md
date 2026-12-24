@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.18.0] - 2026-12-24
+
+### Added
+
+- **Compare two years.** The Yearly review now shows both years side by side in each month, and you can choose which earlier year to compare with.
+- **What changed.** Categories are listed by how much they moved. Open one to see why, name by name: what is only in one of the years, what you bought more or less often, and what cost more or less per time.
+- **Price changes.** Recurring charges with a new price, and what each one adds or saves per year.
+- **What next year already costs.** The page of the current year adds up what your monthly and annual charges will cost in the next one.
+
+### Changed
+
+- When Personal or Business has too few months of expenses in one of the two years, it is left out of the comparison, with a note that says why.
+
 ## [1.17.0] - 2026-12-24
 
 ### Added

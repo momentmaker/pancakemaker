@@ -86,9 +86,7 @@ function projectSeries(
   ).filter((d) => d > today && (endDate === null || d <= endDate))
   if (charges.length === 0) return null
 
-  const occurrences = [series, ...copies.filter((c) => c.deleted_at === null)].sort((a, b) =>
-    a.date.localeCompare(b.date),
-  )
+  const occurrences = liveCharges({ series, copies })
   const latest = occurrences[occurrences.length - 1]
 
   return {
@@ -109,11 +107,12 @@ function projectSeries(
   }
 }
 
-export async function getRenewalRadar(
-  db: Database,
-  today: string,
-  horizonDays: number,
-): Promise<RenewalRadar> {
+interface SeriesWithCopies {
+  series: SeriesRow
+  copies: ExpenseRow[] // by date, with the removed ones
+}
+
+async function readSeries(db: Database): Promise<SeriesWithCopies[]> {
   const seriesRows = await db.query<SeriesRow>(
     `SELECT e.*, p.recurrence_type AS panel_recurrence_type, r.type AS route_type,
             c.name AS category_name, c.color AS category_color
@@ -125,15 +124,31 @@ export async function getRenewalRadar(
        AND e.source_expense_id IS NULL
        AND e.deleted_at IS NULL`,
   )
-
-  const upcoming: UpcomingCharge[] = []
-  const ended: EndedSeries[] = []
-
+  const all: SeriesWithCopies[] = []
   for (const series of seriesRows) {
     const copies = await db.query<ExpenseRow>(
       'SELECT * FROM expenses WHERE source_expense_id = ? ORDER BY date',
       [series.id],
     )
+    all.push({ series, copies })
+  }
+  return all
+}
+
+const liveCharges = ({ series, copies }: SeriesWithCopies): ExpenseRow[] =>
+  [series, ...copies.filter((c) => c.deleted_at === null)].sort((a, b) =>
+    a.date.localeCompare(b.date),
+  )
+
+export async function getRenewalRadar(
+  db: Database,
+  today: string,
+  horizonDays: number,
+): Promise<RenewalRadar> {
+  const upcoming: UpcomingCharge[] = []
+  const ended: EndedSeries[] = []
+
+  for (const { series, copies } of await readSeries(db)) {
     const endDate = series.recurrence_end_date
     if (endDate !== null && endDate < today) {
       if (daysBetween(endDate, today) <= RECENTLY_ENDED_DAYS) {
@@ -158,6 +173,106 @@ export async function getRenewalRadar(
   upcoming.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name))
   ended.sort((a, b) => b.endDate.localeCompare(a.endDate))
   return { upcoming, ended }
+}
+
+/** A recurring charge that costs something else at the end of a year than before it. */
+export interface YearPriceChange {
+  seriesId: string
+  name: string
+  panelId: string
+  routeType: 'personal' | 'business'
+  recurrenceType: 'monthly' | 'annual'
+  currency: string
+  from: number
+  to: number
+  since: string
+  perYear: number
+}
+
+/** What a running series costs in a year, at its latest price. */
+export interface YearCharges {
+  seriesId: string
+  name: string
+  panelId: string
+  routeType: 'personal' | 'business'
+  recurrenceType: 'monthly' | 'annual'
+  currency: string
+  charges: number
+  total: number
+}
+
+const describeSeries = (series: SeriesRow) => ({
+  seriesId: series.id,
+  name: series.description || series.category_name,
+  panelId: series.panel_id,
+  routeType: series.route_type,
+  recurrenceType: series.panel_recurrence_type,
+})
+
+function priceChangeIn(year: string, charges: ExpenseRow[]): PriceChange | null {
+  const inYear = charges.filter(({ date }) => date.startsWith(year))
+  const before = charges.filter(({ date }) => date < year).at(-1) ?? inYear[0]
+  const last = inYear.at(-1)
+  if (!last || last.amount === before.amount) return null
+  const lastOther = charges
+    .map(({ date, amount }) => date <= last.date && amount !== last.amount)
+    .lastIndexOf(true)
+  return { from: before.amount, to: last.amount, since: charges[lastOther + 1].date }
+}
+
+async function readSeriesOf(db: Database, routeIds: string[]): Promise<SeriesWithCopies[]> {
+  const rows = await db.query<{ id: string }>(
+    'SELECT id FROM panels WHERE route_id IN (SELECT value FROM json_each(?))',
+    [JSON.stringify(routeIds)],
+  )
+  const panels = new Set(rows.map(({ id }) => id))
+  return (await readSeries(db)).filter(({ series }) => panels.has(series.panel_id))
+}
+
+/** Stopped series are left out. */
+export async function getYearPriceChanges(
+  db: Database,
+  routeIds: [string, string],
+  year: string,
+): Promise<YearPriceChange[]> {
+  const changes: YearPriceChange[] = []
+  for (const read of await readSeriesOf(db, routeIds)) {
+    const { series } = read
+    const change = series.recurrence_end_date === null && priceChangeIn(year, liveCharges(read))
+    if (!change) continue
+    const timesPerYear = series.panel_recurrence_type === 'monthly' ? 12 : 1
+    changes.push({
+      ...describeSeries(series),
+      currency: series.currency,
+      ...change,
+      perYear: (change.to - change.from) * timesPerYear,
+    })
+  }
+  return changes
+}
+
+/** What each running series still charges in a year. */
+export async function getChargesOfYear(
+  db: Database,
+  routeIds: [string, string],
+  year: string,
+): Promise<YearCharges[]> {
+  const all: YearCharges[] = []
+  for (const read of await readSeriesOf(db, routeIds)) {
+    const { series, copies } = read
+    const endDate = series.recurrence_end_date
+    const charges = calculateMissingDates(
+      series.panel_recurrence_type,
+      recurrenceDayOf(series),
+      series.date,
+      copies.at(-1)?.date ?? null,
+      `${year}-12-31`,
+    ).filter((date) => date.startsWith(year) && (endDate === null || date <= endDate)).length
+    if (charges === 0) continue
+    const { amount, currency } = liveCharges(read).at(-1)!
+    all.push({ ...describeSeries(series), currency, charges, total: amount * charges })
+  }
+  return all
 }
 
 export const COMING_UP_DAYS = 30

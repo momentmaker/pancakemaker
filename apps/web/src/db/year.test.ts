@@ -2,13 +2,21 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { createTestDatabase } from '@pancakemaker/ledger/test-db'
 import { runMigrations } from '@pancakemaker/ledger/migrations'
 import { seedDefaultData } from '@pancakemaker/ledger/seed'
+import { OUT_OF_SERIES } from '@pancakemaker/ledger/series-rules'
 import {
   createExpense,
   getCategoriesByRoute,
   getPanelsByRoute,
   softDeleteExpense,
 } from '@pancakemaker/ledger/queries'
-import { getYearDailyTotals, getYearCategoryTotals, getYearExpensePeaks } from './year.js'
+import {
+  getExpenseYears,
+  getFirstMonths,
+  getYearDailyTotals,
+  getYearCategoryTotals,
+  getYearExpensePeaks,
+  getYearExpenses,
+} from './year.js'
 import type { Database } from '@pancakemaker/ledger/interface'
 
 let db: Database
@@ -85,5 +93,70 @@ describe('getYearCategoryTotals', () => {
       ['Tools', 'business', 4900],
       ['Meals', 'personal', 1200],
     ])
+  })
+})
+
+describe('getYearExpenses', () => {
+  it('gives the expenses of the year up to a date, with their category and route', async () => {
+    // #given
+    await spend(personalRouteId, 'Meals', 400, '2025-12-31')
+    const meal = await spend(personalRouteId, 'Meals', 500, '2026-01-01')
+    const tool = await spend(businessRouteId, 'Tools', 4900, '2026-03-02')
+    await spend(personalRouteId, 'Meals', 600, '2026-03-03')
+
+    // #when
+    const rows = await getYearExpenses(db, personalRouteId, businessRouteId, '2026', '2026-03-02')
+
+    // #then
+    expect(
+      rows.map(({ id, category_name, route_type }) => [id, category_name, route_type]),
+    ).toEqual([
+      [meal.id, 'Meals', 'personal'],
+      [tool.id, 'Tools', 'business'],
+    ])
+  })
+
+  it('leaves out removed and hidden charges and other routes', async () => {
+    // #given
+    const removed = await spend(personalRouteId, 'Meals', 400, '2026-01-01')
+    await softDeleteExpense(db, removed.id)
+    const hidden = await spend(personalRouteId, 'Meals', 500, '2026-01-02')
+    await db.execute('UPDATE expenses SET deleted_at = ? WHERE id = ?', [OUT_OF_SERIES, hidden.id])
+    await spend(businessRouteId, 'Tools', 4900, '2026-03-02')
+
+    // #then
+    const rows = await getYearExpenses(db, personalRouteId, personalRouteId, '2026', '2026-12-31')
+    expect(rows).toEqual([])
+  })
+})
+
+describe('getExpenseYears', () => {
+  it('lists the years with expenses of these routes, newest first', async () => {
+    // #given
+    await spend(personalRouteId, 'Meals', 400, '2023-05-01')
+    await spend(personalRouteId, 'Meals', 400, '2026-01-01')
+    await spend(personalRouteId, 'Meals', 400, '2026-02-01')
+    await spend(businessRouteId, 'Tools', 400, '2025-01-01')
+    await softDeleteExpense(db, (await spend(personalRouteId, 'Meals', 400, '2024-01-01')).id)
+
+    // #then
+    expect(await getExpenseYears(db, personalRouteId, personalRouteId)).toEqual(['2026', '2023'])
+    expect(await getExpenseYears(db, personalRouteId, businessRouteId)).toEqual([
+      '2026',
+      '2025',
+      '2023',
+    ])
+  })
+})
+
+it('gives the month in which each route was first logged', async () => {
+  // #given
+  await spend(personalRouteId, 'Meals', 400, '2025-03-09')
+  await spend(personalRouteId, 'Meals', 400, '2026-01-01')
+  await softDeleteExpense(db, (await spend(personalRouteId, 'Meals', 400, '2024-01-01')).id)
+
+  // #then
+  expect(await getFirstMonths(db, personalRouteId, businessRouteId)).toEqual({
+    personal: '2025-03',
   })
 })
