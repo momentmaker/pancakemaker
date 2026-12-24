@@ -26,9 +26,9 @@ The app knows more than it says. It has every expense of both years, each recurr
 
 ## Choosing the years
 
-The page stays at `/year/2026`. A new picker, **Compared with**, lists every other year that has expenses in the chosen scope, newest first. It starts on the year before, or else on the last earlier year with expenses. The choice is in the address as `vs=2024`, so Back and shared links work.
+The page stays at `/year/2026`. A new picker, **Compared with**, lists every earlier year that has expenses in the chosen scope, newest first. It starts on the first of them, usually the year before, and it only shows when there are two or more. A later year isn't offered, because that is the same comparison on the page of that year. The choice is in the address as `vs=2024`, so Back and shared links work.
 
-When one of the two is the running year, both count up to the same date, as today.
+On the page of the running year, both count up to the same date, as today.
 
 ## Partly logged years
 
@@ -36,11 +36,11 @@ Personal and Business are checked one by one. A route is compared only if neithe
 
 A route that is left out is named: "Personal isn't compared, because 2025 has expenses in only 1 month." If the first expense of a compared route falls later in the earlier year than January, a note says from which month it was logged.
 
-The total at the top still counts everything in the scope. Its percentage counts only what is compared, and says so: "Business −12% vs 2025". When nothing can be compared, only the notes show.
+A button next to that note shows only the route that can be compared. The total at the top still counts everything in the scope. Its percentage counts only what is compared, and says so: "Business −12% vs 2025". When nothing can be compared, only the notes show.
 
 ## Months side by side
 
-"Spending by month" gets a second, dimmer bar for the other year. The label that a screen reader hears has both amounts.
+"Spending by month" gets a second, dimmer bar for the other year, unless a route is left out: the two bars would then count different things. The label that a screen reader hears has both amounts.
 
 ## What changed
 
