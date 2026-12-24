@@ -48,9 +48,11 @@ describe('RouteView keyboard cursor', () => {
     renderWithProviders(<Harness />, '/personal')
     await screen.findByText('Health')
 
-    fireEvent.keyDown(document, { key: 'j' })
-    const focused = document.activeElement as HTMLElement
-    expect(focused.getAttribute('data-kbd-item-id')).toBeTruthy()
+    // The cards show a moment before the cursor knows them.
+    await waitFor(() => {
+      fireEvent.keyDown(document, { key: 'j' })
+      expect(document.activeElement?.getAttribute('data-kbd-item-id')).toBeTruthy()
+    })
 
     fireEvent.keyDown(document, { key: 'Enter' })
     await waitFor(() =>
