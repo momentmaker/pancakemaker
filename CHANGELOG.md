@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.22.3] - 2026-12-24
+
+### Changed
+
+- The app comes with its own fonts, so opening it no longer contacts Google.
+- Links to the app have a new picture when you share them.
+- The [README](README.md) shows what the app does in pictures, and lists what leaves your device and when. The part about working on the code moved to [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## [1.22.2] - 2026-12-24
 
 ### Added
