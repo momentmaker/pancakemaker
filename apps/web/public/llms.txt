@@ -12,7 +12,7 @@ People can connect their own AI app over MCP, to read their expenses or also to 
 
 - [AI assistance guide](./ai-guide.md) — Help with expense capture, imports, exports, backups, and trip recaps, and the rules for a connected AI app.
 - [Leaving Wave](./leaving-wave.md) — Move expenses and receipts from Wave with a connected AI.
-- [Project README](https://raw.githubusercontent.com/momentmaker/pancakemaker/main/README.md) — Features, development setup, and self-hosting with optional sync.
+- [Project README](https://raw.githubusercontent.com/momentmaker/pancakemaker/main/README.md) — Features, where data goes, and self-hosting.
 - [Self-hosting guide](https://raw.githubusercontent.com/momentmaker/pancakemaker/main/SELF_HOSTING.md) — Run your own copy of Pancakemaker on your Cloudflare account.
 - [Changelog](https://raw.githubusercontent.com/momentmaker/pancakemaker/main/CHANGELOG.md) — Check what shipped in each release.
 

@@ -1,0 +1,35 @@
+name: Something is broken
+description: Tell us what went wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please leave out real expenses, receipts, email addresses and sign-in links.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you did just before, and what you expected instead. Screenshots help.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - pancakemaker.com
+        - The demo
+        - My own copy
+        - Setting up my own copy
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      placeholder: iPhone, Safari
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: It's at the bottom of Settings.
