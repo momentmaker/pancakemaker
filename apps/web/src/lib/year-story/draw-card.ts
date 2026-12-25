@@ -7,9 +7,9 @@ export const CARD_WIDTH = 1080
 export const CARD_HEIGHT = 1920
 export const CARD_MARGIN = 96
 
-const TITLE = { font: '700 100px Inter, system-ui, sans-serif', height: 114, most: 3 }
-const LINE = { font: '500 50px Inter, system-ui, sans-serif', height: 66, most: 3 }
-const FOOTER = { font: "500 34px 'JetBrains Mono', ui-monospace, monospace", y: 1782 }
+const TITLE = { font: "700 100px 'Inter Variable', system-ui, sans-serif", height: 114, most: 3 }
+const LINE = { font: "500 50px 'Inter Variable', system-ui, sans-serif", height: 66, most: 3 }
+const FOOTER = { font: "500 34px 'JetBrains Mono Variable', ui-monospace, monospace", y: 1782 }
 const TEXT_END = 1700
 const SCENE_TOP = 150
 const GAP = { title: 34, line: 20, scene: 90 }

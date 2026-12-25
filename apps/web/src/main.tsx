@@ -6,6 +6,8 @@ import { AppProvider } from './hooks/useAppState'
 import { SyncProvider } from './sync/SyncContext'
 import { UpdateBanner } from './components/UpdateBanner'
 import { createWaSqliteDatabase } from './db/wa-sqlite-db'
+import '@fontsource-variable/inter'
+import '@fontsource-variable/jetbrains-mono'
 import './styles/theme.css'
 
 function Root() {
