@@ -1,0 +1,15 @@
+name: Idea
+description: Suggest something new, or a better way to do something.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Tell us about the situation, and how you handle it now. Please leave out real expenses and receipts, because issues are public.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
