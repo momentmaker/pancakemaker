@@ -182,10 +182,10 @@ describe('the read tools', () => {
 
   it('say when the daily limit resets', async () => {
     // #given
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T21:30:00.000Z') })
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2025-12-31T21:30:00.000Z') })
     await ai.db
       .prepare('INSERT INTO ai_usage (user_id, day, calls) VALUES (?, ?, ?)')
-      .bind('user-1', '2026-12-31', MAX_CALLS_PER_DAY)
+      .bind('user-1', '2025-12-31', MAX_CALLS_PER_DAY)
       .run()
 
     // #when
@@ -194,7 +194,7 @@ describe('the read tools', () => {
     // #then
     expect([result.isError, texts(result)]).toEqual([
       true,
-      ['Today’s limit of 5,000 calls is used up. It resets at 2027-01-01T00:00:00Z.'],
+      ['Today’s limit of 5,000 calls is used up. It resets at 2026-01-01T00:00:00Z.'],
     ])
     expect(copy.overview).not.toHaveBeenCalled()
   })
