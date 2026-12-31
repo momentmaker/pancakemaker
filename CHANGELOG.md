@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.23.0] - 2026-12-31
+
+### Added
+
+- **See the receipt where you check it.** PDFs show right beside the Add Expense form and in the details of an expense, like photos do. Choose the receipt to see it in full size, and choose it again to zoom. PDFs also show offline.
+- **The amount lights up on the receipt.** When a PDF contains text, the amount you enter is marked where the receipt says it, even on a later page. Photos and scans have no text to search.
+- **Receipts to review** has a small picture of each receipt, so you can tell them apart without opening them.
+
+### Changed
+
+- When an expense has a receipt, **Add receipt** makes way for a small **+ Add another**.
+- The installed app is about 2 MB larger, because it brings its own PDF viewer. Phones can't reliably show a PDF inside a page.
+
 ## [1.22.3] - 2026-12-24
 
 ### Changed
