@@ -7,10 +7,33 @@ interface ModalProps {
   title: string
   children: ReactNode
   busy?: boolean
-  wide?: boolean
+  size?: ModalSize
+  actions?: ReactNode
 }
 
-export function Modal({ open, onClose, title, children, busy, wide }: ModalProps) {
+type ModalSize = 'small' | 'wide' | 'full'
+
+const FRAMED = 'm-auto w-full rounded-lg border border-border-dim'
+
+const sizes: Record<ModalSize, { dialog: string; header: string; body: string }> = {
+  small: { dialog: `${FRAMED} max-w-md`, header: 'py-4', body: 'px-5 py-4' },
+  wide: { dialog: `${FRAMED} max-w-5xl`, header: 'py-4', body: 'px-5 py-4' },
+  full: {
+    dialog: 'm-0 h-dvh max-h-none w-full max-w-none flex-col open:flex',
+    header: 'pt-[max(0.5rem,env(safe-area-inset-top))] pb-2',
+    body: 'min-h-0 flex-1 pb-[env(safe-area-inset-bottom)]',
+  },
+}
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  busy,
+  size = 'small',
+  actions,
+}: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const setToastHost = useContext(ToastHostContext)
 
@@ -46,10 +69,15 @@ export function Modal({ open, onClose, title, children, busy, wide }: ModalProps
       onClose={({ currentTarget }) => {
         if (currentTarget.isConnected && !currentTarget.open) onClose()
       }}
-      className={`m-auto w-full ${wide ? 'max-w-3xl' : 'max-w-md'} rounded-lg border border-border-dim bg-bg-secondary p-0 text-text-primary backdrop:bg-black/60 backdrop:backdrop-blur-sm`}
+      className={`${sizes[size].dialog} bg-bg-secondary p-0 text-text-primary backdrop:bg-black/60 backdrop:backdrop-blur-sm`}
     >
-      <div className="flex items-center justify-between border-b border-border-dim px-5 py-4">
-        <h2 className="font-mono text-lg font-semibold text-neon-cyan">{title}</h2>
+      <div
+        className={`flex items-center justify-between border-b border-border-dim px-5 ${sizes[size].header}`}
+      >
+        <h2 className="mr-auto min-w-0 truncate font-mono text-lg font-semibold text-neon-cyan">
+          {title}
+        </h2>
+        {actions}
         <button
           type="button"
           onClick={onClose}
@@ -67,7 +95,7 @@ export function Modal({ open, onClose, title, children, busy, wide }: ModalProps
           </svg>
         </button>
       </div>
-      <div className="px-5 py-4">{children}</div>
+      <div className={sizes[size].body}>{children}</div>
       {open && setToastHost && <div ref={setToastHost} />}
     </dialog>
   )

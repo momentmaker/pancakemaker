@@ -3,18 +3,14 @@ import { AddReceiptButton } from '../components/AddReceiptButton'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
 import { InboxLine } from '../components/InboxHint'
-import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { ReceiptThumbnail } from '../components/ReceiptThumbnail'
 import { useReceiptCapture } from '../hooks/useReceiptCapture'
 import { useReceipts } from '../hooks/useReceipts'
+import { useTurns } from '../hooks/useTurns'
 import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
 import { focusHeadingIfLost } from '../lib/focus'
-import { formatAdded, formatCurrency } from '@pancakemaker/ledger/format'
-
-function describe(row: ReceiptRow): string {
-  const total = row.total !== null && row.currency ? formatCurrency(row.total, row.currency) : null
-  const name = row.vendor ?? row.description
-  return [name, total, row.receipt_date].filter(Boolean).join(' · ') || 'New receipt'
-}
+import { receiptSummary } from '../lib/receipt-draft'
+import { formatAdded } from '@pancakemaker/ledger/format'
 
 const SCAN_NOTES = { none: 'Not scanned', failed: 'Couldn’t read this one', done: null }
 
@@ -22,6 +18,7 @@ export function Receipts(): ReactNode {
   const receipts = useReceipts()
   const capture = useReceiptCapture()
   const rows = useUnlinkedReceipts()
+  const inTurn = useTurns()
   const [problem, setProblem] = useState('')
   const waiting = receipts?.waiting ?? []
   const ids = [...withoutStored(waiting, rows), ...rows].map((item) => item.id).join()
@@ -40,6 +37,7 @@ export function Receipts(): ReactNode {
   const items = [
     ...withoutStored(waiting, rows).map((file) => ({
       id: file.id,
+      file,
       title: file.expenseKey ? 'Receipt for an expense' : 'New receipt',
       addedAt: file.createdAt,
       note: file.problem ?? 'Waiting to upload',
@@ -47,7 +45,8 @@ export function Receipts(): ReactNode {
     })),
     ...rows.map((row) => ({
       id: row.id,
-      title: describe(row),
+      file: undefined,
+      title: receiptSummary(row) || 'New receipt',
       addedAt: row.created_at,
       note: SCAN_NOTES[row.scan_status],
       canReview: true,
@@ -92,36 +91,53 @@ export function Receipts(): ReactNode {
       <ul className="space-y-2">
         {items.map((item) => (
           <li key={item.id}>
-            <Card className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p
-                  id={`receipt-${item.id}`}
-                  className="text-sm text-text-primary [overflow-wrap:anywhere]"
-                >
-                  {item.title}
-                </p>
-                <p className="text-xs text-text-muted">Added {formatAdded(item.addedAt)}</p>
-                {item.note && <p className="text-xs text-text-muted">{item.note}</p>}
-              </div>
-              <div className="flex gap-2">
-                {item.canReview && (
-                  <Button
-                    aria-describedby={`receipt-${item.id}`}
-                    onClick={() => capture.openReceipt(item.id)}
-                  >
-                    Review
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  className="text-red-400"
+            <Card className="flex items-center gap-4">
+              {item.canReview ? (
+                <button
+                  type="button"
+                  aria-label="Open receipt"
                   aria-describedby={`receipt-${item.id}`}
-                  onClick={() =>
-                    void attempt(() => removeReceipt(item.id), 'Couldn’t remove the receipt')
-                  }
+                  onClick={() => capture.openReceipt(item.id)}
+                  className="shrink-0 rounded-md transition-opacity hover:opacity-80"
                 >
-                  Remove
-                </Button>
+                  <ReceiptThumbnail id={item.id} waiting={item.file} inTurn={inTurn} />
+                </button>
+              ) : (
+                <div className="shrink-0">
+                  <ReceiptThumbnail id={item.id} waiting={item.file} inTurn={inTurn} />
+                </div>
+              )}
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p
+                    id={`receipt-${item.id}`}
+                    className="text-sm text-text-primary [overflow-wrap:anywhere]"
+                  >
+                    {item.title}
+                  </p>
+                  <p className="text-xs text-text-muted">Added {formatAdded(item.addedAt)}</p>
+                  {item.note && <p className="text-xs text-text-muted">{item.note}</p>}
+                </div>
+                <div className="flex gap-2">
+                  {item.canReview && (
+                    <Button
+                      aria-describedby={`receipt-${item.id}`}
+                      onClick={() => capture.openReceipt(item.id)}
+                    >
+                      Review
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    className="text-red-400"
+                    aria-describedby={`receipt-${item.id}`}
+                    onClick={() =>
+                      void attempt(() => removeReceipt(item.id), 'Couldn’t remove the receipt')
+                    }
+                  >
+                    Remove
+                  </Button>
+                </div>
               </div>
             </Card>
           </li>

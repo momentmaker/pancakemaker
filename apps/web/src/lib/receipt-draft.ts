@@ -2,6 +2,7 @@ import { RECEIPT_SCAN_FIELDS, type ReceiptScan, type ReceiptScanField } from '@p
 import type { CategoryRow } from '@pancakemaker/ledger/queries'
 import type { VendorHistory } from '../db/receipt-matches'
 import type { ReceiptChange, ReceiptRow } from '@pancakemaker/ledger/receipts'
+import { formatCurrency } from '@pancakemaker/ledger/format'
 import { isImportDate, parseCents } from '@pancakemaker/ledger/import-values'
 import { inferCategoryId } from '@pancakemaker/ledger/usual'
 
@@ -54,6 +55,14 @@ export function receiptDescription(row: Pick<ReceiptRow, 'vendor' | 'description
     .join(' · ')
     .replace(/(^|\s)\++(?=\S)/g, '$1')
     .slice(0, TEXT_LIMIT)
+}
+
+/** Empty when nothing is known about the receipt. */
+export function receiptSummary(
+  row: Pick<ReceiptRow, 'vendor' | 'description' | 'total' | 'currency' | 'receipt_date'>,
+): string {
+  const total = row.total !== null && row.currency ? formatCurrency(row.total, row.currency) : null
+  return [row.vendor ?? row.description, total, row.receipt_date].filter(Boolean).join(' · ')
 }
 
 export function totalIn(

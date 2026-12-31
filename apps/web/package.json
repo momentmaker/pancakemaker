@@ -17,6 +17,7 @@
     "@pancakemaker/shared": "*",
     "client-zip": "^2.6.0",
     "papaparse": "^5.7.1",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.18.7",

@@ -8,6 +8,7 @@ import { changeReceipt, createReceipt, getReceipt } from '@pancakemaker/ledger/r
 import { saveNewExpense } from '@pancakemaker/ledger/save-expense'
 import { ReceiptsProvider } from '../hooks/useReceipts.js'
 import { UndoProvider } from '../hooks/useUndo.js'
+import { openPdf } from '../lib/open-pdf.js'
 import { useSync } from '../sync/SyncContext.js'
 import { storeToken } from '../sync/api-client.js'
 import { linkReceipt, uploadWaitingReceipts } from '../sync/receipt-upload.js'
@@ -15,6 +16,7 @@ import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { ReceiptForm } from './ReceiptForm.js'
 
+vi.mock('../lib/open-pdf.js', () => ({ openPdf: vi.fn(), loadWorker: async () => {} }))
 vi.mock('../sync/receipt-upload.js', async (importActual) => {
   const actual = await importActual<typeof import('../sync/receipt-upload.js')>()
   return { ...actual, linkReceipt: vi.fn(actual.linkReceipt) }
@@ -268,6 +270,63 @@ describe('ReceiptForm', () => {
     // #then
     expect(amount.value).toBe('')
     expect(screen.getByText(/Enter what your card was charged/)).toBeTruthy()
+  })
+
+  describe('beside a PDF', () => {
+    const marks = (): HTMLElement[] => screen.queryAllByTestId('amount-mark')
+
+    function hasText(text: string): void {
+      const box = { left: 0, top: 0, width: 0.1, height: 0.1 }
+      vi.mocked(openPdf).mockResolvedValue({
+        pages: [
+          {
+            width: 1,
+            height: 1,
+            texts: async () => [{ text, box }],
+            draw: () => ({ done: Promise.resolve(), cancel: () => {} }),
+          },
+        ],
+        close: () => {},
+      })
+      const answer = vi.mocked(fetch).getMockImplementation()!
+      vi.mocked(fetch).mockImplementation(async (input, init) =>
+        String(input).endsWith('/file')
+          ? new Response('%PDF-1.7', { headers: { 'Content-Type': 'application/pdf' } })
+          : answer(input, init),
+      )
+    }
+
+    it('marks the amount as it is typed', async () => {
+      // #given
+      hasText('$8.00')
+      scanResponse = () => new Response('{"status":"unreadable"}')
+      const amount = await openForm()
+      await waitFor(() => expect(openPdf).toHaveBeenCalled())
+      const before = marks().length
+
+      // #when
+      type(amount, '8.00')
+
+      // #then
+      expect(before).toBe(0)
+      await waitFor(() => expect(marks()).toHaveLength(1))
+    })
+
+    it('marks the receipt’s own total when the expense is in another currency', async () => {
+      // #given
+      hasText('¥1,200')
+
+      // #when
+      const amount = await open({
+        total: '1200',
+        currency: 'JPY',
+        category: `Business / ${business}`,
+      })
+
+      // #then
+      expect(amount.value).toBe('7.80')
+      await waitFor(() => expect(marks()).toHaveLength(1))
+    })
   })
 
   it('attaches to a matching expense without changing it', async () => {

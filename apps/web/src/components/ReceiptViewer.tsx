@@ -1,62 +1,95 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { getStoredToken } from '../sync/api-client'
-import { downloadReceiptFile } from '../sync/receipt-api'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useAmountMark } from '../hooks/useAmountMark'
+import { useReceiptFile } from '../hooks/useReceiptFile'
 import type { WaitingReceipt } from '../sync/waiting-receipts'
+import { ReceiptFullSize } from './ReceiptFullSize'
+import { ReceiptPages } from './ReceiptPages'
 
 interface ReceiptViewerProps {
   id: string
   waiting?: WaitingReceipt
   alt: string
+  /** In cents. It's marked where the receipt says it. */
+  amount: number | null
+  heightClass?: string
 }
 
-type View = { url: string; isPdf: boolean } | { message: string } | null
-
-function unavailableMessage(status: number | undefined): string {
-  if (status === 404) return 'File not on this account'
-  if (!getStoredToken()) return 'Sign in to see this receipt'
-  return 'Connect to the internet to see this receipt'
+function scrollToMark(frame: HTMLElement, mark: HTMLElement): void {
+  const visible = frame.getBoundingClientRect()
+  const { top, bottom } = mark.getBoundingClientRect()
+  if (top >= visible.top && bottom <= visible.bottom) return
+  frame.scrollTop += top - visible.top - frame.clientHeight / 2
 }
 
-export function ReceiptViewer({ id, waiting, alt }: ReceiptViewerProps): ReactNode {
-  const [view, setView] = useState<View>(null)
-
-  useEffect(() => {
-    let active = true
-    let url: string | null = null
-    const show = (blob: Blob): void => {
-      if (!active) return
-      url = URL.createObjectURL(blob)
-      setView({ url, isPdf: blob.type === 'application/pdf' })
-    }
-    setView(null)
-    if (waiting) {
-      show(new Blob([waiting.bytes], { type: waiting.contentType }))
-    } else {
-      void downloadReceiptFile(id).then((result) => {
-        if (result.success) show(result.data)
-        else if (active) setView({ message: unavailableMessage(result.status) })
-      })
-    }
-    return () => {
-      active = false
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [id, waiting])
-
-  if (!view) return <p className="text-xs text-text-muted">Loading receipt…</p>
-  if ('message' in view) return <p className="text-xs text-text-muted">{view.message}</p>
+function PdfNote({ message, url }: { message: string; url: string }): ReactNode {
   return (
-    <a
-      href={view.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="block text-xs text-neon-cyan hover:underline"
-    >
-      {view.isPdf ? (
-        'Open PDF'
-      ) : (
-        <img src={view.url} alt={alt} className="max-h-72 w-full rounded-md object-contain" />
+    <p className="text-xs text-text-secondary">
+      {message}{' '}
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-neon-cyan hover:underline"
+      >
+        Open PDF
+      </a>
+    </p>
+  )
+}
+
+export function ReceiptViewer({
+  id,
+  waiting,
+  alt,
+  amount,
+  heightClass = 'max-h-72',
+}: ReceiptViewerProps): ReactNode {
+  const file = useReceiptFile(id, waiting)
+  const mark = useAmountMark(file.kind === 'pdf' ? file.pages : null, amount)
+  const frameRef = useRef<HTMLDivElement>(null)
+  const markRef = useRef<HTMLSpanElement>(null)
+  const [isFullSize, setIsFullSize] = useState(false)
+
+  useLayoutEffect(() => {
+    if (mark && frameRef.current && markRef.current) scrollToMark(frameRef.current, markRef.current)
+  }, [mark])
+
+  if (file.kind === 'loading') {
+    return (
+      <p
+        role="status"
+        className="flex h-40 items-center justify-center rounded-md bg-bg-primary/60 text-xs text-text-secondary"
+      >
+        Loading receipt…
+      </p>
+    )
+  }
+  if (file.kind === 'unavailable') {
+    return <p className="text-xs text-text-muted">{file.message}</p>
+  }
+  if (file.kind === 'link') return <PdfNote message={file.message} url={file.url} />
+  return (
+    <>
+      <div
+        ref={frameRef}
+        className={`overflow-y-auto rounded-md border border-border-dim transition-colors hover:border-neon-cyan ${heightClass}`}
+      >
+        <button
+          type="button"
+          aria-label={`${alt}, full size`}
+          title="Full size"
+          onClick={() => setIsFullSize(true)}
+          className="block w-full cursor-zoom-in"
+        >
+          <ReceiptPages file={file} alt={alt} mark={mark} markRef={markRef} />
+        </button>
+      </div>
+      {file.kind === 'pdf' && file.isIncomplete && (
+        <PdfNote message="Part of this PDF couldn’t be shown." url={file.url} />
       )}
-    </a>
+      {isFullSize && (
+        <ReceiptFullSize file={file} title={alt} mark={mark} onClose={() => setIsFullSize(false)} />
+      )}
+    </>
   )
 }

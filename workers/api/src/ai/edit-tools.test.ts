@@ -318,10 +318,10 @@ describe('the edit tools', () => {
 
   it('are still there when the calls of today are used up, and say so', async () => {
     // #given
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T21:30:00.000Z') })
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2025-12-31T21:30:00.000Z') })
     await ai.db
       .prepare('INSERT INTO ai_usage (user_id, day, calls) VALUES (?, ?, ?)')
-      .bind('user-1', '2026-12-31', MAX_CALLS_PER_DAY)
+      .bind('user-1', '2025-12-31', MAX_CALLS_PER_DAY)
       .run()
 
     // #when
@@ -330,7 +330,7 @@ describe('the edit tools', () => {
     // #then
     expect((await editTools()).map((tool) => tool.name)).toEqual(NAMES)
     expect(new Set(results.flatMap(texts))).toEqual(
-      new Set(['Today’s limit of 5,000 calls is used up. It resets at 2027-01-01T00:00:00Z.']),
+      new Set(['Today’s limit of 5,000 calls is used up. It resets at 2026-01-01T00:00:00Z.']),
     )
     expect(edits()).toEqual([])
   })

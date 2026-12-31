@@ -26,6 +26,11 @@ import { ReceiptCaptureProvider } from './useReceiptCapture.js'
 import { ReceiptsProvider, useReceipts, type StoredFile } from './useReceipts.js'
 import { UndoProvider } from './useUndo.js'
 
+vi.mock('../lib/open-pdf.js', () => ({
+  loadWorker: async () => {},
+  openPdf: async () => ({ pages: [], close: () => {} }),
+}))
+
 const CONFIG = {
   receipts: true,
   scanning: true,
@@ -596,6 +601,21 @@ describe('telling receipts apart', () => {
     // #then
     expect(await screen.findByText(/^Added Jan \d, \d{1,2}:\d{2}\s[AP]M$/)).toBeTruthy()
     expect(await screen.findByText(/^Added Feb \d, \d{1,2}:\d{2}\s[AP]M$/)).toBeTruthy()
+  })
+})
+
+describe('the pictures in the tray', () => {
+  it('open the receipt they show', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await createReceipt(db, state.userId, newReceipt(ID_A))
+    show('/receipts')
+
+    // #when
+    fireEvent.click(await screen.findByRole('button', { name: 'Open receipt' }))
+
+    // #then
+    expect(await amount()).toBeTruthy()
   })
 })
 

@@ -30,7 +30,7 @@ export interface QuickAddPrefill {
 }
 
 export interface QuickAddReceipt {
-  view: ReactNode
+  view: (typed: { cents: number; currency: string }) => ReactNode
   busy: boolean
   currency: string | null
   categoryId: string
@@ -243,10 +243,14 @@ export function QuickAdd({
       onClose={onClose}
       title={routeLabel ? `Add Expense · ${routeLabel}` : 'Add Expense'}
       busy={busy}
-      wide={Boolean(receipt)}
+      size={receipt ? 'wide' : 'small'}
     >
-      <div className={receipt ? 'grid gap-4 sm:grid-cols-2' : ''}>
-        {receipt && <aside className="space-y-3">{receipt.view}</aside>}
+      <div className={receipt ? 'grid gap-4 sm:grid-cols-2 md:grid-cols-[3fr_2fr] md:gap-6' : ''}>
+        {receipt && (
+          <aside className="min-w-0 space-y-3 sm:sticky sm:top-4 sm:self-start">
+            {receipt.view({ cents: amountInCents, currency: resolvedCurrency })}
+          </aside>
+        )}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           {!receipt && !fixedPanelId && !lockedCategoryId && (
             <AddReceiptButton onChosen={onClose} />
