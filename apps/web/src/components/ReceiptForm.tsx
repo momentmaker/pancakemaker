@@ -155,7 +155,7 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
     )
   }
 
-  const { row, file, matches, rates } = draft
+  const { row, file, matches, rates, problem: draftProblem } = draft
 
   function release(): void {
     claimed.current = false
@@ -226,47 +226,52 @@ export function ReceiptForm({ id, scanning, onClose }: ReceiptFormProps): ReactN
 
   const unclear = row ? unclearFields(row) : new Set<string>()
   const knownTotal = row?.total != null && row.currency !== null
-  const view = (
-    <>
-      <ReceiptViewer
-        id={id}
-        waiting={file}
-        alt={`Receipt from ${row?.vendor ?? 'this purchase'}`}
-      />
-      {(problem || draft.problem) && (
-        <p role={problem ? 'alert' : undefined} className="text-xs text-neon-amber">
-          {problem || draft.problem}
-        </p>
-      )}
-      {knownTotal && (
-        <p className="font-mono text-xs text-text-secondary">
-          Receipt total {formatCurrency(row.total!, row.currency!)}
-        </p>
-      )}
-      {row?.total != null && row.currency === null && (
-        <p className="text-xs text-neon-amber">
-          The receipt says {(row.total / 100).toFixed(2)}, but not in which currency.
-        </p>
-      )}
-      {matches.length > 0 && (
-        <section className="space-y-2 rounded-md border border-neon-cyan/40 p-3">
-          <h3 className="text-xs font-medium text-text-secondary">Already added?</h3>
-          {matches.map((match) => (
-            <div key={match.id} className="space-y-1">
-              <p className="text-sm">
-                {match.description || match.category_name} ·{' '}
-                {formatCurrency(match.amount, match.currency)} · {match.date}
-              </p>
-              <Button type="button" disabled={attaching} onClick={() => void attach(match)}>
-                Attach to this expense
-              </Button>
-            </div>
-          ))}
-          <p className="text-xs text-text-muted">Or add it as a new expense.</p>
-        </section>
-      )}
-    </>
-  )
+  function view(typed: { cents: number; currency: string }): ReactNode {
+    const isForeign = knownTotal && row.currency !== typed.currency
+    return (
+      <>
+        {(problem || draftProblem) && (
+          <p role={problem ? 'alert' : undefined} className="text-xs text-neon-amber">
+            {problem || draftProblem}
+          </p>
+        )}
+        {matches.length > 0 && (
+          <section className="space-y-2 rounded-md border border-neon-cyan/40 p-3">
+            <h3 className="text-xs font-medium text-text-secondary">Already added?</h3>
+            {matches.map((match) => (
+              <div key={match.id} className="space-y-1">
+                <p className="text-sm">
+                  {match.description || match.category_name} ·{' '}
+                  {formatCurrency(match.amount, match.currency)} · {match.date}
+                </p>
+                <Button type="button" disabled={attaching} onClick={() => void attach(match)}>
+                  Attach to this expense
+                </Button>
+              </div>
+            ))}
+            <p className="text-xs text-text-muted">Or add it as a new expense.</p>
+          </section>
+        )}
+        <ReceiptViewer
+          id={id}
+          waiting={file}
+          alt={`Receipt from ${row?.vendor ?? 'this purchase'}`}
+          amount={isForeign ? row.total : typed.cents}
+          heightClass="max-h-72 sm:max-h-[65vh]"
+        />
+        {knownTotal && (
+          <p className="font-mono text-xs text-text-secondary">
+            Receipt total {formatCurrency(row.total!, row.currency!)}
+          </p>
+        )}
+        {row?.total != null && row.currency === null && (
+          <p className="text-xs text-neon-amber">
+            The receipt says {(row.total / 100).toFixed(2)}, but not in which currency.
+          </p>
+        )}
+      </>
+    )
+  }
 
   return (
     <QuickAdd

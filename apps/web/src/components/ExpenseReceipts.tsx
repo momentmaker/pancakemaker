@@ -13,7 +13,7 @@ import { useUndo } from '../hooks/useUndo'
 import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
 import { formatAdded, formatCurrency } from '@pancakemaker/ledger/format'
 import { useScanChoice } from '../lib/receipt-consent'
-import { receiptDescription } from '../lib/receipt-draft'
+import { receiptDescription, receiptSummary } from '../lib/receipt-draft'
 import { scanIfChosen } from '../sync/receipt-scan'
 import { linkReceipt } from '../sync/receipt-upload'
 import { useSync } from '../sync/SyncContext'
@@ -41,6 +41,7 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
   const [removing, setRemoving] = useState<string[]>([])
   const [attaching, setAttaching] = useState(false)
   const claimed = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [scanning, setScanning] = useState<string[]>([])
   const scansRunning = useRef(new Set<string>())
   const scanChoice = useScanChoice(app.userId)
@@ -57,10 +58,20 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
     }
   }, [db, expenseKey, version])
 
-  if (!receipts) return null
-  const waiting = withoutStored(receipts.waiting, rows).filter(
+  const waiting = withoutStored(receipts?.waiting ?? [], rows).filter(
     (file) => file.expenseKey === expenseKey,
   )
+  const items = [
+    ...rows.map((row) => ({ id: row.id, row, file: undefined })),
+    ...waiting.map((file) => ({ id: file.id, row: undefined, file })),
+  ]
+
+  // The button that added or removed a receipt can be gone, which leaves focus on the body.
+  useEffect(() => {
+    if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true })
+  }, [items.length])
+
+  if (!receipts) return null
 
   function changed(): void {
     markPending()
@@ -158,55 +169,8 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
     }
   }
 
-  const items = [
-    ...rows.map((row) => ({ id: row.id, row, file: undefined })),
-    ...waiting.map((file) => ({ id: file.id, row: undefined, file })),
-  ]
-
-  return (
-    <section className="space-y-2 rounded-md border border-border-dim bg-bg-card/60 p-3">
-      <h3 className="text-xs font-medium text-text-secondary">Receipts</h3>
-      {items.map(({ id, row, file }) => (
-        <div key={id} className="space-y-1">
-          <ReceiptViewer
-            id={id}
-            waiting={file}
-            alt={`Receipt from ${row?.vendor ?? 'this purchase'}`}
-          />
-          {file && <p className="text-xs text-text-muted">{file.problem ?? 'Waiting to upload'}</p>}
-          {row?.total != null && row.currency === currency && row.total !== amount && (
-            <p className="text-xs text-neon-amber">
-              This receipt’s total is {formatCurrency(row.total, currency)}. The expense stays as it
-              is.
-            </p>
-          )}
-          {row?.scan_status === 'none' && (
-            <div className="flex items-center gap-2">
-              <p className="text-xs text-text-muted">Not scanned</p>
-              {canScan && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="min-h-11"
-                  disabled={scanning.includes(id)}
-                  onClick={() => void scanAndReport(id)}
-                >
-                  {scanning.includes(id) ? 'Scanning…' : 'Scan'}
-                </Button>
-              )}
-            </div>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            className="min-h-11 text-red-400"
-            disabled={removing.includes(id)}
-            onClick={() => void remove(id)}
-          >
-            Remove receipt
-          </Button>
-        </div>
-      ))}
+  const addControls = (
+    <>
       {receipts.signedIn ? (
         <ReceiptFileButton
           label={busy ? 'Adding…' : 'Add receipt'}
@@ -243,6 +207,73 @@ export function ExpenseReceipts({ expenseKey, amount, currency }: ExpenseReceipt
               </li>
             ))}
           </ul>
+        </details>
+      )}
+    </>
+  )
+
+  return (
+    <section className="space-y-2 rounded-md border border-border-dim bg-bg-card/60 p-3">
+      <h3
+        ref={heading}
+        tabIndex={-1}
+        className="text-xs font-medium text-text-secondary outline-none"
+      >
+        {items.length === 1 ? 'Receipt' : 'Receipts'}
+      </h3>
+      {items.map(({ id, row, file }) => (
+        <div key={id} className="space-y-1">
+          <ReceiptViewer
+            id={id}
+            waiting={file}
+            alt={`Receipt from ${row?.vendor ?? 'this purchase'}`}
+            amount={row?.total ?? amount}
+          />
+          <div className="flex items-center gap-1">
+            <p className="mr-auto min-w-0 text-xs text-text-secondary [overflow-wrap:anywhere]">
+              {row ? receiptSummary(row) : (file.problem ?? 'Waiting to upload')}
+            </p>
+            {row?.scan_status === 'none' && (
+              <p className="shrink-0 text-xs text-text-muted">Not scanned</p>
+            )}
+            {row?.scan_status === 'none' && canScan && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-h-11 px-2 text-xs"
+                disabled={scanning.includes(id)}
+                onClick={() => void scanAndReport(id)}
+              >
+                {scanning.includes(id) ? 'Scanning…' : 'Scan'}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="Remove receipt"
+              className="-mr-2 min-h-11 px-2 text-xs"
+              disabled={removing.includes(id)}
+              onClick={() => void remove(id)}
+            >
+              Remove
+            </Button>
+          </div>
+          {row?.total != null && row.currency === currency && row.total !== amount && (
+            <p className="text-xs text-neon-amber">
+              This receipt’s total is {formatCurrency(row.total, currency)}. The expense stays as it
+              is.
+            </p>
+          )}
+        </div>
+      ))}
+      {items.length === 0 ? (
+        addControls
+      ) : (
+        <details className="border-t border-border-dim">
+          <summary className="flex min-h-11 cursor-pointer items-center text-xs text-text-secondary transition-colors hover:text-neon-cyan">
+            + Add another
+          </summary>
+          {addControls}
         </details>
       )}
       {problem && (

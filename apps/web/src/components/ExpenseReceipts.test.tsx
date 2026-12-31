@@ -18,6 +18,9 @@ import { useSync } from '../sync/SyncContext.js'
 import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { ExpenseReceipts } from './ExpenseReceipts.js'
+import { Modal } from './Modal.js'
+
+vi.mock('../lib/open-pdf.js', () => ({ openPdf: async () => ({ pages: [], close: () => {} }) }))
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const CONFIG = {
@@ -169,6 +172,50 @@ describe('receipts in the expense editor', () => {
     expect(await screen.findByText(/This receipt’s total is \$13\.50/)).toBeTruthy()
   })
 
+  const folded = (element: HTMLElement): boolean => {
+    const details = element.closest('details')
+    return details !== null && !details.open
+  }
+
+  it('offers to add a receipt while there is none', async () => {
+    // #when
+    show()
+
+    // #then
+    expect(folded(await screen.findByLabelText('Add receipt'))).toBe(false)
+  })
+
+  it('tucks adding another away once there is a receipt', async () => {
+    // #given
+    await attachReceipt()
+
+    // #when
+    show()
+
+    // #then
+    await screen.findByRole('button', { name: 'Remove receipt' })
+    expect(folded(screen.getByLabelText('Add receipt'))).toBe(true)
+    expect(screen.getByText('+ Add another')).toBeTruthy()
+  })
+
+  it('says what a receipt is for', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await attachReceipt()
+    await changeReceipt(db, state.userId, ID, {
+      vendor: 'Corner Cafe',
+      total: 1250,
+      currency: 'USD',
+      receipt_date: '2026-01-05',
+    })
+
+    // #when
+    show()
+
+    // #then
+    expect(await screen.findByText('Corner Cafe · $12.50 · 2026-01-05')).toBeTruthy()
+  })
+
   it('removes a receipt and brings it back with Undo', async () => {
     // #given
     await attachReceipt()
@@ -185,6 +232,30 @@ describe('receipts in the expense editor', () => {
     await waitFor(async () =>
       expect(await getExpenseReceipts(getTestDb().db, expenseId)).toHaveLength(1),
     )
+  })
+
+  it('offers Undo inside its dialog after the full size was closed', async () => {
+    // #given
+    await attachReceipt()
+    renderWithProviders(
+      <UndoProvider>
+        <ReceiptsProvider>
+          <Modal open title="Expense details" onClose={() => {}}>
+            <ExpenseReceipts expenseKey={expenseId} amount={1250} currency="USD" />
+          </Modal>
+        </ReceiptsProvider>
+      </UndoProvider>,
+    )
+    const hidden = true
+    fireEvent.click(await screen.findByRole('button', { name: /full size/, hidden }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close', hidden }).at(-1)!)
+
+    // #when
+    fireEvent.click(screen.getByRole('button', { name: 'Remove receipt', hidden }))
+
+    // #then
+    const undo = await screen.findByRole('button', { name: /undo/i, hidden })
+    expect(undo.closest('dialog')?.getAttribute('aria-label')).toBe('Expense details')
   })
 
   it('removes a waiting file and brings it back with Undo', async () => {

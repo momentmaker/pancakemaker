@@ -49,6 +49,15 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,woff2,wasm}'],
+        // The PDF viewer is about 2 MB, so a device keeps it only once it has shown a PDF.
+        globIgnores: ['**/open-pdf-*.js', '**/{jbig2,openjpeg}-*.wasm'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith('/assets/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'pdf-viewer', expiration: { maxEntries: 20 } },
+          },
+        ],
         navigateFallbackDenylist: [
           /\.wasm$/,
           /^\/auth\/verify/,

@@ -3,18 +3,12 @@ import { AddReceiptButton } from '../components/AddReceiptButton'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
 import { InboxLine } from '../components/InboxHint'
-import type { ReceiptRow } from '@pancakemaker/ledger/receipts'
 import { useReceiptCapture } from '../hooks/useReceiptCapture'
 import { useReceipts } from '../hooks/useReceipts'
 import { useUnlinkedReceipts, withoutStored } from '../hooks/useUnlinkedReceipts'
 import { focusHeadingIfLost } from '../lib/focus'
-import { formatAdded, formatCurrency } from '@pancakemaker/ledger/format'
-
-function describe(row: ReceiptRow): string {
-  const total = row.total !== null && row.currency ? formatCurrency(row.total, row.currency) : null
-  const name = row.vendor ?? row.description
-  return [name, total, row.receipt_date].filter(Boolean).join(' · ') || 'New receipt'
-}
+import { receiptSummary } from '../lib/receipt-draft'
+import { formatAdded } from '@pancakemaker/ledger/format'
 
 const SCAN_NOTES = { none: 'Not scanned', failed: 'Couldn’t read this one', done: null }
 
@@ -47,7 +41,7 @@ export function Receipts(): ReactNode {
     })),
     ...rows.map((row) => ({
       id: row.id,
-      title: describe(row),
+      title: receiptSummary(row) || 'New receipt',
       addedAt: row.created_at,
       note: SCAN_NOTES[row.scan_status],
       canReview: true,
