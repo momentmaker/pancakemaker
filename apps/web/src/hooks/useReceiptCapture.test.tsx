@@ -604,6 +604,21 @@ describe('telling receipts apart', () => {
   })
 })
 
+describe('the pictures in the tray', () => {
+  it('open the receipt they show', async () => {
+    // #given
+    const { db, state } = getTestDb()
+    await createReceipt(db, state.userId, newReceipt(ID_A))
+    show('/receipts')
+
+    // #when
+    fireEvent.click(await screen.findByRole('button', { name: 'Open receipt' }))
+
+    // #then
+    expect(await amount()).toBeTruthy()
+  })
+})
+
 describe('emailing receipts', () => {
   const ADDRESS = 'receipts@example.com'
 

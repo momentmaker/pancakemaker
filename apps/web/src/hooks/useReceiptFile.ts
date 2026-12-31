@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { loadPdfViewer } from '../lib/load-pdf-viewer'
 import type { PdfPage } from '../lib/open-pdf'
 import { getStoredToken } from '../sync/api-client'
-import { downloadReceiptFile } from '../sync/receipt-api'
+import { readReceiptFile } from '../sync/read-receipt-file'
 import type { WaitingReceipt } from '../sync/waiting-receipts'
+import { useRetryOnline } from './useRetryOnline'
 
 export type ReceiptFile =
   | { kind: 'loading' }
@@ -23,15 +25,8 @@ function unavailableMessage(status: number | undefined): string {
 
 export function useReceiptFile(id: string, waiting: WaitingReceipt | undefined): ReceiptFile {
   const [file, setFile] = useState<ReceiptFile>(LOADING)
-  const [attempt, setAttempt] = useState(0)
   const [needsConnection, setNeedsConnection] = useState(false)
-
-  useEffect(() => {
-    if (!needsConnection) return
-    const retry = (): void => setAttempt((count) => count + 1)
-    window.addEventListener('online', retry)
-    return () => window.removeEventListener('online', retry)
-  }, [needsConnection])
+  const attempt = useRetryOnline(needsConnection)
 
   useEffect(() => {
     let active = true
@@ -47,8 +42,7 @@ export function useReceiptFile(id: string, waiting: WaitingReceipt | undefined):
       }
       let viewer: typeof import('../lib/open-pdf')
       try {
-        viewer = await import('../lib/open-pdf')
-        await viewer.loadWorker()
+        viewer = await loadPdfViewer()
       } catch (error) {
         console.error('Couldn’t load the PDF viewer', error)
         if (!active) return
@@ -72,16 +66,12 @@ export function useReceiptFile(id: string, waiting: WaitingReceipt | undefined):
 
     setFile(LOADING)
     setNeedsConnection(false)
-    if (waiting) {
-      void show(new Blob([waiting.bytes], { type: waiting.contentType }))
-    } else {
-      void downloadReceiptFile(id).then((result) => {
-        if (result.success) return show(result.data)
-        if (!active) return
-        setFile({ kind: 'unavailable', message: unavailableMessage(result.status) })
-        setNeedsConnection(true)
-      })
-    }
+    void readReceiptFile(id, waiting).then((result) => {
+      if (result.success) return show(result.data)
+      if (!active) return
+      setFile({ kind: 'unavailable', message: unavailableMessage(result.status) })
+      setNeedsConnection(true)
+    })
     return () => {
       active = false
       cleanUps.forEach((cleanUp) => cleanUp())

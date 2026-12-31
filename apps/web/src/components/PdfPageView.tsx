@@ -1,24 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useIsNear } from '../hooks/useIsNear'
 import type { Box } from '../lib/find-amount'
 import type { PdfPage } from '../lib/open-pdf'
 
 const percent = (fraction: number): string => `${fraction * 100}%`
-
-function useIsNear(target: RefObject<Element | null>): boolean {
-  const [isNear, setIsNear] = useState(typeof IntersectionObserver === 'undefined')
-
-  useEffect(() => {
-    if (!target.current || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
-      (entries) => setIsNear(entries.at(-1)!.isIntersecting),
-      { rootMargin: '400px' },
-    )
-    observer.observe(target.current)
-    return () => observer.disconnect()
-  }, [target])
-
-  return isNear
-}
 
 interface PdfPageViewProps {
   page: PdfPage
