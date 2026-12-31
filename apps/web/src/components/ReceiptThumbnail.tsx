@@ -35,11 +35,12 @@ export function ReceiptThumbnail({ id, waiting, inTurn }: ReceiptThumbnailProps)
     async function drawFirstPage(file: Blob): Promise<void> {
       if (!active) return
       const { openPdf } = await loadPdfViewer()
-      const pdf = await openPdf(file)
+      let isIncomplete = false
+      const pdf = await openPdf(file, () => (isIncomplete = true))
       try {
         if (!active || !canvas.current) return
         await pdf.pages[0]?.draw(canvas.current, WIDTH * window.devicePixelRatio).done
-        if (active) setPicture({ kind: 'pdf' })
+        if (active) setPicture({ kind: isIncomplete ? 'missing' : 'pdf' })
       } finally {
         pdf.close()
       }

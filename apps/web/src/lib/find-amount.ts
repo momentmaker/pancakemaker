@@ -1,3 +1,5 @@
+import { SUPPORTED_CURRENCIES } from '@pancakemaker/shared'
+
 /** A place on a page, as fractions of its width and height from the top left. */
 export interface Box {
   left: number
@@ -16,32 +18,46 @@ export interface AmountMark {
   box: Box
 }
 
-const GROUP_SEPARATOR = "[.,\\s’']?"
-const CURRENCY_BEFORE = /(?:\p{Sc}|\b[A-Z]{3})\s?$/u
-const CURRENCY_AFTER = /^\s?(?:\p{Sc}|[A-Z]{3}\b)/u
+// A number grouped with spaces comes first, so that “1 234.50” isn't read as 1 and 234.50.
+const NUMBERS = /\d{1,3}(?:\s\d{3})+(?:[.,]\d{2})?(?![.,’']?\d)|\d+(?:[.,’']\d+)*/g
+const PLAIN = /^(\d+)(?:[.,](\d{2}))?$/
+const GROUPED = /^(\d{1,3}(?:([.,’'\s])\d{3})(?:\2\d{3})*)(?:[.,](\d{2}))?$/
 
-type Match = 'price' | 'bare number'
+const CURRENCY_WORDS = [...SUPPORTED_CURRENCIES, 'kr', 'zł', 'Kč', 'Ft', 'Rs'].join('|')
+const CURRENCY_BEFORE = new RegExp(`(?:\\p{Sc}|(${CURRENCY_WORDS})\\.?)\\s*$`, 'u')
+// One that is followed by a number belongs to that number.
+const CURRENCY_AFTER = new RegExp(
+  `^\\s*(?:\\p{Sc}|[円元]|(?:${CURRENCY_WORDS})(?!\\p{L}))\\.?(?!\\s*\\d)`,
+  'u',
+)
 
-/** The end of a larger number, such as 234.50 in “1 234.50”, isn't this amount. */
-function continuesNumber(before: string, startsWithGroup: boolean): boolean {
-  return /[\d.,]$/.test(before) || (startsWithGroup && /\d[\s’']$/.test(before))
+interface FoundNumber {
+  cents: number
+  /** Written like money: with decimals, or with its thousands apart. */
+  isPrice: boolean
 }
 
-function matchAmount(text: string, cents: number): Match | null {
-  const whole = String(Math.floor(cents / 100))
-  const decimals = `[.,]${String(cents % 100).padStart(2, '0')}`
-  const grouped = whole.replace(/\B(?=(\d{3})+$)/g, GROUP_SEPARATOR)
-  const ending = cents % 100 === 0 ? `(?:${decimals})?` : decimals
-  let best: Match | null = null
-  for (const match of text.matchAll(new RegExp(`${grouped}${ending}(?![.,]?\\d)`, 'g'))) {
-    const before = text.slice(0, match.index)
-    if (continuesNumber(before, whole.length % 3 === 0)) continue
-    const hasCurrency =
-      CURRENCY_BEFORE.test(before) || CURRENCY_AFTER.test(text.slice(match.index + match[0].length))
-    if (hasCurrency || /[.,’']/.test(match[0])) return 'price'
-    best = 'bare number'
+function readNumber(token: string): FoundNumber | null {
+  const plain = PLAIN.exec(token)
+  if (plain) {
+    const [, whole, decimals] = plain
+    return { cents: Number(whole + (decimals ?? '00')), isPrice: decimals !== undefined }
   }
-  return best
+  const grouped = GROUPED.exec(token)
+  if (!grouped) return null
+  const [, whole, separator, decimals] = grouped
+  return {
+    cents: Number(whole.replace(/\D/g, '') + (decimals ?? '00')),
+    isPrice: decimals !== undefined || /\S/.test(separator),
+  }
+}
+
+function hasCurrencyBefore(before: string): boolean {
+  const match = CURRENCY_BEFORE.exec(before)
+  if (!match) return false
+  const lead = before.slice(0, match.index)
+  const isEndOfWord = match[1] !== undefined && /\p{L}$/u.test(lead)
+  return !isEndOfWord && !/\d\s*$/.test(lead)
 }
 
 function isSameLine(a: Box, b: Box): boolean {
@@ -49,27 +65,52 @@ function isSameLine(a: Box, b: Box): boolean {
   return Math.abs(middle(a) - middle(b)) < Math.max(a.height, b.height) / 2
 }
 
-function isOnTotalLine(page: PageText[], box: Box): boolean {
-  const line = page
-    .filter((other) => isSameLine(other.box, box))
-    .map(({ text }) => text)
-    .join(' ')
-  return /\btotal\b/i.test(line.replace(/\bsub[\s-]total\b/gi, ''))
+interface Line {
+  before: string
+  after: string
 }
 
+/** What the line of this text says before and after it. */
+function lineAround(page: PageText[], { box }: PageText): Line {
+  const others = page
+    .filter((other) => other.box !== box && isSameLine(other.box, box))
+    .sort((a, b) => a.box.left - b.box.left)
+  const join = (texts: PageText[]): string => texts.map(({ text }) => text).join(' ')
+  return {
+    before: join(others.filter((other) => other.box.left < box.left)),
+    after: join(others.filter((other) => other.box.left >= box.left)),
+  }
+}
+
+function isMoney(match: RegExpExecArray, line: Line): boolean {
+  const [token] = match
+  const before = `${line.before} ${match.input.slice(0, match.index)}`
+  const after = `${match.input.slice(match.index + token.length)} ${line.after}`
+  if (/^\s*%/.test(after)) return false
+  return readNumber(token)!.isPrice || hasCurrencyBefore(before) || CURRENCY_AFTER.test(after)
+}
+
+const isTotal = (text: string): boolean =>
+  /\btotal\b/i.test(text.replace(/\bsub[\s-]total\b/gi, ''))
+
 /**
- * Where a receipt says this amount: on the last line with a total, or else the last time. A bare
- * number can also be a year or a suite, so it counts only beside a total, and only without a price.
+ * Where a receipt says this amount: on the last line with a total, or else the last time. A number
+ * that could also be a date, a quantity or an address is left out, because a mark on the wrong
+ * place seems to confirm the amount.
  */
 export function findAmount(pages: PageText[][], cents: number): AmountMark | null {
   if (cents <= 0) return null
   const places = pages.flatMap((texts, page) =>
-    texts.flatMap(({ text, box }) => {
-      const match = matchAmount(text, cents)
-      return match ? [{ match, isTotal: isOnTotalLine(texts, box), mark: { page, box } }] : []
+    texts.flatMap((item) => {
+      const matches = [...item.text.matchAll(NUMBERS)].filter(
+        ([token]) => readNumber(token)?.cents === cents,
+      )
+      if (matches.length === 0) return []
+      const line = lineAround(texts, item)
+      if (!matches.some((match) => isMoney(match, line))) return []
+      const wholeLine = [line.before, item.text, line.after].join(' ')
+      return [{ isTotal: isTotal(wholeLine), mark: { page, box: item.box } }]
     }),
   )
-  const prices = places.filter(({ match }) => match === 'price')
-  const totals = (prices.length > 0 ? prices : places).filter(({ isTotal }) => isTotal)
-  return (totals.at(-1) ?? prices.at(-1))?.mark ?? null
+  return (places.filter((place) => place.isTotal).at(-1) ?? places.at(-1))?.mark ?? null
 }

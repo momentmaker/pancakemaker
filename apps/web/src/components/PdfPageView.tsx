@@ -43,7 +43,7 @@ export function PdfPageView({ page, zoom, mark, markRef }: PdfPageViewProps): Re
       <canvas ref={canvasRef} className="absolute inset-0 size-full" />
       {hasFailed && (
         <span className="absolute inset-x-0 top-4 text-center text-xs text-bg-primary">
-          Part of this PDF couldn’t be shown
+          Couldn’t show this page
         </span>
       )}
       {mark && (

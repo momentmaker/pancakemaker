@@ -114,6 +114,23 @@ describe('ReceiptThumbnail', () => {
     await waitFor(() => expect(next.drawn).toEqual(['first']))
   })
 
+  it('shows no picture of a PDF with a part missing', async () => {
+    // #given
+    const pdf = pdfWith(Promise.resolve())
+    vi.mocked(openPdf).mockImplementation(async (_, onMissingData) => {
+      onMissingData()
+      return pdf
+    })
+
+    // #when
+    render(<List files={[waiting('one', 'application/pdf')]} />)
+
+    // #then
+    await waitFor(() => expect(pdf.close).toHaveBeenCalled())
+    await settle()
+    expect(picture()?.hidden).toBe(true)
+  })
+
   it('loads nothing before it is near the screen', async () => {
     // #given
     let report: IntersectionObserverCallback = () => {}

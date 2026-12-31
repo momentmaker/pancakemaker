@@ -10,7 +10,7 @@ export type ReceiptFile =
   | { kind: 'loading' }
   | { kind: 'unavailable'; message: string }
   | { kind: 'photo'; url: string }
-  | { kind: 'pdf'; url: string; pages: PdfPage[] }
+  | { kind: 'pdf'; url: string; pages: PdfPage[]; isIncomplete: boolean }
   /** A PDF that isn't drawn here, such as one with a password. */
   | { kind: 'link'; url: string; message: string }
 
@@ -50,14 +50,21 @@ export function useReceiptFile(id: string, waiting: WaitingReceipt | undefined):
         setNeedsConnection(true)
         return
       }
+      let isIncomplete = false
+      const onMissingData = (): void => {
+        isIncomplete = true
+        if (!active) return
+        setFile((shown) => (shown.kind === 'pdf' ? { ...shown, isIncomplete } : shown))
+        setNeedsConnection(true)
+      }
       try {
-        const pdf = await viewer.openPdf(blob)
+        const pdf = await viewer.openPdf(blob, onMissingData)
         if (!active) {
           pdf.close()
           return
         }
         cleanUps.push(pdf.close)
-        setFile({ kind: 'pdf', url, pages: pdf.pages })
+        setFile({ kind: 'pdf', url, pages: pdf.pages, isIncomplete })
       } catch (error) {
         console.error('Couldn’t show the PDF', error)
         if (active) setFile({ kind: 'link', url, message: 'This PDF can’t be shown here.' })

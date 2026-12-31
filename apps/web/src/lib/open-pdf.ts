@@ -66,7 +66,7 @@ async function fetchDataFile(filename: string): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-function toPage(page: PDFPageProxy, checkData: () => void): PdfPage {
+function toPage(page: PDFPageProxy): PdfPage {
   const { width, height } = page.getViewport({ scale: 1 })
   return {
     width,
@@ -85,7 +85,7 @@ function toPage(page: PDFPageProxy, checkData: () => void): PdfPage {
       canvas.height = Math.max(1, Math.floor(viewport.height))
       const task = page.render({ canvas, viewport })
       const done = task.promise
-        .then(checkData, (error: unknown) => {
+        .catch((error: unknown) => {
           if (error instanceof Error && error.name === 'RenderingCancelledException') return
           throw error
         })
@@ -96,22 +96,20 @@ function toPage(page: PDFPageProxy, checkData: () => void): PdfPage {
   }
 }
 
-/** Import this module on demand, because PDF.js is about 2 MB. */
-export async function openPdf(file: Blob): Promise<OpenPdf> {
-  let dataProblem: unknown = null
+/**
+ * Import this module on demand, because PDF.js is about 2 MB. It leaves out what it has no data for
+ * and says that the page is drawn, so onMissingData tells when a page is incomplete.
+ */
+export async function openPdf(file: Blob, onMissingData: () => void): Promise<OpenPdf> {
   class DataFiles {
     async fetch({ filename }: { filename: string }): Promise<Uint8Array> {
       try {
         return await fetchDataFile(filename)
       } catch (error) {
-        dataProblem = error
+        onMissingData()
         throw error
       }
     }
-  }
-  // PDF.js leaves out what it has no data for, and says that the page is drawn.
-  const checkData = (): void => {
-    if (dataProblem) throw dataProblem
   }
 
   const loading = getDocument({
@@ -126,7 +124,7 @@ export async function openPdf(file: Blob): Promise<OpenPdf> {
     const pdf = await loading.promise
     const numbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1)
     const pages = await Promise.all(numbers.map((number) => pdf.getPage(number)))
-    return { pages: pages.map((page) => toPage(page, checkData)), close }
+    return { pages: pages.map(toPage), close }
   } catch (error) {
     close()
     throw error

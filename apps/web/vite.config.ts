@@ -49,6 +49,25 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,svg,woff2,wasm}'],
+        // What a few PDFs need is kept once it was used, because all of it is over 1 MB.
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/[^/]+\.(?:bcmap|pfb)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'pdf-data',
+              plugins: [
+                {
+                  // The site answers with its start page when a file is gone.
+                  cacheWillUpdate: async ({ response }) =>
+                    response.ok && !response.headers.get('Content-Type')?.includes('text/html')
+                      ? response
+                      : null,
+                },
+              ],
+            },
+          },
+        ],
         navigateFallbackDenylist: [
           /\.wasm$/,
           /^\/auth\/verify/,

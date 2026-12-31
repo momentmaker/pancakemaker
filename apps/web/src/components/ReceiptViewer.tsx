@@ -21,6 +21,22 @@ function scrollToMark(frame: HTMLElement, mark: HTMLElement): void {
   frame.scrollTop += top - visible.top - frame.clientHeight / 2
 }
 
+function PdfNote({ message, url }: { message: string; url: string }): ReactNode {
+  return (
+    <p className="text-xs text-text-secondary">
+      {message}{' '}
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-neon-cyan hover:underline"
+      >
+        Open PDF
+      </a>
+    </p>
+  )
+}
+
 export function ReceiptViewer({
   id,
   waiting,
@@ -51,21 +67,7 @@ export function ReceiptViewer({
   if (file.kind === 'unavailable') {
     return <p className="text-xs text-text-muted">{file.message}</p>
   }
-  if (file.kind === 'link') {
-    return (
-      <p className="text-xs text-text-secondary">
-        {file.message}{' '}
-        <a
-          href={file.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-neon-cyan hover:underline"
-        >
-          Open PDF
-        </a>
-      </p>
-    )
-  }
+  if (file.kind === 'link') return <PdfNote message={file.message} url={file.url} />
   return (
     <>
       <div
@@ -82,6 +84,9 @@ export function ReceiptViewer({
           <ReceiptPages file={file} alt={alt} mark={mark} markRef={markRef} />
         </button>
       </div>
+      {file.kind === 'pdf' && file.isIncomplete && (
+        <PdfNote message="Part of this PDF couldn’t be shown." url={file.url} />
+      )}
       {isFullSize && (
         <ReceiptFullSize file={file} title={alt} mark={mark} onClose={() => setIsFullSize(false)} />
       )}

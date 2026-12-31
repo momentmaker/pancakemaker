@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PageText } from '../lib/find-amount.js'
 import { loadWorker, openPdf, type PdfPage } from '../lib/open-pdf.js'
@@ -162,9 +162,9 @@ describe('ReceiptViewer', () => {
     expect(await enlarge()).toBeTruthy()
   })
 
-  it('says when part of a page couldn’t be drawn', async () => {
+  it('says when a page couldn’t be drawn', async () => {
     // #given
-    const failure = new Error('Couldn’t load jbig2.wasm')
+    const failure = new Error('Out of memory')
     hasPages({ ...page(), draw: () => ({ done: Promise.reject(failure), cancel: () => {} }) })
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -172,7 +172,29 @@ describe('ReceiptViewer', () => {
     show(PDF)
 
     // #then
-    expect(await screen.findByText('Part of this PDF couldn’t be shown')).toBeTruthy()
+    expect(await screen.findByText('Couldn’t show this page')).toBeTruthy()
+  })
+
+  it('says when a part is missing, and opens the PDF again once online', async () => {
+    // #given
+    let missData = (): void => {}
+    vi.mocked(openPdf).mockImplementationOnce(async (_, onMissingData) => {
+      missData = onMissingData
+      return { pages: [page()], close }
+    })
+    show(PDF)
+    await enlarge()
+    act(() => missData())
+    const note = screen.queryByText(/Part of this PDF couldn’t be shown/)
+    hasPages(page())
+
+    // #when
+    fireEvent(window, new Event('online'))
+
+    // #then
+    expect(note).not.toBeNull()
+    expect(await enlarge()).toBeTruthy()
+    expect(screen.queryByText(/Part of this PDF couldn’t be shown/)).toBeNull()
   })
 
   it('closes the PDF when it leaves the page', async () => {
