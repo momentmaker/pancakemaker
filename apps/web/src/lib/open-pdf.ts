@@ -2,18 +2,15 @@ import {
   getDocument,
   GlobalWorkerOptions,
   type PDFPageProxy,
-  type PageViewport,
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
-import type { Box, PageText } from './find-amount'
+import type { PageText } from './find-amount'
+import { textBox } from './text-box'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
 // iPhones draw nothing on a canvas with more pixels than this.
 const MAX_CANVAS_PIXELS = 16_000_000
-/** How far letters reach below and above their baseline, as parts of the font size. */
-const DESCENT = 0.25
-const ASCENT = 0.95
 
 export interface PdfDrawing {
   done: Promise<void>
@@ -32,6 +29,21 @@ export interface OpenPdf {
   close: () => void
 }
 
+// The site answers with its start page when a file is gone, as after an update.
+const isWebPage = (response: Response): boolean =>
+  response.headers.get('Content-Type')?.includes('text/html') ?? false
+
+let isWorkerLoaded = false
+
+/** After one failed load of its worker, PDF.js shows no PDF until the page is loaded again. */
+export async function loadWorker(): Promise<void> {
+  if (isWorkerLoaded) return
+  const response = await fetch(workerUrl)
+  if (!response.ok || isWebPage(response)) throw new Error('Couldn’t load the PDF worker')
+  await response.arrayBuffer()
+  isWorkerLoaded = true
+}
+
 // Asian fonts, symbols and scanned pages need these. Each is loaded only when a PDF uses it.
 const dataUrls = new Map(
   Object.entries(
@@ -46,35 +58,15 @@ const dataUrls = new Map(
   ).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1), url]),
 )
 
-class DataFiles {
-  async fetch({ filename }: { filename: string }): Promise<Uint8Array> {
-    const url = dataUrls.get(filename)
-    if (!url) throw new Error(`There is no ${filename}`)
-    const response = await fetch(url)
-    if (!response.ok) throw new Error(`Couldn’t load ${filename}: ${response.status}`)
-    return new Uint8Array(await response.arrayBuffer())
-  }
+async function fetchDataFile(filename: string): Promise<Uint8Array> {
+  const url = dataUrls.get(filename)
+  if (!url) throw new Error(`There is no ${filename}`)
+  const response = await fetch(url)
+  if (!response.ok || isWebPage(response)) throw new Error(`Couldn’t load ${filename}`)
+  return new Uint8Array(await response.arrayBuffer())
 }
 
-interface TextRun {
-  transform: number[]
-  width: number
-  height: number
-}
-
-function boxOf({ transform, width, height }: TextRun, viewport: PageViewport): Box {
-  const [x, baseline] = transform.slice(4)
-  const [x1, y1] = viewport.convertToViewportPoint(x, baseline - height * DESCENT)
-  const [x2, y2] = viewport.convertToViewportPoint(x + width, baseline + height * ASCENT)
-  return {
-    left: Math.min(x1, x2) / viewport.width,
-    top: Math.min(y1, y2) / viewport.height,
-    width: Math.abs(x2 - x1) / viewport.width,
-    height: Math.abs(y2 - y1) / viewport.height,
-  }
-}
-
-function toPage(page: PDFPageProxy): PdfPage {
+function toPage(page: PDFPageProxy, checkData: () => void): PdfPage {
   const { width, height } = page.getViewport({ scale: 1 })
   return {
     width,
@@ -83,7 +75,7 @@ function toPage(page: PDFPageProxy): PdfPage {
       const viewport = page.getViewport({ scale: 1 })
       const { items } = await page.getTextContent()
       return items.flatMap((item) =>
-        'str' in item && item.str.trim() ? [{ text: item.str, box: boxOf(item, viewport) }] : [],
+        'str' in item && item.str.trim() ? [{ text: item.str, box: textBox(item, viewport) }] : [],
       )
     },
     draw(canvas, wantedWidth) {
@@ -92,10 +84,13 @@ function toPage(page: PDFPageProxy): PdfPage {
       canvas.width = Math.max(1, Math.floor(viewport.width))
       canvas.height = Math.max(1, Math.floor(viewport.height))
       const task = page.render({ canvas, viewport })
-      const done = task.promise.catch((error: unknown) => {
-        if (error instanceof Error && error.name === 'RenderingCancelledException') return
-        throw error
-      })
+      const done = task.promise
+        .then(checkData, (error: unknown) => {
+          if (error instanceof Error && error.name === 'RenderingCancelledException') return
+          throw error
+        })
+        // Otherwise the decoded images of every page seen stay in memory.
+        .finally(() => page.cleanup())
       return { done, cancel: () => task.cancel() }
     },
   }
@@ -103,6 +98,22 @@ function toPage(page: PDFPageProxy): PdfPage {
 
 /** Import this module on demand, because PDF.js is about 2 MB. */
 export async function openPdf(file: Blob): Promise<OpenPdf> {
+  let dataProblem: unknown = null
+  class DataFiles {
+    async fetch({ filename }: { filename: string }): Promise<Uint8Array> {
+      try {
+        return await fetchDataFile(filename)
+      } catch (error) {
+        dataProblem = error
+        throw error
+      }
+    }
+  }
+  // PDF.js leaves out what it has no data for, and says that the page is drawn.
+  const checkData = (): void => {
+    if (dataProblem) throw dataProblem
+  }
+
   const loading = getDocument({
     data: await file.arrayBuffer(),
     BinaryDataFactory: DataFiles,
@@ -115,7 +126,7 @@ export async function openPdf(file: Blob): Promise<OpenPdf> {
     const pdf = await loading.promise
     const numbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1)
     const pages = await Promise.all(numbers.map((number) => pdf.getPage(number)))
-    return { pages: pages.map(toPage), close }
+    return { pages: pages.map((page) => toPage(page, checkData)), close }
   } catch (error) {
     close()
     throw error

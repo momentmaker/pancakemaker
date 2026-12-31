@@ -1,11 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PageText } from '../lib/find-amount.js'
-import { openPdf, type PdfPage } from '../lib/open-pdf.js'
+import { loadWorker, openPdf, type PdfPage } from '../lib/open-pdf.js'
 import type { WaitingReceipt } from '../sync/waiting-receipts.js'
 import { ReceiptViewer } from './ReceiptViewer.js'
 
-vi.mock('../lib/open-pdf.js', () => ({ openPdf: vi.fn() }))
+vi.mock('../lib/open-pdf.js', () => ({ openPdf: vi.fn(), loadWorker: vi.fn() }))
 
 const waiting = (contentType: WaitingReceipt['contentType']): WaitingReceipt => ({
   id: 'one',
@@ -143,6 +143,36 @@ describe('ReceiptViewer', () => {
     const link = await screen.findByRole('link', { name: 'Open PDF' })
     expect(link.getAttribute('href')).toBe('blob:receipt')
     expect(logged).toHaveBeenCalledWith('Couldn’t show the PDF', failure)
+  })
+
+  it('says when the viewer can’t be loaded, and tries again once online', async () => {
+    // #given
+    hasPages(page())
+    vi.mocked(loadWorker).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    show(PDF)
+    await screen.findByText(/Couldn’t load the PDF viewer/)
+    const link = screen.getByRole('link', { name: 'Open PDF' })
+
+    // #when
+    fireEvent(window, new Event('online'))
+
+    // #then
+    expect(link.getAttribute('href')).toBe('blob:receipt')
+    expect(await enlarge()).toBeTruthy()
+  })
+
+  it('says when part of a page couldn’t be drawn', async () => {
+    // #given
+    const failure = new Error('Couldn’t load jbig2.wasm')
+    hasPages({ ...page(), draw: () => ({ done: Promise.reject(failure), cancel: () => {} }) })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    // #when
+    show(PDF)
+
+    // #then
+    expect(await screen.findByText('Part of this PDF couldn’t be shown')).toBeTruthy()
   })
 
   it('closes the PDF when it leaves the page', async () => {

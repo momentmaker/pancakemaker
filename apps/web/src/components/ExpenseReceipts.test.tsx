@@ -20,7 +20,10 @@ import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { ExpenseReceipts } from './ExpenseReceipts.js'
 import { Modal } from './Modal.js'
 
-vi.mock('../lib/open-pdf.js', () => ({ openPdf: async () => ({ pages: [], close: () => {} }) }))
+vi.mock('../lib/open-pdf.js', () => ({
+  loadWorker: async () => {},
+  openPdf: async () => ({ pages: [], close: () => {} }),
+}))
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const CONFIG = {

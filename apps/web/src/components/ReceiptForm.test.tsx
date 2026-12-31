@@ -16,7 +16,7 @@ import { waitingReceipts } from '../sync/waiting-receipts.js'
 import { getTestDb, renderWithProviders, setupTestDb } from '../test-utils.js'
 import { ReceiptForm } from './ReceiptForm.js'
 
-vi.mock('../lib/open-pdf.js', () => ({ openPdf: vi.fn() }))
+vi.mock('../lib/open-pdf.js', () => ({ openPdf: vi.fn(), loadWorker: async () => {} }))
 vi.mock('../sync/receipt-upload.js', async (importActual) => {
   const actual = await importActual<typeof import('../sync/receipt-upload.js')>()
   return { ...actual, linkReceipt: vi.fn(actual.linkReceipt) }

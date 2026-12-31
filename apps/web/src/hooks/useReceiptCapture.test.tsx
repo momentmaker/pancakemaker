@@ -26,7 +26,10 @@ import { ReceiptCaptureProvider } from './useReceiptCapture.js'
 import { ReceiptsProvider, useReceipts, type StoredFile } from './useReceipts.js'
 import { UndoProvider } from './useUndo.js'
 
-vi.mock('../lib/open-pdf.js', () => ({ openPdf: async () => ({ pages: [], close: () => {} }) }))
+vi.mock('../lib/open-pdf.js', () => ({
+  loadWorker: async () => {},
+  openPdf: async () => ({ pages: [], close: () => {} }),
+}))
 
 const CONFIG = {
   receipts: true,

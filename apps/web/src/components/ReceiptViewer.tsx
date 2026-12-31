@@ -54,7 +54,7 @@ export function ReceiptViewer({
   if (file.kind === 'link') {
     return (
       <p className="text-xs text-text-secondary">
-        This PDF can’t be shown here.{' '}
+        {file.message}{' '}
         <a
           href={file.url}
           target="_blank"

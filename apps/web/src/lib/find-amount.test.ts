@@ -24,6 +24,11 @@ describe('findAmount', () => {
     ['¥1200', 120000],
     ['You paid $15.96.', 1596],
     ['$0.99', 99],
+    ['$120', 12000],
+    ['120 €', 12000],
+    ['120 USD', 12000],
+    ['1.200', 120000],
+    ['Total 120', 12000],
   ])('finds the amount in “%s”', (text, cents) => {
     expect(found([[at(text, 1)]], cents)).toBe(`0: ${text}`)
   })
@@ -35,6 +40,12 @@ describe('findAmount', () => {
     ['1.15.96', 1596],
     ['Order 2026-1596', 1596],
     ['Dec 12', 1200],
+    ['1 234,50', 23450],
+    ['1\u202f234,50', 23450],
+    ['CHF 1’234.50', 23450],
+    ["CHF 1'234.50", 23450],
+    ['Suite 120', 12000],
+    ['Dec 31, 2026', 202600],
     ['$0.00', 0],
   ])('doesn’t take “%s” for another amount', (text, cents) => {
     expect(findAmount([[at(text, 1)]], cents)).toBeNull()
@@ -67,6 +78,17 @@ describe('findAmount', () => {
 
     // #then
     expect(mark).toEqual({ page: 0, box: page[3].box })
+  })
+
+  it('prefers a price to a bare number on a line with a total', () => {
+    // #given
+    const page = [at('Amount due $120.00', 1), at('Total items: 120', 5), at('Suite 120', 9)]
+
+    // #when
+    const mark = findAmount([page], 12000)
+
+    // #then
+    expect(mark).toEqual({ page: 0, box: page[0].box })
   })
 
   it('takes the last one when no line says total', () => {
